@@ -9,9 +9,13 @@ prove_non_vacuous(source_path, asserted_line, test_cmd, *, runner=None, project_
     exposed concurrent readers to a corrupted window and persisted the mutation on
     a hard kill; grill record `.planning/specs/mutation-sandbox/GRILL-LEDGER.md`).
 
-prove_many(specs, *, runner=None) -> list[dict]
-    Thin collector: run prove_non_vacuous over a list of spec dicts, return all
+prove_many(specs, *, runner=None, workers=1, worker_env=None, since=None, repo=None,
+           head="HEAD", previous_results=None) -> list[dict]
+    Collector: run prove_non_vacuous over a list of spec dicts, return all
     verdict dicts.  Feed the result to gate_emit.emit_gate_artifacts(mutation_records=...).
+    Delta gate (optional): parallel workers with per-worker env, solo specs run
+    alone after the batch, and ``since=`` carries unchanged planted breaks
+    (``delta_select``).  Defaults reproduce the original serial behaviour.
 
 Sandbox contract (grill D1–D5)
 ------------------------------
@@ -42,13 +46,17 @@ runs at the same trust level as the existing gate (operator/orchestrator).
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
+import queue
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 #: Directories never copied into the sandbox (grill D1).
@@ -183,7 +191,18 @@ def _sanitized_gate_env() -> dict:
     return env
 
 
-def _default_runner(cmd: str, cwd: str | None = None, *, timeout: float = 600.0) -> bool:
+#: Env keys a per-worker override may never set — they are stripped/pinned by
+#: ``_sanitized_gate_env`` for determinism (DET-09), and an override must not undo that.
+_PINNED_ENV_KEYS: frozenset[str] = frozenset({"PYTEST_ADDOPTS", "PYTEST_DISABLE_PLUGIN_AUTOLOAD"})
+
+
+def _default_runner(
+    cmd: str,
+    cwd: str | None = None,
+    *,
+    timeout: float = 600.0,
+    env: dict[str, str] | None = None,
+) -> bool:
     """Run *cmd* in a shell (sanitized env, *cwd*) and return True if it exits 0.
 
     ``cwd`` is the sandbox root during a prove run (grill D2) — relative test
@@ -198,12 +217,16 @@ def _default_runner(cmd: str, cwd: str | None = None, *, timeout: float = 600.0)
     *timeout* (seconds, default 600); on ``subprocess.TimeoutExpired`` the runner
     returns **False** — a timeout is a FAILURE-shaped verdict, never a hang and
     never an exception surfacing as success (D136: no silent-permissive default;
-    the gate goes red).
+    the gate goes red).  *env* holds per-worker overrides (e.g. a distinct
+    ``CARGO_TARGET_DIR`` per parallel worker) merged over the sanitized env.
     """
+    run_env = _sanitized_gate_env()
+    if env:
+        run_env.update(env)
     try:
         result = subprocess.run(
             cmd, shell=True, capture_output=True, timeout=timeout,
-            env=_sanitized_gate_env(), cwd=cwd,
+            env=run_env, cwd=cwd,
         )
     except subprocess.TimeoutExpired:
         print(f"[kata] gate runner timeout after {timeout}s: {cmd!r}", file=sys.stderr)
@@ -220,8 +243,9 @@ def prove_non_vacuous(
     asserted_line: str,
     test_cmd: str,
     *,
-    runner: Callable[[str, str], bool] | None = None,
+    runner: Callable[..., bool] | None = None,
     project_root: str | None = None,
+    env: dict[str, str] | None = None,
 ) -> dict:
     """Run the deterministic, SANDBOXED non-vacuity PROVE step for one asserted line.
 
@@ -260,6 +284,14 @@ def prove_non_vacuous(
                        Inject a callable in tests to stay pure (no real pytest).
         project_root:  Optional explicit tree root to sandbox (``..``-guarded).
                        Defaults to marker derivation from ``source_path``.
+        env:           Optional env overrides for both runs (e.g. a per-worker
+                       ``CARGO_TARGET_DIR``).  Each value is PATH-REDIRECTED like
+                       ``test_cmd`` (a value under the live root lands in the
+                       sandbox; a residual live-root reference raises), and the
+                       determinism-pinned keys (``PYTEST_ADDOPTS``,
+                       ``PYTEST_DISABLE_PLUGIN_AUTOLOAD``) are refused.  When
+                       given, the runner is called as ``runner(cmd, cwd, env=...)``;
+                       when omitted the call is unchanged (``runner(cmd, cwd)``).
 
     Returns:
         ``{testWentRed: bool, nonVacuous: bool}`` — the verdict dict from
@@ -278,6 +310,11 @@ def prove_non_vacuous(
 
     if runner is None:
         runner = _default_runner
+    pinned = sorted(_PINNED_ENV_KEYS & set(env or {}))
+    if pinned:
+        raise ValueError(
+            f"mutation_run: env override may not set {pinned} — pinned for determinism (DET-09)"
+        )
 
     path = _safe_source_path(source_path)
     root = _safe_source_path(project_root) if project_root is not None else _find_project_root(path)
@@ -301,13 +338,16 @@ def prove_non_vacuous(
     try:
         redirected_cmd = _redirect_cmd(test_cmd, root, sandbox_root)
         sandbox_cwd = str(sandbox_root)
+        extra: dict = {}
+        if env is not None:
+            extra["env"] = {k: _redirect_cmd(v, root, sandbox_root) for k, v in env.items()}
 
         # 4. Baseline on the PRISTINE sandbox copy (grill D3).
-        baseline_passed: bool = runner(redirected_cmd, sandbox_cwd)
+        baseline_passed: bool = runner(redirected_cmd, sandbox_cwd, **extra)
 
         # 5. Mutate the SANDBOX copy and re-run.
         (sandbox_root / rel_source).write_bytes(mutated_text.encode("utf-8"))
-        mutated_passed: bool = runner(redirected_cmd, sandbox_cwd)
+        mutated_passed: bool = runner(redirected_cmd, sandbox_cwd, **extra)
     finally:
         # 6. Remove the sandbox — best-effort; the live tree needs no restore.
         shutil.rmtree(holder, ignore_errors=True)
@@ -316,10 +356,71 @@ def prove_non_vacuous(
     return mutation_check.mutation_verdict(baseline_passed, mutated_passed)
 
 
+def mutation_spec_id(spec: dict, repo_root: Path) -> str:
+    """Content id of one planted break: digest of (repo-relative source, asserted line, test_cmd).
+
+    Editing any of the three yields a NEW id, so a changed entry is never mistaken
+    for the one that passed before (delta gate: a new entry always re-runs).
+
+    Raises:
+        ValueError: if the source is not under *repo_root* (its diff could not be read).
+    """
+    src = _safe_source_path(spec["source_path"])
+    try:
+        rel = src.relative_to(repo_root).as_posix()
+    except ValueError:
+        raise ValueError(
+            f"mutation_run: source {src} is not under repo {repo_root} — its changes "
+            "cannot be read, so it can never be carried (D136)."
+        ) from None
+    canon = json.dumps(
+        {"source": rel, "line": spec["asserted_line"], "cmd": spec["test_cmd"]},
+        sort_keys=True, ensure_ascii=False,
+    )
+    return hashlib.sha256(canon.encode("utf-8")).hexdigest()[:16]
+
+
+def _delta_plan(
+    specs: list[dict], since: str, repo: str, head: str, previous_results: dict | None,
+) -> tuple[list[str], dict[int, dict]]:
+    """Ids for every spec, and the carried record for each spec that need not re-run."""
+    import delta_select  # noqa: PLC0415 — sibling tool, imported only on the delta path
+
+    repo_root = _safe_source_path(repo)
+    ids = [mutation_spec_id(s, repo_root) for s in specs]
+    previous = previous_results or {}
+    checks = [
+        {
+            "id": cid,
+            "targets": [_safe_source_path(s["source_path"]).relative_to(repo_root).as_posix()],
+            "inputs": list(s.get("inputs", [])),
+            "solo": bool(s.get("solo", False)),
+        }
+        for cid, s in zip(ids, specs)
+    ]
+    usable = [k for k, v in previous.items() if isinstance(v, dict) and isinstance(v.get("nonVacuous"), bool)
+              and isinstance(v.get("testWentRed"), bool)]
+    selection = delta_select.select(str(repo_root), since, head, checks, previous_ids=usable)
+    evidence = {c["id"]: c["evidence"] for c in selection["carry"]}
+    carried: dict[int, dict] = {}
+    for i, cid in enumerate(ids):
+        if cid in evidence:
+            prior = previous[cid]
+            carried[i] = {"testWentRed": prior["testWentRed"], "nonVacuous": prior["nonVacuous"],
+                          "id": cid, "carried": evidence[cid]}
+    return ids, carried
+
+
 def prove_many(
     specs: list[dict],
     *,
-    runner: Callable[[str, str], bool] | None = None,
+    runner: Callable[..., bool] | None = None,
+    workers: int = 1,
+    worker_env: list[dict[str, str]] | None = None,
+    since: str | None = None,
+    repo: str | None = None,
+    head: str = "HEAD",
+    previous_results: dict[str, dict] | None = None,
 ) -> list[dict]:
     """Run prove_non_vacuous over a list of spec dicts and collect verdicts.
 
@@ -329,26 +430,99 @@ def prove_many(
         ``test_cmd``      — the shell command to run
     and may contain:
         ``project_root``  — explicit tree root to sandbox (else marker-derived)
+        ``inputs``        — extra repo-relative paths/globs the verdict depends on
+                            (e.g. the test files the command runs); ``since`` mode only
+        ``solo``          — True for a load-sensitive check (live loopback / timing):
+                            run after the parallel batch, alone
 
-    Returns a list of verdict dicts (one per spec), suitable for passing to
-    ``gate_emit.emit_gate_artifacts(mutation_records=...)``.
+    Returns a list of verdict dicts (one per spec, in spec order), suitable for
+    passing to ``gate_emit.emit_gate_artifacts(mutation_records=...)``.
+
+    Delta gate (all optional; with none of them the behaviour is the original
+    serial loop and the records are exactly ``{testWentRed, nonVacuous}``):
+
+    - ``workers`` > 1 runs independent specs in a thread pool.  Every run keeps
+      its own sandbox, so the live tree is still never written.
+    - ``worker_env`` (one dict per worker) gives each concurrently-running
+      worker its own env overrides, e.g. a distinct ``CARGO_TARGET_DIR``; no two
+      in-flight runs ever hold the same slot.
+    - ``since`` (+ ``repo``, ``head``, ``previous_results``) carries the
+      previous verdict of every planted break whose target file and ``inputs``
+      are unchanged since ``since`` (via ``delta_select``).  Every record then
+      carries ``id`` (``mutation_spec_id``); carried ones add ``carried`` = the
+      diff evidence.  A new or edited entry, a changed file, or any selection
+      failure (unknown base, git error) re-runs — fail-closed.
 
     Args:
-        specs:  List of dicts with keys ``source_path``, ``asserted_line``,
-                ``test_cmd`` (optionally ``project_root``).
-        runner: Optional injectable runner (same semantics as prove_non_vacuous).
+        specs:            spec dicts (above).
+        runner:           Optional injectable runner (same semantics as prove_non_vacuous).
+        workers:          parallel workers (>= 1; default 1 = serial).
+        worker_env:       per-worker env overrides; length must equal ``workers``.
+        since:            commit of the last full mutation pass.
+        repo:             git repository holding the sources (required with ``since``).
+        head:             commit being gated (default ``HEAD``).
+        previous_results: ``{id: record}`` from the last full pass.
 
     Returns:
-        List of ``{testWentRed, nonVacuous}`` dicts.
+        List of verdict dicts.
+
+    Raises:
+        ValueError: bad ``workers``/``worker_env``, ``since`` without ``repo``,
+            a source outside ``repo``, plus anything prove_non_vacuous raises
+            (the first failure in spec order is re-raised).
     """
-    results: list[dict] = []
-    for spec in specs:
-        verdict = prove_non_vacuous(
-            spec["source_path"],
-            spec["asserted_line"],
-            spec["test_cmd"],
-            runner=runner,
-            project_root=spec.get("project_root"),
+    if not isinstance(workers, int) or workers < 1:
+        raise ValueError(f"mutation_run: workers must be an int >= 1, got {workers!r}")
+    if worker_env is not None and len(worker_env) != workers:
+        raise ValueError(
+            f"mutation_run: worker_env has {len(worker_env)} entries for {workers} workers"
         )
-        results.append(verdict)
-    return results
+    if since is not None and repo is None:
+        raise ValueError("mutation_run: since= requires repo= (the git repository to diff)")
+
+    ids: list[str] | None = None
+    results: dict[int, dict] = {}
+    if since is not None:
+        ids, results = _delta_plan(specs, since, repo, head, previous_results)
+
+    todo = [i for i in range(len(specs)) if i not in results]
+    batch = [i for i in todo if not specs[i].get("solo")]
+    solo = [i for i in todo if specs[i].get("solo")]
+    slots: queue.SimpleQueue[int] = queue.SimpleQueue()
+    for s in range(workers):
+        slots.put(s)
+
+    def run_one(i: int) -> dict:
+        spec = specs[i]
+        slot = slots.get()
+        try:
+            verdict = prove_non_vacuous(
+                spec["source_path"],
+                spec["asserted_line"],
+                spec["test_cmd"],
+                runner=runner,
+                project_root=spec.get("project_root"),
+                env=worker_env[slot] if worker_env is not None else None,
+            )
+        finally:
+            slots.put(slot)
+        if ids is not None:
+            verdict = {**verdict, "id": ids[i]}
+        return verdict
+
+    if workers == 1 or len(batch) <= 1:
+        for i in batch:
+            results[i] = run_one(i)
+    else:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = {i: pool.submit(run_one, i) for i in batch}
+            try:
+                for i in batch:
+                    results[i] = futures[i].result()
+            except BaseException:
+                for f in futures.values():
+                    f.cancel()
+                raise
+    for i in solo:  # load-sensitive: alone, after the batch
+        results[i] = run_one(i)
+    return [results[i] for i in range(len(specs))]
