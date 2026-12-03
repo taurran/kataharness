@@ -328,6 +328,7 @@ SKILL_WORK_CLASS: dict[str, str] = {
     "kata-readiness":   "critical",  # readiness assessment
     "kata-sprint":      "coding",    # sprint execution — build
     "kata-worktree":    "coding",    # worktree management — build support
+    "kata-gitops":      "critical",  # default-branch protection — release-path gate
 
     # -----------------------------------------------------------------------
     # evaluate/
