@@ -205,6 +205,11 @@ def test_selection_is_deterministic(repo: Path) -> None:
     assert one == two
 
 
+def test_cli_refuses_traversal_in_spec_path(repo: Path) -> None:
+    assert delta_select.main(["--repo", str(repo), "--base", "HEAD",
+                              "--specs", "../specs.json", "--json"]) == 2
+
+
 def test_cli_json(repo: Path, tmp_path: Path) -> None:
     base = _git(repo, "rev-parse", "HEAD")
     head = _commit(repo, {"src/b.rs": "q\n"}, "b")

@@ -47,7 +47,7 @@ import json
 import subprocess
 import sys
 from collections.abc import Iterable, Mapping, Sequence
-from pathlib import PurePosixPath, PureWindowsPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 _GIT_TIMEOUT_S = 60
@@ -273,15 +273,23 @@ def _build_parser() -> argparse.ArgumentParser:
     return ap
 
 
+def _safe_input_path(raw: str) -> Path:
+    """Reject a ``..`` segment (CWE-23, mirrors gate_emit._safe_path), then resolve."""
+    p = Path(raw)
+    if any(part == ".." for part in p.parts):
+        raise ValueError(f"refusing path with '..' traversal: {raw!r}")
+    return p.resolve()
+
+
 def main(argv: list[str] | None = None) -> int:
     """CLI entry point.  Exit 0 on a clean selection, 1 when it failed closed."""
     args = _build_parser().parse_args(argv)
     try:
-        with open(args.specs, encoding="utf-8") as fh:
+        with _safe_input_path(args.specs).open(encoding="utf-8") as fh:
             specs = json.load(fh)
         previous = None
         if args.previous_ids:
-            with open(args.previous_ids, encoding="utf-8") as fh:
+            with _safe_input_path(args.previous_ids).open(encoding="utf-8") as fh:
                 previous = json.load(fh)
         if not isinstance(specs, list) or (previous is not None and not isinstance(previous, list)):
             raise ValueError("specs and previous-ids must be JSON lists")
