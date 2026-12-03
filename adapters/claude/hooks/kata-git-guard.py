@@ -36,7 +36,7 @@ def decide(event: dict) -> dict | None:
     if event.get("tool_name") not in _INSPECTED_TOOLS:
         return None
     command = (event.get("tool_input") or {}).get("command")
-    if not isinstance(command, str) or "git" not in command:
+    if not isinstance(command, str) or "git" not in command.lower():
         return None
     tools_dir = Path(__file__).resolve().parents[3] / "tools"
     if str(tools_dir) not in sys.path:

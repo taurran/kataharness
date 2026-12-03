@@ -160,6 +160,99 @@ def test_shell_read_only_git_allowed(tmp_path: Path) -> None:
         assert git_guard.check_shell_command(cmd, repo).allowed, cmd
 
 
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        'bash -c "git commit -m x"',
+        "sh -c 'git push origin master'",
+        'pwsh -Command "git commit -m x"',
+        "sudo git commit -m x",
+        "env FOO=1 git commit -m x",
+        "command git commit -m x",
+        "echo x | xargs git commit -m",
+        "& git commit -m x",
+        "GIT commit -m x",
+        "git status & git commit -m x",
+        "if true; then git commit -m x; fi",
+        "(git commit -m x)",
+        "echo $(git commit -m x)",
+        "git merge --no-ff feat/x",
+        "git branch -f master HEAD~1",
+        "git update-ref refs/heads/master HEAD",
+        "git push --force --force-with-lease origin feat/x",
+        "git push origin feat/x --force",
+    ],
+)
+def test_shell_bypass_shapes_refused(tmp_path: Path, cmd: str) -> None:
+    repo = _repo(tmp_path, "master")
+    assert not git_guard.check_shell_command(cmd, repo).allowed, cmd
+
+
+def test_switch_to_master_then_commit_refused(tmp_path: Path) -> None:
+    repo = _repo(tmp_path, "feat/x")
+    for cmd in (
+        "git switch master && git commit -m x",
+        "git checkout master; git commit -m x",
+        "git checkout -B main && git commit -m x",
+        'bash -c "git switch master && git commit -m x"',
+    ):
+        assert not git_guard.check_shell_command(cmd, repo).allowed, cmd
+
+
+def test_switch_off_master_then_commit_allowed(tmp_path: Path) -> None:
+    repo = _repo(tmp_path, "master")
+    assert git_guard.check_shell_command("git switch -c feat/y && git commit -m x", repo).allowed
+    assert git_guard.check_shell_command("git checkout -- a.txt", repo).allowed
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "git merge --abort",
+        "git cherry-pick --continue",
+        "git am --skip",
+        "git log master",
+        "git merge-base master HEAD",
+        "git branch -d feat/old",
+        "git branch feat/new",
+        "git diff master...HEAD",
+        "git status 2>&1",
+    ],
+)
+def test_legitimate_on_master_allowed(tmp_path: Path, cmd: str) -> None:
+    repo = _repo(tmp_path, "master")
+    assert git_guard.check_shell_command(cmd, repo).allowed, cmd
+
+
+def test_push_option_flag_not_taken_as_force() -> None:
+    assert git_guard.check_push_args(["-o", "ci.skip", "origin", "feat/x"], "feat/x", P).allowed
+
+
+def test_commit_outside_a_repo_allowed(tmp_path: Path) -> None:
+    assert git_guard.check_shell_command("git commit -m x", tmp_path).allowed
+
+
+def test_windows_and_powershell_cd(tmp_path: Path) -> None:
+    repo = _repo(tmp_path, "master")
+    other = tmp_path / "elsewhere"
+    other.mkdir()
+    win = str(repo)  # native separators (backslashes on Windows)
+    for cmd in (
+        f"cd {win}; git commit -m x",
+        f'Set-Location "{win}"; git commit -m x',
+        f"Push-Location -Path {win}; git commit -m x",
+        f'& "git.exe" -C "{win}" commit -m x',
+    ):
+        assert not git_guard.check_shell_command(cmd, other).allowed, cmd
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Git-Bash drive paths are a Windows shape")
+def test_git_bash_drive_path_mapping() -> None:
+    assert git_guard._native_path("/c/Dev/repo") == "C:/Dev/repo"
+    assert git_guard._native_path("/c") == "C:/"
+    assert git_guard._native_path("relative/x") == "relative/x"
+
+
 def test_cli_pre_commit(tmp_path: Path) -> None:
     repo = _repo(tmp_path, "master")
     proc = subprocess.run(

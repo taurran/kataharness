@@ -124,10 +124,10 @@ git worktree add ../<repo>-<topic> -b feat/<topic> origin/master
 ## 8. Releases
 
 - Tag only commits on the default branch, after their PR merged: annotated SemVer tags
-  `git tag -a v1.4.0 -m "…"` then `git push origin v1.4.0`. Major = breaking or new phase,
-  minor = feature, patch = fix.
+  (`git tag -a v1.4.0 -m "…"`). Major = breaking or new phase, minor = feature, patch = fix.
 - Update `CHANGELOG.md` in the PR that prepares the release.
-- Pushing a tag or publishing a release is the human's call, like a merge.
+- Pushing the tag (`git push origin v1.4.0`) or publishing a release is the human's call, like a
+  merge: propose the tag and its message, and push it only on their explicit yes.
 
 ## 9. Protect the default branch (once per repository)
 
@@ -152,7 +152,13 @@ plan), say so plainly and rely on the local guard below until it can.
 
 - **Claude adapter:** the `PreToolUse` hook `adapters/claude/hooks/kata-git-guard.py` (registered in
   `adapters/claude/settings.snippet.json`) denies a Bash/PowerShell command that would commit, merge,
-  cherry-pick, revert or am on the default branch, push to it, delete it, or plain force-push.
+  cherry-pick, revert or am on the default branch (also after a `git switch`/`checkout` onto it in the
+  same line), push to it, delete it, move its ref (`branch -f`, `update-ref`), or plain force-push. It
+  follows command chains, subshells, `cd`/`Set-Location`, `git -C`, wrappers such as `sudo`/`env`/
+  `xargs`/`&`, and nested `bash -c` / `pwsh -Command` strings.
+- **Not detected — your discipline, backstopped by the ruleset:** `gh pr merge` without the human's
+  go-ahead; local `reset`/`rebase`/amend on the default branch (harmless until pushed, and that push
+  is refused); anything hidden in aliases, scripts or variables.
 - **Any tool, git-native:** call `python <harness>/tools/git_guard.py pre-commit` from
   `.git/hooks/pre-commit` and `… pre-push` from `.git/hooks/pre-push`. Installing a git hook changes a
   repository's configuration, so the human approves it.
