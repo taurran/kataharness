@@ -6,7 +6,7 @@ description: >-
   per task into isolated worktrees, gate every task default-FAIL, route escalations, and hold the no-drift
   line. Invoke when you have a frozen plan and need faithful distributed execution (not re-planning).
 license: Apache-2.0
-version: 0.18.0
+version: 0.19.0
 category: coordinate
 status: beta
 agnostic: true
@@ -1369,6 +1369,18 @@ dispatchable work exists, the run keeps moving; it only stalls for a human when 
 ## Final gate
 After the frontier drains (all tasks integrated), on the integration branch:
 1. Full default-FAIL gate green (tests + security + deterministic build).
+   **Delta gate — never test unchanged code twice** (owner rule 2026-12-02). A gate (final, task or
+   re-gate) re-runs only the checks whose inputs changed since that check's last full pass; every
+   other check **carries** its earlier result, recorded with its evidence (base SHA, head SHA, the
+   diff showing none of its inputs changed). Select with `tools/delta_select.py` (`--json`): a planted
+   break re-runs when it is new or its target file or test inputs changed; a test check re-runs
+   when production code changed (`production_changed`), and changed test files always run.
+   **Full re-run** only when the toolchain, dependencies, lockfile or the check itself changed
+   (`--global-input`), or the owner asks. Run independent checks in **parallel workers**
+   (`mutation_run.prove_many(workers=N, worker_env=…)`, one build cache per worker, e.g.
+   `CARGO_TARGET_DIR`); run **load-sensitive** checks (live loopback, timing) **alone, after** the
+   batch (`solo`). **State the expected wall time before starting any long run.** A selection that
+   fails closed (unknown base, git error) means everything re-runs — never a guessed carry.
 2. **Emit the gate artifact set** before handing to [[kata-evaluate]]:
    run `tools/gate_emit.py` (the canonical emitter) to produce `.kata/RESULT.json`,
    `.kata/footprint.json`, and — **for any code-bearing run** — `.kata/mutation.json`.

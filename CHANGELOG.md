@@ -10,6 +10,29 @@ semver is tracked independently in each skill's frontmatter `version` field — 
 
 ## [Unreleased]
 
+### Added — delta gate: never test unchanged code twice (2026-12-02)
+
+Owner rule from a real run, where a planned two-day serial gate re-ran every planted-break list and
+the full suite although most code was unchanged since the last fully passing gate: *"We only need to
+test modified code/files."*
+
+- **Added:** `tools/delta_select.py` — deterministic selection of which gate checks re-run and which
+  carry their earlier result. A check re-runs when it is new, when one of its target/input paths
+  changed since its last full pass, or when a global input (toolchain, dependencies, lockfile)
+  changed; every carry records base SHA, head SHA and the diff as evidence. `production_changed`
+  says whether a full-suite result may be carried (only tests/docs changed). CLI with `--json`.
+  Fails closed: unknown refs, git errors or any malformed spec ⇒ everything re-runs.
+- **Added:** `mutation_run.prove_many` options — `workers` + `worker_env` (parallel planted-break
+  runs, one env slot per in-flight worker, e.g. its own `CARGO_TARGET_DIR`), `solo` specs run alone
+  after the batch, and `since=` / `previous_results=` carrying unchanged planted breaks via
+  `delta_select`. Env overrides are path-redirected into the sandbox and cannot touch the
+  determinism-pinned keys; defaults keep the original serial behaviour and record shape.
+- **Changed:** `kata-orchestrate` 0.19.0 (§ Final gate: the delta-gate rule — carry with evidence,
+  full re-run only on toolchain/dependency/lockfile/check change or owner request, parallel
+  workers, load-sensitive checks alone, state expected wall time before any long run) ·
+  `kata-evaluate` 0.4.0 (a carried result passes only with evidence the evaluator re-derives).
+- `protocol/exec-safety.md`: the new read-only git sink `delta_select._git` registered.
+
 ### Added/Fixed — Backlog Burn 02 + the loop-bypass reckoning (2026-08-16, merged as PR #54/#56)
 
 Five ≤1-file fixes run as the second Backlog Burn — the first under the BBM-1..11 rules (hybrid
