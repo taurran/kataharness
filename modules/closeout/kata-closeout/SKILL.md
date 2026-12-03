@@ -7,7 +7,7 @@ description: >-
   build-new / cleanly undo the whole run), and hands the decision to the conductor's loop-back — never gates
   correctness.
 license: Apache-2.0
-version: 0.1.0
+version: 0.2.0
 category: handoff
 status: beta
 agnostic: true
@@ -255,6 +255,9 @@ Present the available git actions based on the current branch state (read via `B
 - **Commit** — stage the declared footprint files and commit with a conventional commit message.
 - **Push** — push the branch to the remote (only after explicit approval).
 - **Merge** — merge to the target branch (only after explicit approval; present a dry-run diff first).
+  When the target is the default branch (`master`/`main`), the route is [[kata-gitops]]: push the run's
+  branch, open a pull request, wait for CI and review, and merge on the platform only on the human's yes —
+  never a local merge into the default branch followed by a push.
 
 Carry out **only the actions the human selects**. Never auto-push or auto-merge. The git actions are
 **human-gated** (spine principle #2 — no plan drift; no autonomous git actions beyond commit).

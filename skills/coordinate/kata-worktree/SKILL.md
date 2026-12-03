@@ -6,7 +6,7 @@ description: >-
   human's active checkout. Covers creating/removing worktrees, per-task branches, clean disjoint merges,
   and the cross-repo rule (isolate the TARGET repo, not the harness repo).
 license: Apache-2.0
-version: 0.1.0
+version: 0.2.0
 category: coordinate
 status: beta
 agnostic: true
@@ -29,6 +29,9 @@ right isolation primitive ([[LESSONS-LEARNED]] L2).
 
 ## Rules
 - **One worktree per concurrent task-owner.** Sequential single-task waves may share one integration worktree.
+- **Branch from the remote default branch, land through a pull request.** Fork points come from
+  `origin/<default>`; integration and task branches never merge into the default branch locally. The
+  route to the default branch is [[kata-gitops]] (PR, CI, review, the human's go-ahead).
 - **Never disturb the human's checkout.** Do not `git checkout` in a working tree someone else is using.
   Create *new* worktrees instead; the human's active branch stays untouched.
 - **Isolate the TARGET repo, not the harness repo.** When the orchestrator's session repo differs from the

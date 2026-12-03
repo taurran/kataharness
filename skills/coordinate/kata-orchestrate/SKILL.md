@@ -6,7 +6,7 @@ description: >-
   per task into isolated worktrees, gate every task default-FAIL, route escalations, and hold the no-drift
   line. Invoke when you have a frozen plan and need faithful distributed execution (not re-planning).
 license: Apache-2.0
-version: 0.18.0
+version: 0.18.1
 category: coordinate
 status: beta
 agnostic: true
@@ -1524,7 +1524,8 @@ After the frontier drains (all tasks integrated), on the integration branch:
       a contract surface, execute the contract-surface supersede route in `## Escalation`.)**
 
 7. **Adversarial red-team before merge — on a code/contract-bearing build (L12).** After [[kata-evaluate]]
-   returns PASS, and **before merge-to-master**, dispatch [[kata-review]] (**≥ standard tier** — a merge-gate
+   returns PASS, and **before merge-to-master** (itself only through a pull request on the human's go-ahead —
+   [[kata-gitops]]; the conductor never commits, merges or pushes to the default branch), dispatch [[kata-review]] (**≥ standard tier** — a merge-gate
    warrants depth; do not red-team a contract change at `essential`) as a **separate fresh-context, no-write**
    adversarial subagent whose job is to *break* the result — not re-grade conformance, but hunt the failure modes
    the default-FAIL gate structurally misses: documentation-only seams (wired-in-prose, dead-in-a-real-run),
