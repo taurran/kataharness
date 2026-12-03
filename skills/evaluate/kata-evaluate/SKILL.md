@@ -6,7 +6,7 @@ description: >-
   cannot rubber-stamp the builder's work. Checks acceptance criteria, the green gate, drift against LOCKED
   decisions, and scope.
 license: Apache-2.0
-version: 0.3.2
+version: 0.4.0
 category: evaluate
 status: beta
 agnostic: true
@@ -54,8 +54,11 @@ also read `ASSUMPTIONS.md` if [[kata-defer]] produced one (the autonomous floor'
    compatible).
 2. **Green gate.** Run it yourself: the project's full test command (count + 0 fail + 0 skip), a deterministic
    build (identical size on re-run where claimed), and **the security scan** — **tool-agnostic** (whatever
-   scanner the project/toolchain provides; never assume a specific vendor). Paste the numbers. The verdict
-   depends on `kata.config.securityScan` (Lever 2 / F6; **absent ⇒ `when-available`**, BC):
+   scanner the project/toolchain provides; never assume a specific vendor). **Delta gate:** you re-run only
+   what changed since each check's last full pass ([[kata-orchestrate]] § Final gate); a **carried** result
+   passes only with its evidence (base SHA where it fully passed, head SHA, and a diff you re-derive yourself
+   showing none of its inputs changed — `tools/delta_select.py --json`). A carry without that evidence, or
+   one whose inputs did change, ⇒ NEEDS_WORK. Paste the numbers. The security-scan verdict depends on `kata.config.securityScan` (Lever 2 / F6; **absent ⇒ `when-available`**, BC):
    - **`required`** — fail-closed: a scan that is not clean — **or that cannot run (no scanner wired /
      unsupported toolchain)** — AND has no sound documented-acceptance ⇒ NEEDS_WORK. Under `required`,
      scanner-absence **never** degrades-and-passes (the degrade-and-surface carve-out is `when-available`-only).
