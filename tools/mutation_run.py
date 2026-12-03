@@ -420,6 +420,13 @@ def _delta_plan(
     ]
     usable = [k for k, v in previous.items() if isinstance(v, dict) and isinstance(v.get("nonVacuous"), bool)
               and isinstance(v.get("testWentRed"), bool)]
+    # Re-runs execute on the files on disk, so a carry is only comparable when head IS the
+    # checked-out commit; any other head (or an unresolvable one) carries nothing.
+    try:
+        if delta_select._resolve(str(repo_root), head) != delta_select._resolve(str(repo_root), "HEAD"):
+            return ids, {}
+    except delta_select.SelectionError:
+        return ids, {}
     selection = delta_select.select(str(repo_root), since, head, checks, previous_ids=usable,
                                     global_inputs=global_inputs)
     evidence = {c["id"]: c["evidence"] for c in selection["carry"]}

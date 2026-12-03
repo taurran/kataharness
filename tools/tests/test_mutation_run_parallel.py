@@ -384,3 +384,31 @@ def test_spec_id_changes_with_inputs_and_root(tmp_path: Path) -> None:
     base_id = mutation_run.mutation_spec_id(spec, tmp_path)
     assert mutation_run.mutation_spec_id({**spec, "inputs": ["tests/"]}, tmp_path) != base_id
     assert mutation_run.mutation_spec_id({**spec, "project_root": str(tmp_path)}, tmp_path) != base_id
+
+
+# ---------------------------------------------------------------------------
+# Re-check of #71 (SHIP-WITH-FIXES): remaining stale-carry paths
+# ---------------------------------------------------------------------------
+
+def test_since_head_not_checked_out_carries_nothing(tmp_path: Path) -> None:
+    """MUTATION PROOF: dropping the head == HEAD guard in _delta_plan carries here."""
+    paths, base, specs, previous = _baseline(tmp_path, ["tests/"])
+    (tmp_path / "unrelated.txt").write_text("x\n", encoding="utf-8")
+    _git(tmp_path, "add", "unrelated.txt")
+    _git(tmp_path, "commit", "-qm", "later")             # HEAD moves on; head=base is older
+    paths[0].write_text("def f():\n    return 1\n# dirty\n", encoding="utf-8")
+    calls, runner = _counting()
+    out = mutation_run.prove_many(specs, runner=runner, since=base, repo=str(tmp_path),
+                                  head=base, previous_results=previous)
+    assert not any(r.get("carried") for r in out) and len(calls) == 8
+
+
+def test_since_skip_worktree_fails_closed(tmp_path: Path) -> None:
+    """MUTATION PROOF: dropping _require_honest_index carries a hidden test edit."""
+    _paths, base, specs, previous = _baseline(tmp_path, ["tests/"])
+    _git(tmp_path, "update-index", "--skip-worktree", "tests/test_m.py")
+    (tmp_path / "tests" / "test_m.py").write_text("def test_f():\n    pass\n", encoding="utf-8")
+    calls, runner = _counting()
+    out = mutation_run.prove_many(specs, runner=runner, since=base, repo=str(tmp_path),
+                                  previous_results=previous)
+    assert not any(r.get("carried") for r in out) and len(calls) == 8

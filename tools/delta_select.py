@@ -34,7 +34,13 @@ puts EVERY check in ``rerun`` and sets ``error``.  A carry is only ever issued o
 a diff git actually produced.  Patterns are relative to the repository top; ``\\``
 separators and a leading ``./`` are normalized.  When ``head`` is the checked-out
 commit the diff is taken against the working tree, so uncommitted edits and
-untracked files count as changed.
+untracked files count as changed.  An index that hides edits (``--skip-worktree``,
+sparse checkout, ``--assume-unchanged``) and non-UTF-8 git output also fail closed;
+global inputs are judged against each check's own ``passed_at`` diff.
+
+Known limits (not detected — declare such files in ``global_inputs`` or run a full pass):
+files git ignores (``.gitignore``) that tests read, and the targets of symlinks (git
+diffs only the link itself).
 
 Security note
 -------------
@@ -78,7 +84,21 @@ def _git(repo: str, args: list[str]) -> str:
     if proc.returncode != 0:
         msg = proc.stderr.decode("utf-8", "replace").strip().splitlines()
         raise SelectionError(f"git {args[0]} failed: {msg[-1] if msg else proc.returncode}")
-    return proc.stdout.decode("utf-8")
+    try:
+        return proc.stdout.decode("utf-8")
+    except UnicodeDecodeError:
+        raise SelectionError(f"git {args[0]}: output is not UTF-8 (non-UTF-8 path?)") from None
+
+
+def _require_honest_index(repo: str) -> None:
+    """Raise SelectionError if git is told to ignore working-tree edits to any tracked file.
+
+    ``--skip-worktree`` (also used by sparse checkout) and ``--assume-unchanged`` hide edits from
+    ``git diff``, so a check could carry while its file differs on disk.
+    """
+    for line in _git(repo, ["ls-files", "-v", "-z"]).split("\0"):
+        if line and (line[0] == "S" or line[0].islower()):
+            raise SelectionError(f"index hides working-tree edits (skip-worktree/assume-unchanged): {line[2:]}")
 
 
 def _resolve(repo: str, ref: str) -> str:
@@ -242,6 +262,7 @@ def select(
     global_inputs = [normalize_pattern(g) for g in global_inputs]
     try:
         _require_toplevel(repo)
+        _require_honest_index(repo)
         head_sha = _resolve(repo, head)
         worktree = head_sha == _resolve(repo, "HEAD")
         diffs: dict[str, tuple[str, list[str]]] = {}
@@ -252,7 +273,7 @@ def select(
                 diffs[ref] = (sha, _changed_files(repo, sha, head_sha, worktree=worktree))
             return diffs[ref]
 
-        base_sha, base_changed = diff_for(base)
+        base_sha, _base_changed = diff_for(base)
         for spec in checked:
             if spec.get("passed_at"):
                 diff_for(spec["passed_at"])
@@ -268,13 +289,14 @@ def select(
         return fail_all(str(exc))
 
     known = None if previous_ids is None else set(previous_ids)
-    global_hit = sorted(p for p in base_changed if any(spec_matches(p, g) for g in global_inputs))
     rerun: list[dict] = []
     carry: list[dict] = []
     for spec in checked:
         cid, solo = spec["id"], spec.get("solo", False)
         patterns = [*spec["targets"], *spec.get("inputs", [])]
         check_base, changed = diffs[spec.get("passed_at") or base]
+        # global inputs are judged against THIS check's own base (passed_at may be older than base)
+        global_hit = sorted(p for p in changed if any(spec_matches(p, g) for g in global_inputs))
         matched = [p for p in changed if any(spec_matches(p, pat) for pat in patterns)]
         if global_hit:
             rerun.append(_rerun(cid, "global-input-changed", global_hit, solo))

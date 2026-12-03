@@ -244,3 +244,23 @@ def test_repo_subfolder_fails_closed(tmp_path: Path) -> None:
     _git(tmp_path, "commit", "-q", "-m", "base")
     out = delta_select.select(str(sub), "HEAD", "HEAD", [{"id": "c", "targets": ["sub/a.py"]}])
     assert out["carry"] == [] and "top of the git repository" in out["error"]
+
+
+def test_global_inputs_judged_against_each_checks_passed_at(tmp_path: Path) -> None:
+    """MUTATION PROOF: computing global hits from base's diff only carries here."""
+    (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "uv.lock").write_text("v1\n", encoding="utf-8")
+    _git(tmp_path, "init", "-q")
+    _git(tmp_path, "config", "user.email", "t@example.invalid")
+    _git(tmp_path, "config", "user.name", "t")
+    _git(tmp_path, "config", "commit.gpgsign", "false")
+    _git(tmp_path, "add", "-A")
+    _git(tmp_path, "commit", "-q", "-m", "b0")
+    b0 = _git(tmp_path, "rev-parse", "HEAD")
+    (tmp_path / "uv.lock").write_text("v2\n", encoding="utf-8")
+    _git(tmp_path, "commit", "-qam", "b1 deps")
+    b1 = _git(tmp_path, "rev-parse", "HEAD")
+    out = delta_select.select(str(tmp_path), b1, "HEAD",
+                              [{"id": "c", "targets": ["a.py"], "passed_at": b0}],
+                              global_inputs=["uv.lock"])
+    assert out["carry"] == [] and out["rerun"][0]["reason"] == "global-input-changed"
