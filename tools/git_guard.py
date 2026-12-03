@@ -20,17 +20,24 @@ What is refused:
 
 * creating a commit while the default branch is checked out (``commit``, ``merge``, ``cherry-pick``,
   ``revert``, ``am``; their ``--abort``/``--quit``/``--continue``/``--skip`` forms are allowed) —
-  including when an earlier ``git switch``/``git checkout`` in the same command line moves onto it;
-* pushing to the default branch, by name, ``HEAD:<default>``, ``refs/heads/<default>``, or a bare
-  ``git push`` while on it; ``--mirror``/``--all``; deleting it on the remote;
+  and, conservatively, any commit later in a command line that switches onto the default branch
+  anywhere (even if the switch fails or is reversed; run the switch as its own command);
+* pushing to the default branch, by name, ``HEAD:<default>``, ``refs/heads/<default>``, short forms
+  such as ``heads/<default>``, a wildcard refspec, or a bare ``git push`` while on it;
+  ``--mirror``/``--all``; deleting it on the remote;
 * force-pushing (``--force``, ``-f``, ``+refspec``) to any branch — only ``--force-with-lease`` on a
   non-default branch is allowed, and never alongside a plain ``--force``;
-* moving the default branch's ref directly (``git branch -f|-M|-C <default>``,
-  ``git update-ref refs/heads/<default>``).
+* moving the default branch's ref directly (``git branch -f|-M|-C|--move <default>``,
+  ``git update-ref refs/heads/<default>`` or ``HEAD`` while on it, ``git update-ref --stdin``).
+
+Quoted text and heredoc bodies are never split into commands, so a commit message that mentions
+``git push origin master`` is not refused. Shell redirections (``2>&1``, ``> /dev/null``) are ignored.
 
 Not detected (behavioural rules in the skill, backstopped by the ruleset): ``gh pr merge`` without the
-human's go-ahead, local ``reset``/``rebase`` on the default branch (harmless until pushed, and the
-push is refused), and anything hidden behind aliases, scripts or variables.
+human's go-ahead, ``git pull`` creating a merge commit on the default branch, local ``reset``/
+``rebase`` on the default branch (harmless until pushed, and the push is refused), ``git -c``
+config injection, ``GIT_DIR``/``popd``/``cd -``, command substitution inside double quotes, and
+anything hidden behind aliases, scripts or variables.
 
 It is stdlib-only and best effort.
 """
@@ -41,7 +48,7 @@ import re
 import shlex
 import subprocess
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 #: Branch names always treated as default branches, in addition to the remote's HEAD.
@@ -52,9 +59,6 @@ COMMIT_CREATING = frozenset({"commit", "merge", "cherry-pick", "revert", "am"})
 
 #: flags that end or resume an in-progress operation rather than create a new commit.
 _SEQUENCER_FLAGS = frozenset({"--abort", "--quit", "--continue", "--skip"})
-
-#: shell control operators and grouping that separate simple commands.
-_SEGMENT_SPLIT = re.compile(r"&&|\|\||;|\||&|\n|\$\(|`|\(|\)|\{|\}")
 
 #: git global options that take a separate value argument.
 _GLOBAL_OPTS_WITH_VALUE = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace"})
@@ -121,11 +125,19 @@ def _strip_ref(ref: str) -> str:
     return ref[len("refs/heads/"):] if ref.startswith("refs/heads/") else ref
 
 
+def _names_protected(ref: str, protected: frozenset[str]) -> bool:
+    """True when ``ref`` can name a default branch: its last path part is protected, or it is a wildcard.
+
+    Git expands short forms (``heads/master``, ``origin/master``), so the last component decides.
+    """
+    return "*" in ref or ref.rstrip("/").split("/")[-1] in protected
+
+
 def check_commit(
     branch: str | None, protected: frozenset[str], subcommand: str = "commit", args: list[str] | None = None
 ) -> Verdict:
     """Refuse a commit-creating ``subcommand`` while a protected branch is checked out."""
-    if args and any(a in _SEQUENCER_FLAGS for a in args):
+    if args and args[0] in _SEQUENCER_FLAGS:
         return ALLOW
     if branch is not None and branch in protected:
         return Verdict(
@@ -181,7 +193,7 @@ def check_push_args(args: list[str], branch: str | None, protected: frozenset[st
     if not refspecs and branch is not None:
         targets.append(branch)  # bare `git push [remote]` pushes the current branch
 
-    hits = sorted({t for t in targets if t in protected})
+    hits = sorted({t for t in targets if _names_protected(t, protected)})
     if hits and delete:
         return Verdict(False, f"kata-gitops: deleting default branch {hits} on the remote is refused.")
     if hits:
@@ -199,35 +211,49 @@ def check_push_args(args: list[str], branch: str | None, protected: frozenset[st
     return ALLOW  # --force-with-lease / --force-if-includes alone are the permitted forms
 
 
-def check_ref_move(sub: str, args: list[str], protected: frozenset[str]) -> Verdict:
-    """Refuse ``git branch -f|-M|-C <default>`` and ``git update-ref refs/heads/<default>``."""
-    positionals = [a for a in args if not a.startswith("-")]
+_RENAME_FLAGS = frozenset({"-m", "-M", "-c", "-C", "--move", "--copy"})
+_FORCE_BRANCH_FLAGS = frozenset({"-f", "--force"})
+
+
+def check_ref_move(sub: str, args: list[str], protected: frozenset[str], branch: str | None = None) -> Verdict:
+    """Refuse moving a default branch's ref: ``git branch -f|-M|-C|--move <default>``, ``git update-ref``."""
     if sub == "update-ref":
-        if positionals and _strip_ref(positionals[0]) in protected and positionals[0].startswith("refs/heads/"):
-            return Verdict(False, f"kata-gitops: moving default branch '{_strip_ref(positionals[0])}' with update-ref is refused.")
+        if "--stdin" in args:
+            return Verdict(False, "kata-gitops: `git update-ref --stdin` is refused; refs move through commits and PRs.")
+        positionals: list[str] = []
+        skip = False
+        for arg in args:
+            if skip:
+                skip = False
+            elif arg == "-m":
+                skip = True
+            elif not arg.startswith("-"):
+                positionals.append(arg)
+        if positionals:
+            target = positionals[0]
+            on_default = target == "HEAD" and branch is not None and branch in protected
+            if on_default or (target.startswith("refs/heads/") and _names_protected(target, protected)):
+                return Verdict(False, f"kata-gitops: moving default branch with `git update-ref {target}` is refused.")
         return ALLOW
-    forcing = any(a in ("-f", "--force", "-M", "-C") for a in args)
-    renaming_onto = any(a in ("-m", "-M", "-c", "-C") for a in args) and len(positionals) >= 1
-    if (forcing or renaming_onto) and positionals:
-        target = positionals[-1] if renaming_onto else positionals[0]
+    positionals = [a for a in args if not a.startswith("-")]
+    renaming = any(a in _RENAME_FLAGS for a in args)
+    forcing = any(a in _FORCE_BRANCH_FLAGS for a in args)
+    if (renaming or forcing) and positionals:
+        target = positionals[-1] if renaming else positionals[0]
         if target in protected:
             return Verdict(False, f"kata-gitops: rewriting default branch '{target}' with `git branch` is refused.")
     return ALLOW
 
 
-def _switch_target(sub: str, args: list[str]) -> str | None:
-    """Return the branch a ``git switch``/``git checkout`` moves onto, or None (path checkout etc.)."""
-    if "--" in args:
-        return None
+def _switch_targets(sub: str, args: list[str]) -> list[str]:
+    """Names a ``git switch``/``git checkout`` could move onto (conservative: paths may be included)."""
+    if sub == "checkout" and "--" in args[:-1]:
+        return []  # `checkout <tree-ish> -- <paths>` restores files; the branch does not change
     for i, arg in enumerate(args):
         if arg in ("-b", "-B", "-c", "-C", "--orphan") and i + 1 < len(args):
-            return args[i + 1]
-    positionals = [a for a in args if not a.startswith("-")]
-    if sub == "switch" and positionals:
-        return positionals[0]
-    if sub == "checkout" and len(positionals) == 1:
-        return positionals[0]
-    return None
+            return [args[i + 1]]
+    positionals = [a for a in args if not a.startswith("-") and a != "--"]
+    return positionals[:1]
 
 
 def _git_invocation(tokens: list[str]) -> tuple[str | None, list[str], str | None] | None:
@@ -263,13 +289,89 @@ def _unquote(token: str) -> str:
     return token
 
 
+_REDIRECT = re.compile(r"^\*?\d*(>>?|<)")
+_BARE_REDIRECT = re.compile(r"^\*?\d*(>>?|<)$")
+
+
+def _drop_redirects(tokens: list[str]) -> list[str]:
+    """Remove shell redirections (``2>&1``, ``> /dev/null``, ``*>$null``) so they are not read as args."""
+    out: list[str] = []
+    skip = False
+    for tok in tokens:
+        if skip:
+            skip = False
+            continue
+        if _REDIRECT.match(tok):
+            skip = bool(_BARE_REDIRECT.match(tok))  # a bare `>` takes the next token as its target
+            continue
+        out.append(tok)
+    return out
+
+
 def _tokens(segment: str) -> list[str]:
-    """Tokenize one simple command, keeping Windows backslash paths intact."""
+    """Tokenize one simple command, keeping Windows backslash paths intact and dropping redirections."""
     try:
-        return [_unquote(t) for t in shlex.split(segment, posix=False)]
+        raw = [_unquote(t) for t in shlex.split(segment, posix=False)]
     except ValueError:
-        # unbalanced quotes, e.g. a `bash -c "a && b"` string cut by the segment split
-        return [t.strip("'\"") for t in segment.split() if t.strip("'\"")]
+        raw = [t.strip("'\"") for t in segment.split() if t.strip("'\"")]
+    return _drop_redirects(raw)
+
+
+_HEREDOC = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
+_OPERATORS = ("&&", "||", "$(", ";", "|", "&", "\n", "(", ")", "`", "{", "}")
+
+
+def _split_commands(command: str) -> list[str]:
+    """Split a command line into simple commands at control operators outside quotes.
+
+    Quoted text (commit messages, ``bash -c`` strings) is kept whole, and heredoc bodies are skipped, so
+    a message that mentions ``git push origin master`` is never read as a command.
+    """
+    parts: list[str] = []
+    buf: list[str] = []
+    quote: str | None = None
+    heredocs: list[str] = []
+    i = 0
+    n = len(command)
+    while i < n:
+        ch = command[i]
+        if quote:
+            buf.append(ch)
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch in "'\"":
+            quote = ch
+            buf.append(ch)
+            i += 1
+            continue
+        if command.startswith("<<", i):
+            m = _HEREDOC.match(command, i)
+            if m:
+                heredocs.append(m.group(2))
+                buf.append(command[i:m.end()])
+                i = m.end()
+                continue
+        if ch == "\n" and heredocs:
+            # skip each pending heredoc body up to its terminator line
+            for word in heredocs:
+                end = re.compile(rf"^[ \t]*{re.escape(word)}[ \t]*$", re.M).search(command, i + 1)
+                i = end.end() if end else n
+            heredocs = []
+            parts.append("".join(buf))
+            buf = []
+            continue
+        op = next((o for o in _OPERATORS if command.startswith(o, i)), None)
+        if op:
+            parts.append("".join(buf))
+            buf = []
+            i += len(op)
+            continue
+        buf.append(ch)
+        i += 1
+    parts.append("".join(buf))
+    return [p.strip() for p in parts if p.strip()]
 
 
 def _native_path(path: str) -> str:
@@ -290,7 +392,9 @@ class _ShellState:
     """Simulated shell state across the segments of one command line."""
 
     here: Path
-    branch_override: dict[str, str] = field(default_factory=dict)
+    #: set once any segment switches onto a default branch; sticky for the rest of the line
+    #: (conservative: a failed or later-reversed switch still counts)
+    switched_onto: str | None = None
 
 
 def _check_segment(tokens: list[str], state: _ShellState, depth: int) -> Verdict:
@@ -306,7 +410,8 @@ def _check_segment(tokens: list[str], state: _ShellState, depth: int) -> Verdict
         base = re.split(r"[\\/]", tok)[-1].lower().removesuffix(".exe")
         if base in _SHELLS:
             for j in range(i + 1, len(tokens) - 1):
-                if tokens[j].lower() in _SHELL_COMMAND_FLAGS:
+                flag = tokens[j].lower()
+                if flag in _SHELL_COMMAND_FLAGS or re.fullmatch(r"-[a-z]*c[a-z]*", flag):
                     inner = _walk(tokens[j + 1], state, depth + 1)
                     if not inner.allowed:
                         return inner
@@ -319,32 +424,28 @@ def _check_segment(tokens: list[str], state: _ShellState, depth: int) -> Verdict
     if sub is None:
         return ALLOW
     repo = _resolve(state.here, workdir) if workdir else state.here
-    key = str(repo.resolve()) if repo.exists() else str(repo)
-
     if sub in ("switch", "checkout"):
-        target = _switch_target(sub, args)
-        if target:
-            state.branch_override[key] = target
+        protected = protected_branches(repo)
+        for name in _switch_targets(sub, args):
+            if _names_protected(name, protected) and "*" not in name:
+                state.switched_onto = name.rstrip("/").split("/")[-1]
         return ALLOW
     if sub not in COMMIT_CREATING and sub not in ("push", "branch", "update-ref"):
         return ALLOW
 
     protected = protected_branches(repo)
-    branch = state.branch_override.get(key) or current_branch(repo)
+    branch = state.switched_onto or current_branch(repo)
     if sub == "push":
         return check_push_args(args, branch, protected)
     if sub in ("branch", "update-ref"):
-        return check_ref_move(sub, args, protected)
+        return check_ref_move(sub, args, protected, branch)
     return check_commit(branch, protected, sub, args)
 
 
 def _walk(command: str, state: _ShellState, depth: int) -> Verdict:
     if depth > 3:
         return ALLOW
-    for part in _SEGMENT_SPLIT.split(command):
-        part = part.strip()
-        if not part:
-            continue
+    for part in _split_commands(command):
         tokens = _tokens(part)
         if not tokens:
             continue
@@ -371,7 +472,7 @@ def check_pre_push_lines(lines: list[str], protected: frozenset[str]) -> Verdict
             continue
         local_ref, _local_sha, remote_ref, _remote_sha = parts
         target = _strip_ref(remote_ref)
-        if target in protected:
+        if _names_protected(target, protected):
             action = "deleting" if local_ref == "(delete)" else "pushing to"
             return Verdict(False, f"kata-gitops: {action} default branch '{target}' is refused; open a pull request.")
     return ALLOW

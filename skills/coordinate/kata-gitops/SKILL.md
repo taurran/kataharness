@@ -152,13 +152,18 @@ plan), say so plainly and rely on the local guard below until it can.
 
 - **Claude adapter:** the `PreToolUse` hook `adapters/claude/hooks/kata-git-guard.py` (registered in
   `adapters/claude/settings.snippet.json`) denies a Bash/PowerShell command that would commit, merge,
-  cherry-pick, revert or am on the default branch (also after a `git switch`/`checkout` onto it in the
-  same line), push to it, delete it, move its ref (`branch -f`, `update-ref`), or plain force-push. It
-  follows command chains, subshells, `cd`/`Set-Location`, `git -C`, wrappers such as `sudo`/`env`/
-  `xargs`/`&`, and nested `bash -c` / `pwsh -Command` strings.
+  cherry-pick, revert or am on the default branch, push to it (any refspec form, including wildcards),
+  delete it, move its ref (`branch -f`/`--move`, `update-ref`), or plain force-push. It follows command
+  chains, subshells, `cd`/`Set-Location`, `git -C`, redirections, wrappers such as `sudo`/`env`/
+  `xargs`/`&`, and nested `bash -c` / `pwsh -Command` strings; quoted commit messages and heredoc
+  bodies are never read as commands.
+- **Conservative on switches:** a command line that switches onto the default branch anywhere, or
+  starts on it, refuses every later commit in that line — even `git switch -c feat/x && git commit`
+  run from master. Run the switch as its own command, then commit.
 - **Not detected — your discipline, backstopped by the ruleset:** `gh pr merge` without the human's
-  go-ahead; local `reset`/`rebase`/amend on the default branch (harmless until pushed, and that push
-  is refused); anything hidden in aliases, scripts or variables.
+  go-ahead; `git pull` creating a merge commit on the default branch; local `reset`/`rebase`/amend
+  on it (harmless until pushed, and that push is refused); `git -c` config injection; anything hidden
+  in aliases, scripts or variables.
 - **Any tool, git-native:** call `python <harness>/tools/git_guard.py pre-commit` from
   `.git/hooks/pre-commit` and `… pre-push` from `.git/hooks/pre-push`. Installing a git hook changes a
   repository's configuration, so the human approves it.

@@ -199,10 +199,62 @@ def test_switch_to_master_then_commit_refused(tmp_path: Path) -> None:
         assert not git_guard.check_shell_command(cmd, repo).allowed, cmd
 
 
-def test_switch_off_master_then_commit_allowed(tmp_path: Path) -> None:
+def test_switch_off_master_is_its_own_command(tmp_path: Path) -> None:
+    """Conservative by design: on master, switch away in one command, commit in the next."""
     repo = _repo(tmp_path, "master")
-    assert git_guard.check_shell_command("git switch -c feat/y && git commit -m x", repo).allowed
+    assert not git_guard.check_shell_command("git switch -c feat/y && git commit -m x", repo).allowed
+    assert git_guard.check_shell_command("git switch -c feat/y", repo).allowed
     assert git_guard.check_shell_command("git checkout -- a.txt", repo).allowed
+
+
+@pytest.mark.parametrize(
+    ("branch", "cmd"),
+    [
+        ("master", "git push origin 2>&1"),
+        ("master", "git push origin > /dev/null"),
+        ("feat/x", "git push origin HEAD:heads/master"),
+        ("master", "git push origin 'refs/heads/*:refs/heads/*'"),
+        ("master", "git checkout src/a.txt && git commit -am x"),
+        ("feat/x", "git checkout master 2>&1 && git commit -m x"),
+        ("feat/x", "git checkout -q master > /dev/null; git commit -m x"),
+        ("feat/x", "git checkout master -- && git commit -m x"),
+        ("feat/x", "git checkout -t origin/master && git commit -m x"),
+        ("master", "git switch nosuch; git commit -m x"),
+        ("feat/x", "cd src && git switch master && cd .. && git commit -m x"),
+        ("feat/x", "git switch master && git -C src commit -m x"),
+        ("master", "git commit -m --continue"),
+        ("master", "git merge -m --abort feat/y"),
+        ("master", "git update-ref -m msg refs/heads/master HEAD~1"),
+        ("master", "git update-ref HEAD HEAD~1"),
+        ("feat/x", "echo x | git update-ref --stdin"),
+        ("master", "bash -lc 'git commit -m x'"),
+        ("master", "sh -ec 'git commit -m x'"),
+        ("master", "git branch --move feat/y master"),
+    ],
+)
+def test_recheck_bypasses_refused(tmp_path: Path, branch: str, cmd: str) -> None:
+    repo = _repo(tmp_path, branch)
+    (repo / "src").mkdir()
+    assert not git_guard.check_shell_command(cmd, repo).allowed, cmd
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "git commit -m \"$(cat <<'EOF'\nRefuse git push origin master\n- git branch -f master is blocked\nEOF\n)\"",
+        "git commit -F - <<'EOF'\nfeat: x\n\ngit push origin master is refused\nEOF",
+        'git commit -m "fix; git push origin master"',
+        'git log --format="%h (%d)"',
+        "git push origin feat/x 2>&1",
+        "git switch master && git pull --ff-only",
+        "git checkout master -- file.txt && git commit -m x",
+        "git commit -m x; if ($?) { git push -u origin feat/x }",
+        "git push --force-with-lease origin feat/x",
+    ],
+)
+def test_feature_branch_work_allowed(tmp_path: Path, cmd: str) -> None:
+    repo = _repo(tmp_path, "feat/x")
+    assert git_guard.check_shell_command(cmd, repo).allowed, cmd
 
 
 @pytest.mark.parametrize(
