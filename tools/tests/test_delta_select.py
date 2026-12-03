@@ -227,3 +227,20 @@ def test_cli_json(repo: Path, tmp_path: Path) -> None:
     assert _ids(sel["rerun"]) == ["mut-b"]
     assert _ids(sel["carry"]) == ["mut-a"]
     assert sel["production_changed"] is True
+
+
+def test_repo_subfolder_fails_closed(tmp_path: Path) -> None:
+    """MUTATION PROOF: dropping ``_require_toplevel`` lets this carry on a subfolder repo."""
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    (sub / "a.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "sub" / "sub").mkdir()
+    (sub / "sub" / "a.py").write_text("x = 1\n", encoding="utf-8")  # pattern also valid from the top
+    _git(tmp_path, "init", "-q")
+    _git(tmp_path, "config", "user.email", "t@example.invalid")
+    _git(tmp_path, "config", "user.name", "t")
+    _git(tmp_path, "config", "commit.gpgsign", "false")
+    _git(tmp_path, "add", "-A")
+    _git(tmp_path, "commit", "-q", "-m", "base")
+    out = delta_select.select(str(sub), "HEAD", "HEAD", [{"id": "c", "targets": ["sub/a.py"]}])
+    assert out["carry"] == [] and "top of the git repository" in out["error"]

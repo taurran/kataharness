@@ -55,7 +55,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -326,7 +326,8 @@ def prove_non_vacuous(
 
     if runner is None:
         runner = _default_runner
-    pinned = sorted(_PINNED_ENV_KEYS & set(env or {}))
+    # case-insensitive: Windows env names are, so `pytest_addopts` would undo the pin there
+    pinned = sorted(k for k in (env or {}) if k.upper() in _PINNED_ENV_KEYS)
     if pinned:
         raise ValueError(
             f"mutation_run: env override may not set {pinned} — pinned for determinism (DET-09)"
@@ -373,9 +374,9 @@ def prove_non_vacuous(
 
 
 def mutation_spec_id(spec: dict, repo_root: Path) -> str:
-    """Content id of one planted break: digest of (repo-relative source, asserted line, test_cmd).
+    """Content id of one planted break: digest of its source, asserted line, test_cmd, project root and inputs.
 
-    Editing any of the three yields a NEW id, so a changed entry is never mistaken
+    Editing any of them yields a NEW id, so a changed entry is never mistaken
     for the one that passed before (delta gate: a new entry always re-runs).
 
     Raises:
@@ -389,8 +390,10 @@ def mutation_spec_id(spec: dict, repo_root: Path) -> str:
             f"mutation_run: source {src} is not under repo {repo_root} — its changes "
             "cannot be read, so it can never be carried (D136)."
         ) from None
+    root = spec.get("project_root")
     canon = json.dumps(
-        {"source": rel, "line": spec["asserted_line"], "cmd": spec["test_cmd"]},
+        {"source": rel, "line": spec["asserted_line"], "cmd": spec["test_cmd"],
+         "root": None if root is None else str(root), "inputs": sorted(spec.get("inputs", []))},
         sort_keys=True, ensure_ascii=False,
     )
     return hashlib.sha256(canon.encode("utf-8")).hexdigest()[:16]
@@ -398,6 +401,7 @@ def mutation_spec_id(spec: dict, repo_root: Path) -> str:
 
 def _delta_plan(
     specs: list[dict], since: str, repo: str, head: str, previous_results: dict | None,
+    global_inputs: Sequence[str] = (),
 ) -> tuple[list[str], dict[int, dict]]:
     """Ids for every spec, and the carried record for each spec that need not re-run."""
     import delta_select  # noqa: PLC0415 — sibling tool, imported only on the delta path
@@ -416,11 +420,14 @@ def _delta_plan(
     ]
     usable = [k for k, v in previous.items() if isinstance(v, dict) and isinstance(v.get("nonVacuous"), bool)
               and isinstance(v.get("testWentRed"), bool)]
-    selection = delta_select.select(str(repo_root), since, head, checks, previous_ids=usable)
+    selection = delta_select.select(str(repo_root), since, head, checks, previous_ids=usable,
+                                    global_inputs=global_inputs)
     evidence = {c["id"]: c["evidence"] for c in selection["carry"]}
     carried: dict[int, dict] = {}
     for i, cid in enumerate(ids):
-        if cid in evidence:
+        # A break with no declared inputs (its tests, helpers) can't show that its verdict still
+        # holds — a weakened test would let the mutant survive — so it always re-runs.
+        if cid in evidence and specs[i].get("inputs"):
             prior = previous[cid]
             carried[i] = {"testWentRed": prior["testWentRed"], "nonVacuous": prior["nonVacuous"],
                           "id": cid, "carried": evidence[cid]}
@@ -437,6 +444,7 @@ def prove_many(
     repo: str | None = None,
     head: str = "HEAD",
     previous_results: dict[str, dict] | None = None,
+    global_inputs: Sequence[str] = (),
 ) -> list[dict]:
     """Run prove_non_vacuous over a list of spec dicts and collect verdicts.
 
@@ -447,7 +455,8 @@ def prove_many(
     and may contain:
         ``project_root``  — explicit tree root to sandbox (else marker-derived)
         ``inputs``        — extra repo-relative paths/globs the verdict depends on
-                            (e.g. the test files the command runs); ``since`` mode only
+                            (the test files the command runs, shared helpers); ``since``
+                            mode only, and REQUIRED there: a spec without them always re-runs
         ``solo``          — True for a load-sensitive check (live loopback / timing):
                             run after the parallel batch, alone
 
@@ -478,6 +487,8 @@ def prove_many(
         repo:             git repository holding the sources (required with ``since``).
         head:             commit being gated (default ``HEAD``).
         previous_results: ``{id: record}`` from the last full pass.
+        global_inputs:    paths/globs (lockfiles, toolchain and test config) whose change
+                          re-runs every break.
 
     Returns:
         List of verdict dicts.
@@ -499,7 +510,7 @@ def prove_many(
     ids: list[str] | None = None
     results: dict[int, dict] = {}
     if since is not None:
-        ids, results = _delta_plan(specs, since, repo, head, previous_results)
+        ids, results = _delta_plan(specs, since, repo, head, previous_results, global_inputs)
 
     todo = [i for i in range(len(specs)) if i not in results]
     batch = [i for i in todo if not specs[i].get("solo")]

@@ -186,9 +186,13 @@ def _init_repo(tmp_path: Path) -> tuple[list[Path], str]:
     return paths, _git(tmp_path, "rev-parse", "HEAD")
 
 
+def _with_inputs(specs: list[dict], inputs: list[str]) -> list[dict]:
+    return [{**s, "inputs": list(inputs)} for s in specs]
+
+
 def test_since_carries_unchanged_and_reruns_changed_and_new(tmp_path: Path) -> None:
     paths, base = _init_repo(tmp_path)
-    specs = _specs(paths)
+    specs = _with_inputs(_specs(paths), ["pyproject.toml"])
     first = mutation_run.prove_many(specs, runner=_verdict_runner, since=base, repo=str(tmp_path))
     assert all("carried" not in r for r in first)  # nothing previous ⇒ every entry is new
     previous = {r["id"]: r for r in first}
@@ -197,7 +201,8 @@ def test_since_carries_unchanged_and_reruns_changed_and_new(tmp_path: Path) -> N
     paths[0].write_text("def f():\n    return 1\n# edit\n", encoding="utf-8")
     paths[1].write_text("def f():\n    return 2\n    pass\n", encoding="utf-8")
     _git(tmp_path, "commit", "-qam", "edit m0 m1")
-    specs.append({"source_path": str(paths[1]), "asserted_line": "    pass", "test_cmd": "dummy"})
+    specs.append({"source_path": str(paths[1]), "asserted_line": "    pass", "test_cmd": "dummy",
+                  "inputs": ["pyproject.toml"]})
     calls: list[str] = []
 
     def counting(cmd: str, cwd: str) -> bool:
@@ -239,3 +244,143 @@ def test_since_with_bad_base_reruns_everything(tmp_path: Path) -> None:
     )
     assert not any(r.get("carried") for r in out)
     assert len(calls) == 8
+
+
+# ---------------------------------------------------------------------------
+# Review of #71 (HOLD): every way a stale verdict could be carried must re-run
+# ---------------------------------------------------------------------------
+
+def _counting() -> tuple[list[str], object]:
+    calls: list[str] = []
+
+    def runner(cmd: str, cwd: str, **_kw) -> bool:
+        calls.append(cwd)
+        return _verdict_runner(cmd, cwd)
+
+    return calls, runner
+
+
+def _baseline(tmp_path: Path, inputs: list[str]) -> tuple[list[Path], str, list[dict], dict]:
+    paths = _project(tmp_path)
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_m.py").write_text("def test_f():\n    assert True\n", encoding="utf-8")
+    _git(tmp_path, "init", "-q")
+    _git(tmp_path, "config", "user.email", "t@example.invalid")
+    _git(tmp_path, "config", "user.name", "t")
+    _git(tmp_path, "config", "commit.gpgsign", "false")
+    _git(tmp_path, "add", "-A")
+    _git(tmp_path, "commit", "-q", "-m", "base")
+    base = _git(tmp_path, "rev-parse", "HEAD")
+    specs = _with_inputs(_specs(paths), inputs)
+    first = mutation_run.prove_many(specs, runner=_verdict_runner, since=base, repo=str(tmp_path))
+    return paths, base, specs, {r["id"]: r for r in first}
+
+
+def test_since_unchanged_with_inputs_carries_all(tmp_path: Path) -> None:
+    _paths, base, specs, previous = _baseline(tmp_path, ["tests/"])
+    calls, runner = _counting()
+    out = mutation_run.prove_many(specs, runner=runner, since=base, repo=str(tmp_path),
+                                  previous_results=previous)
+    assert all(r.get("carried") for r in out) and calls == []
+
+
+def test_since_weakened_test_file_reruns(tmp_path: Path) -> None:
+    _paths, base, specs, previous = _baseline(tmp_path, ["tests/"])
+    (tmp_path / "tests" / "test_m.py").write_text("def test_f():\n    pass\n", encoding="utf-8")
+    _git(tmp_path, "commit", "-qam", "weaken test")
+    calls, runner = _counting()
+    out = mutation_run.prove_many(specs, runner=runner, since=base, repo=str(tmp_path),
+                                  previous_results=previous)
+    assert not any(r.get("carried") for r in out) and len(calls) == 8
+
+
+def test_since_spec_without_inputs_always_reruns(tmp_path: Path) -> None:
+    _paths, base, specs, previous = _baseline(tmp_path, [])
+    calls, runner = _counting()
+    out = mutation_run.prove_many(specs, runner=runner, since=base, repo=str(tmp_path),
+                                  previous_results=previous)
+    assert not any(r.get("carried") for r in out) and len(calls) == 8
+
+
+def test_since_uncommitted_edit_reruns(tmp_path: Path) -> None:
+    paths, base, specs, previous = _baseline(tmp_path, ["tests/"])
+    paths[0].write_text("def f():\n    return 1\n# dirty\n", encoding="utf-8")  # not committed
+    calls, runner = _counting()
+    out = mutation_run.prove_many(specs, runner=runner, since=base, repo=str(tmp_path),
+                                  previous_results=previous)
+    assert [i for i, r in enumerate(out) if not r.get("carried")] == [0] and len(calls) == 2
+
+
+def test_since_untracked_helper_matching_inputs_reruns(tmp_path: Path) -> None:
+    _paths, base, specs, previous = _baseline(tmp_path, ["tests/"])
+    (tmp_path / "tests" / "helper.py").write_text("X = 1\n", encoding="utf-8")  # untracked
+    calls, runner = _counting()
+    out = mutation_run.prove_many(specs, runner=runner, since=base, repo=str(tmp_path),
+                                  previous_results=previous)
+    assert not any(r.get("carried") for r in out)
+
+
+def test_since_global_input_change_reruns_everything(tmp_path: Path) -> None:
+    _paths, base, specs, previous = _baseline(tmp_path, ["tests/"])
+    (tmp_path / "pyproject.toml").write_text("[project]\nname='s2'\n", encoding="utf-8")
+    _git(tmp_path, "commit", "-qam", "deps")
+    calls, runner = _counting()
+    out = mutation_run.prove_many(specs, runner=runner, since=base, repo=str(tmp_path),
+                                  previous_results=previous, global_inputs=["pyproject.toml"])
+    assert not any(r.get("carried") for r in out) and len(calls) == 8
+
+
+def test_since_repo_subfolder_fails_closed(tmp_path: Path) -> None:
+    top = tmp_path / "top"
+    sub = top / "sub"
+    sub.mkdir(parents=True)
+    paths = _project(sub)
+    _git(top, "init", "-q")
+    _git(top, "config", "user.email", "t@example.invalid")
+    _git(top, "config", "user.name", "t")
+    _git(top, "config", "commit.gpgsign", "false")
+    _git(top, "add", "-A")
+    _git(top, "commit", "-q", "-m", "base")
+    base = _git(top, "rev-parse", "HEAD")
+    specs = _with_inputs(_specs(paths), ["sub/pyproject.toml"])
+    previous = {r["id"]: r for r in mutation_run.prove_many(
+        specs, runner=_verdict_runner, since=base, repo=str(sub))}
+    calls, runner = _counting()
+    out = mutation_run.prove_many(specs, runner=runner, since=base, repo=str(sub),
+                                  previous_results=previous)
+    assert not any(r.get("carried") for r in out) and len(calls) == 8
+
+
+@pytest.mark.parametrize("pattern", ["tests\test_m.py", "./tests/test_m.py"])
+def test_since_pattern_spellings_normalized(tmp_path: Path, pattern: str) -> None:
+    _paths, base, specs, previous = _baseline(tmp_path, [pattern])
+    (tmp_path / "tests" / "test_m.py").write_text("def test_f():\n    pass\n", encoding="utf-8")
+    _git(tmp_path, "commit", "-qam", "weaken test")
+    calls, runner = _counting()
+    out = mutation_run.prove_many(specs, runner=runner, since=base, repo=str(tmp_path),
+                                  previous_results=previous)
+    assert not any(r.get("carried") for r in out)
+
+
+def test_since_pattern_matching_nothing_fails_closed(tmp_path: Path) -> None:
+    _paths, base, specs, previous = _baseline(tmp_path, ["no/such/dir/"])
+    calls, runner = _counting()
+    out = mutation_run.prove_many(specs, runner=runner, since=base, repo=str(tmp_path),
+                                  previous_results=previous)
+    assert not any(r.get("carried") for r in out) and len(calls) == 8
+
+
+def test_pinned_env_key_is_case_insensitive(tmp_path: Path) -> None:
+    paths = _project(tmp_path)
+    with pytest.raises(ValueError, match="pinned"):
+        mutation_run.prove_non_vacuous(
+            str(paths[0]), _LINES[0], "dummy", runner=_verdict_runner,
+            env={"pytest_addopts": "-p randomly"},
+        )
+
+
+def test_spec_id_changes_with_inputs_and_root(tmp_path: Path) -> None:
+    spec = {"source_path": str(tmp_path / "m0.py"), "asserted_line": "x", "test_cmd": "c"}
+    base_id = mutation_run.mutation_spec_id(spec, tmp_path)
+    assert mutation_run.mutation_spec_id({**spec, "inputs": ["tests/"]}, tmp_path) != base_id
+    assert mutation_run.mutation_spec_id({**spec, "project_root": str(tmp_path)}, tmp_path) != base_id

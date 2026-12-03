@@ -28,9 +28,13 @@ other pattern is an exact path or an ``fnmatch`` glob (``*`` also crosses ``/``)
 
 Fail-closed (D136)
 ------------------
-An unknown base/head, an option-shaped ref, any git error, or ANY unparseable spec
+An unknown base/head, an option-shaped ref, any git error, ANY unparseable spec, a
+``repo`` that is not the top of its git repository, or a pattern that matches no file
 puts EVERY check in ``rerun`` and sets ``error``.  A carry is only ever issued on
-a diff git actually produced.
+a diff git actually produced.  Patterns are relative to the repository top; ``\\``
+separators and a leading ``./`` are normalized.  When ``head`` is the checked-out
+commit the diff is taken against the working tree, so uncommitted edits and
+untracked files count as changed.
 
 Security note
 -------------
@@ -44,6 +48,7 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import json
+import os
 import subprocess
 import sys
 from collections.abc import Iterable, Mapping, Sequence
@@ -83,10 +88,43 @@ def _resolve(repo: str, ref: str) -> str:
     return _git(repo, ["rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"]).strip()
 
 
-def _changed_files(repo: str, base_sha: str, head_sha: str) -> list[str]:
-    """Sorted repo-relative paths that differ between two commits (renames = delete + add)."""
-    out = _git(repo, ["diff", "--name-only", "--no-renames", "-z", base_sha, head_sha, "--"])
-    return sorted(p for p in out.split("\0") if p)
+def _changed_files(repo: str, base_sha: str, head_sha: str, *, worktree: bool = False) -> list[str]:
+    """Sorted repo-relative paths that differ from *base_sha* (renames = delete + add).
+
+    With ``worktree`` the comparison is against the working tree — uncommitted edits and untracked,
+    non-ignored files count as changed — because a gate at ``HEAD`` runs on what is on disk.
+    """
+    if worktree:
+        out = _git(repo, ["diff", "--name-only", "--no-renames", "-z", base_sha, "--"])
+        out += _git(repo, ["ls-files", "--others", "--exclude-standard", "-z"])
+    else:
+        out = _git(repo, ["diff", "--name-only", "--no-renames", "-z", base_sha, head_sha, "--"])
+    return sorted({p for p in out.split("\0") if p})
+
+
+def _require_toplevel(repo: str) -> None:
+    """Raise SelectionError unless *repo* is the top of its git repository.
+
+    git reports changed paths from the top; patterns relative to a subfolder would never match them
+    and every check would carry on stale evidence.
+    """
+    top = _git(repo, ["rev-parse", "--show-toplevel"]).strip()
+    if os.path.normcase(os.path.realpath(top)) != os.path.normcase(os.path.realpath(repo)):
+        raise SelectionError(f"repo must be the top of the git repository ({top}), not a subfolder")
+
+
+def _tracked_files(repo: str) -> list[str]:
+    """Paths git tracks in the working tree, plus untracked non-ignored ones."""
+    out = _git(repo, ["ls-files", "--cached", "--others", "--exclude-standard", "-z"])
+    return [p for p in out.split("\0") if p]
+
+
+def normalize_pattern(p: str) -> str:
+    """Canonical form of a repo-relative pattern: ``/`` separators, no leading ``./``."""
+    p = p.replace("\\", "/")
+    while p.startswith("./"):
+        p = p[2:]
+    return p
 
 
 # ---------------------------------------------------------------------------
@@ -132,7 +170,10 @@ def _validate_specs(specs: Sequence[object]) -> list[dict]:
         passed_at = spec.get("passed_at")
         if passed_at is not None and not isinstance(passed_at, str):
             raise SelectionError(f"spec {cid!r}: passed_at must be a string")
-        out.append(dict(spec))
+        norm = dict(spec)
+        norm["targets"] = [normalize_pattern(p) for p in spec["targets"]]
+        norm["inputs"] = [normalize_pattern(p) for p in spec.get("inputs", [])]
+        out.append(norm)
     return out
 
 
@@ -198,20 +239,31 @@ def select(
         msg = str(exc)
         return fail_all(msg if msg.startswith("spec") else f"spec error: {msg}")
 
+    global_inputs = [normalize_pattern(g) for g in global_inputs]
     try:
+        _require_toplevel(repo)
         head_sha = _resolve(repo, head)
+        worktree = head_sha == _resolve(repo, "HEAD")
         diffs: dict[str, tuple[str, list[str]]] = {}
 
         def diff_for(ref: str) -> tuple[str, list[str]]:
             if ref not in diffs:
                 sha = _resolve(repo, ref)
-                diffs[ref] = (sha, _changed_files(repo, sha, head_sha))
+                diffs[ref] = (sha, _changed_files(repo, sha, head_sha, worktree=worktree))
             return diffs[ref]
 
         base_sha, base_changed = diff_for(base)
         for spec in checked:
             if spec.get("passed_at"):
                 diff_for(spec["passed_at"])
+        files = _tracked_files(repo)
+        for spec in checked:
+            for pat in [*spec["targets"], *spec["inputs"]]:
+                if not any(spec_matches(f, pat) for f in files):
+                    raise SelectionError(f"spec {spec['id']!r}: pattern {pat!r} matches no file in the repo")
+        for g in global_inputs:
+            if not any(spec_matches(f, g) for f in files):
+                raise SelectionError(f"global_inputs pattern {g!r} matches no file in the repo")
     except SelectionError as exc:
         return fail_all(str(exc))
 

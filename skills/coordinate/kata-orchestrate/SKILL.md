@@ -1373,7 +1373,9 @@ After the frontier drains (all tasks integrated), on the integration branch:
    re-gate) re-runs only the checks whose inputs changed since that check's last full pass; every
    other check **carries** its earlier result, recorded with its evidence (base SHA, head SHA, the
    diff showing none of its inputs changed). Select with `tools/delta_select.py` (`--json`): a planted
-   break re-runs when it is new or its target file or test inputs changed; a test check re-runs
+   break re-runs when it is new or its target file or test inputs changed (a break with no declared
+   `inputs` — its tests and helpers — always re-runs; uncommitted edits count as changes; `repo` must
+   be the repository top); a test check re-runs
    when production code changed (`production_changed`), and changed test files always run.
    **Full re-run** only when the toolchain, dependencies, lockfile or the check itself changed
    (`--global-input`), or the owner asks. Run independent checks in **parallel workers**

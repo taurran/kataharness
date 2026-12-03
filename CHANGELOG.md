@@ -26,7 +26,12 @@ test modified code/files."*
   runs, one env slot per in-flight worker, e.g. its own `CARGO_TARGET_DIR`), `solo` specs run alone
   after the batch, and `since=` / `previous_results=` carrying unchanged planted breaks via
   `delta_select`. Env overrides are path-redirected into the sandbox and cannot touch the
-  determinism-pinned keys; defaults keep the original serial behaviour and record shape.
+  determinism-pinned keys (case-insensitively); defaults keep the original serial behaviour and
+  record shape. A carry needs declared `inputs`; `global_inputs` re-runs everything on a lockfile or
+  config change.
+- **Fail-closed hardening (review of #71):** selection refuses a `repo` that is not the repository
+  top, counts uncommitted and untracked changes when gating the checked-out commit, normalizes
+  `\` and `./` in patterns, and fails closed on a pattern that matches no file.
 - **Changed:** `kata-orchestrate` 0.19.0 (§ Final gate: the delta-gate rule — carry with evidence,
   full re-run only on toolchain/dependency/lockfile/check change or owner request, parallel
   workers, load-sensitive checks alone, state expected wall time before any long run) ·
