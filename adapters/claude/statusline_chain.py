@@ -187,6 +187,8 @@ def run_child(argv: List[str], stdin_bytes: bytes, timeout: int = _CHILD_TIMEOUT
     stdout; a timeout returns whatever partial stdout was buffered; a missing program /
     invalid argv returns ``b""``.  NEVER raises, NEVER hangs (bounded by *timeout*).
     """
+    if not argv:
+        return b""  # POSIX subprocess raises IndexError (not OSError/ValueError) on empty argv
     try:
         result = subprocess.run(  # noqa: S603 — list-argv, shell=False, validated child
             argv,

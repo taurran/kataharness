@@ -196,6 +196,22 @@ def _sanitized_gate_env() -> dict:
 _PINNED_ENV_KEYS: frozenset[str] = frozenset({"PYTEST_ADDOPTS", "PYTEST_DISABLE_PLUGIN_AUTOLOAD"})
 
 
+_CMD_EXE_CD = re.compile(r"\bcd\s+/d\s+", re.IGNORECASE)
+
+
+def _portable_cmd(cmd: str, *, posix: bool | None = None) -> str:
+    """Make a ``test_cmd`` written for cmd.exe run under a POSIX shell.
+
+    The ``test_cmd`` convention is ``cd /d "<dir>" && <runner> pytest ...``; ``/d`` (change drive too)
+    exists only in cmd.exe. Under ``/bin/sh`` it makes ``cd`` fail, so the baseline run "fails" and
+    every mutation proof reads as vacuous. On POSIX (``os.name != "nt"``, or ``posix=True``) the
+    ``/d`` flag is dropped; on Windows the command is returned unchanged.
+    """
+    if posix is None:
+        posix = os.name != "nt"
+    return _CMD_EXE_CD.sub("cd ", cmd) if posix else cmd
+
+
 def _default_runner(
     cmd: str,
     cwd: str | None = None,
@@ -225,7 +241,7 @@ def _default_runner(
         run_env.update(env)
     try:
         result = subprocess.run(
-            cmd, shell=True, capture_output=True, timeout=timeout,
+            _portable_cmd(cmd), shell=True, capture_output=True, timeout=timeout,
             env=run_env, cwd=cwd,
         )
     except subprocess.TimeoutExpired:

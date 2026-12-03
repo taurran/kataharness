@@ -552,3 +552,24 @@ def test_default_runner_preserves_shell_contract(monkeypatch):
 
 # needed by the skipif marker above
 _ = sys
+
+
+# ---------------------------------------------------------------------------
+# Cross-platform test_cmd: cmd.exe's `cd /d` under a POSIX shell (Linux CI)
+# ---------------------------------------------------------------------------
+def test_portable_cmd_drops_cmd_exe_drive_flag_on_posix() -> None:
+    """MUTATION PROOF: returning ``cmd`` unchanged on POSIX turns this RED — and on Linux CI
+    every ``cd /d``-style mutation proof in the suite reads as vacuous again."""
+    import mutation_run
+
+    cmd = 'cd /d "/tmp/sandbox/tools" && uv run pytest tests/test_x.py::t -q'
+    assert mutation_run._portable_cmd(cmd, posix=True) == 'cd "/tmp/sandbox/tools" && uv run pytest tests/test_x.py::t -q'
+    assert mutation_run._portable_cmd("CD /D x && y", posix=True) == "cd x && y"
+
+
+def test_portable_cmd_unchanged_on_windows_and_without_flag() -> None:
+    import mutation_run
+
+    cmd = r'cd /d "C:\work\tools" && uv run pytest -q'
+    assert mutation_run._portable_cmd(cmd, posix=False) == cmd
+    assert mutation_run._portable_cmd("uv run pytest tests/ -q", posix=True) == "uv run pytest tests/ -q"
