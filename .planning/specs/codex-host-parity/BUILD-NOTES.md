@@ -229,3 +229,18 @@ be told apart (AM-46).
   out; private indexes with a login are not supported; with several `uv` indexes an install can fail, because `uv` takes the first index that has a package, and
   the weaker setting is not used on purpose. A worker without network cannot refresh a lockfile itself; the operator does that, or approves network for it.
 - Conductor addition: refused while a fingerprint is open (AM-55).
+
+## T17, cleanup, closing and resuming
+- **T20:** call `krun_resume.require_agreement(run)` before `op_task_start` (`resume-needed`), and `require_host(record, environ)` before every operation on a run. For a
+  `no-run` refusal in `status` or `resume` answer with `no_record(repo, run_id, host)`. `resume` from another session without the answer raises
+  `Question("confirm-resume")`; pass `operator_confirms=None` when the option is missing. `data["commit"]` of `resume` goes to the action log.
+- **T19:** store each commit message in `<run>/messages/` before committing, and update the record for `contract` as `_adopt_kind_commit` does: `plan.commit`,
+  not `plan.sha256` or `inputs/PLAN.md` (AM-51, AM-57).
+- **T23:** `sweep.json` is a list, one entry per sweep: `removed`, `kept`, `unexplained`, `branches`; `close` adds `references`, `pushBlock`, `safetyCopy`, `lock`,
+  `incomplete`; `close-old` adds `processCheck` and `confirmed`. `undeclared` in a removed entry is the L20 list.
+- Exit 5 only for something the record does not explain and for a step that failed. A thing kept with a reason exits 0; changed references are flagged.
+- Confirmed readings: checked work whose worktree is gone goes back to `unverified`; a run whose `begin` was killed before the integration worktree existed is
+  closed and begun again; a benchmark copy may not hold tracked files of the project; the session entry has `confirmed` and `processCheck`.
+- Known limits: not run on Windows or Linux. Where the host gives no session id, `--continue` after a resume is not refused, because two missing ids are equal;
+  both hosts give one. `test_krun_sweep.py` and `test_krun_resume.py` import the kit of `test_krun_worktree.py`.
+- Conductor correction: AM-56.
