@@ -10,7 +10,7 @@ ledger: GRILL-LEDGER.md
 # DESIGN: Codex host parity
 
 This document compiles [`GRILL-LEDGER.md`](./GRILL-LEDGER.md) (D1 to D40 and EV-1) into one build contract. Evidence
-labels (P1 to P68) refer to [`EVIDENCE.md`](./EVIDENCE.md). Terms are defined in `CONTEXT.md:823`. If this file and the
+labels (P1 to P70) refer to [`EVIDENCE.md`](./EVIDENCE.md). Terms are defined in `CONTEXT.md:823`. If this file and the
 ledger disagree, the ledger wins and the difference is a defect here.
 
 How the design was reviewed: twelve review pairs ran and the last pair did not both pass. The operator closed the review
@@ -239,7 +239,7 @@ conductor and initiation skills load it before acting when the host is Codex. It
 | Stop a worker | `interrupt_agent`, then `followup_task` with the fixed text "End every program you started. Do nothing else. Reply when done.", then `krun stop-check` (L36) |
 | Ask the operator | Numbered text (L2). `request_user_input` works only in Plan mode and is not used |
 | Local Git work, checks, installs | `krun`, requested outside the sandbox |
-| Run a Kata tool | `<set>/venv/bin/python <set>/tools/<tool>.py`, never `uv run` (P17, P18) |
+| Run a Kata tool | `<set>/venv/bin/python -B <set>/tools/<tool>.py`, never `uv run` (P17, P18) |
 | `/kata`, `/kata-start`, `/kata-loop` | the `kata-loop` skill |
 | `/kata-onboard`, `/kata-validate` | the skills of the same name |
 | `/kata-resume` | the `kata-orient` skill, resume flow |
@@ -305,13 +305,13 @@ it, because it could restart work past an approval stop. `begin` needs that answ
   "programDirs": ["abs"],
   "beginAnswers": {"goal-paused": "quoted text", "copy-size": "quoted text"},
   "pushBlock": {"state": "active|declined|unavailable|no longer active|removed", "path": "abs", "sha256": "hex"},
-  "hooksAtStart": {"setting": "core.hooksPath value or null", "folder": "rel to <main>, or null for <common>/hooks", "hooksDir": "rel in <run>/hooks",
+  "hooksAtStart": {"setting": "core.hooksPath value or null", "folder": "rel to <main>, abs when outside it, null for <common>/hooks", "hooksDir": "rel in <run>/hooks",
                    "files": {"rel": "sha256"}, "states": {"pre-commit": "passed|failed|not tested|waived"}},
   "sandbox": {"profile": "local-only|strict", "codexVersion": "string", "codexFilesDigest": "hex"},
   "startingCheck": {"result": 1, "failed": ["test id"], "noTests": false, "leftovers": ["rel"],
                     "scan": "passed|failed|not done|not configured", "signing": "off|works|unsigned", "done": true},
   "choices": [{"kind": "skip-test", "name": "test id", "scope": "run", "reason": "start|fix-limit|sandbox-refused",
-               "answer": "quoted text", "at": "ISO-8601"}],
+               "shown": "sha256 of the shown difference, or null", "answer": "quoted text", "at": "ISO-8601"}],
   "questions": [{"id": 1, "scope": "run|task", "task": "T2", "text": "...", "options": ["..."], "answer": null}],
   "tasks": {"T1": {"state": "committed", "attempts": [{"n": 1, "branch": "...", "path": "abs", "base": "sha",
             "session": "id", "worker": "codex-native|codex-exec|claude-native", "repair": null, "tip": "sha", "tree": "sha",
@@ -440,6 +440,7 @@ refused, naming `resume`, when the record and Git disagree.
   integration branch; and unless owned files are disjoint from running tasks and fewer than 3 Codex attempts are running. While
   the integration check is `failed` it accepts only `--repair` and `--continue` (L7). A start refused for capacity changes no state and
   is not a failure. Waiting tasks start in plan order. An evaluator also waits for a free slot.
+- Throwaway worktrees for checks lie outside the repository (L19).
 - Workers are given the absolute path of their worktree (P47).
 
 *Trade-off:* a worktree per task costs disk; L19 removes each one as its work lands.
@@ -453,8 +454,7 @@ recommends that branch. *Trade-off:* a stale remote view is shown, not fixed.
 **L12. How Git is called. (D20, D24, D38)** `krun_git.git(repo, *args, worktree=None, env=None) -> Completed` is the only
 way the new modules run Git. Every call:
 
-- passes `--literal-pathspecs`, so that a name such as `pages/[id].tsx` never matches another file;
-
+- passes `--literal-pathspecs`, so that a name such as `pages/[id].tsx` never matches another file; hook runs leave this out (L26);
 - passes `-c core.hooksPath=<common>/kata/empty-hooks -c core.quotepath=off -c color.ui=false -c log.follow=false
   -c log.showSignature=false -c status.showUntrackedFiles=all -c core.fsmonitor=false --no-pager`;
 - adds `--ignore-submodules=dirty` to `status` and `diff`, and `--no-ext-diff --no-textconv --no-renames` to every `diff`,
@@ -467,9 +467,11 @@ way the new modules run Git. Every call:
   a submodule already in the base commit. New submodule entries (mode `160000`) are refused. In `<main>` a nested
   repository is reported, not refused.
 
-**The guard.** `krun.py` runs one function, `guard`, before every state-changing operation, and nothing else runs these checks. It proves that
+**The guard.** `krun.py` runs one function, `guard`, before every state-changing operation. No other place runs these checks, except that
+`preflight` makes the first one itself. It proves that
 Git can be written by creating and deleting `refs/kata/preflight-<4 hex>`. If that fails it changes nothing and exits 4. It then vets the
-Git settings (L25) and checks the push block (L34).
+Git settings (L25) and checks the push block (L34). Last, it compares the tip of the integration branch with the recorded commit. If something
+else moved the branch it refuses and names both commits, except for `resume`, `question`, `answer`, `save`, `sweep`, `close`, `close-old` and `record-commit`.
 
 **Imported helpers.** `krun.py` runs every operation inside `krun_env.own_environment(...)`. This sets the process's own `PATH` (L31), removes
 `GIT_*`, and passes the options above through `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>` and `GIT_CONFIG_VALUE_<n>`. So a helper that starts Git itself
@@ -477,6 +479,8 @@ also runs no hook, no file monitor and no Git from the project. Only two such he
 `git_guard.protected_branches`. From `footprint`, `run_result`, `kata_restore` and `contract_edges` only functions that start no process are used:
 `manifest`, `build_result`, `write_result`, `assert_frozen`, `plan_status`, `invalidation_set` and `surface_hash`. No helper changes, so Claude
 Code is unaffected. Kata's Codex compaction hook uses the same environment.
+
+None of this reaches project code: checks and hooks start from the operator's environment as it was before, without any `GIT_*` (L23, L26).
 
 Only the hook runs of L26 and L34 replace the `core.hooksPath` override; a `-c` option wins over the environment. *Trade-off:* more Git calls per operation, for one place to audit.
 
@@ -506,7 +510,7 @@ named as not covered, and Kata asks.
 
 - Before each task commit the current state is compared with the recorded one. A difference stops that commit and is
   reported with the copy's path. Kata never reverts it, because it may be the operator's own edit. The operator may accept
-  it (`choice accept-main-change`). Unattended, that task is parked with the file names, and the changed state becomes the new
+  it (`choice accept-main-change`, bound to the difference as in L18). Unattended, that task is parked with the file names, and the changed state becomes the new
   comparison point, so one edit parks one task.
 - `STEERING.md` and `.kata/` are left out of the comparison. A change to `STEERING.md` is reported and never stops the run. Its text is never
   taken as a choice, an approval or a waiver.
@@ -571,7 +575,10 @@ writes them. A `Kata-Invalidated` list that
 differs from `contract_edges.invalidation_set` is refused.
 
 When Claude Code conducts Claude workers only, commits are made with ordinary Git as today. The conductor then calls
-`record-commit` and `record-check`, so the record is complete on every host.
+`record-commit` and `record-check`, so the record is complete on every host. `record-commit` refuses a commit that is not the tip of its branch or does not descend
+from the recorded one. For the kinds other than `task` it applies this lock's file list, plan hash, `Kata-Invalidated` and closeout-content rules, and is
+refused while a judging fingerprint is open. A refused closeout commit is not published yet, so the conductor amends it. `record-commit` and `commit` update the record in the same way: the integration
+commit always, and `plan.commit` for `freeze` and for a `contract` commit that changes the plan.
 
 **L18. Fingerprints. (D6)** `krun_fingerprint.take(record, role) -> int` stores a "before" value in `<run>/fingerprints/` and,
 for judging roles, a copy of the evidence. `compare(record, n) -> Comparison` only reads. The file is:
@@ -601,16 +608,22 @@ fails. Rules:
   protected copy, confirm both equal the "before" value, evaluate again once. A second mismatch stops the run.
 - On an `inputs` change: show the difference. The operator restores it or accepts it (`choice accept-inputs`, which calls
   `krun_fingerprint.accept_inputs`: it replaces the copy in `inputs/` and keeps the old one). Unattended, the run waits.
+- Both accept choices carry `--shown <hash>`, the hash of the difference that the operator saw. If it is missing or the difference has changed since, the
+  choice is refused, and the refusal lists the difference and its hash.
 - A fingerprint is open from `fingerprint --role` until `fingerprint --compare N` or `verdict --fingerprint N`. Only these two, and `resume`
   in a new session, close one. A refused `verdict` leaves it open.
-- `check --level evaluation --fingerprint N` compares first and refuses on a mismatch.
+- `check --level evaluation --fingerprint N`, and `record-check` for that level, compare first and refuse on a mismatch.
+- `integration-check` and `check --level mutation` write evidence, so they are refused while a judging fingerprint is open. The mutation check runs before
+  the evaluator's fingerprint is taken.
 - No commit or merge happens in the integration worktree while an evaluator or red-team fingerprint is open. The conductor
   commits its own notes, such as `DEFERRED.md`, before the evaluation starts.
 - A researcher may run while tasks merge. For it the integration worktree must be clean and at the latest commit in the
   record. A mismatch discards the result, is reported and is retried once; then that role's task is parked and the run
   continues.
 - Kata says "detected", never "prevented". Edits inside an installed package are not detected, and Kata says so.
-- Any file the starting check leaves behind that Git does not ignore must be ignored or declared before building.
+- Any file the starting check leaves behind that Git does not ignore must be ignored before building. `start-checks` refuses (exit 2),
+  names each file, and `done` stays false, until Git ignores it. A line in `<common>/info/exclude` is enough; every worktree reads it, and that is how
+  the operator declares such a file. An entry in `build_outputs` alone is not enough, because the file would still block commits and the removal of worktrees.
 
 *Trade-off:* detection costs a full hash of the integration worktree before and after each judge.
 
@@ -629,7 +642,9 @@ satisfy L20; and the process check of L36 finds nothing using it. Git's merged l
   folder: files whose content equals the recorded branch tip, and L20's rebuildable files. Anything else keeps the folder, and it
   is listed.
 - **Throwaway worktrees** (starting check, hook test, and every integration, evaluation and mutation check) hold no worker's work. The operation
-  that made one restores its tracked files, removes the files its own checks created, and removes it. Only one exists at a time. The integration worktree is removed when it is clean, at its recorded
+  that made one restores its tracked files, removes the files its own checks created, and removes it. Only one exists at a time. They lie at
+  `<install-root>/checks/<repo-key>/<run-id>/<n>`, in a folder of the same kind as the package folder (L28). Test tools also read settings from the folders above the one
+  they run in, and a worker can write in `<main>/.kata/`. After a crash, `resume` and `sweep` remove a leftover one. The integration worktree is removed when it is clean, at its recorded
   commit, and its evidence is in the record.
 - A task worktree goes with the next request after its integration check passes (`--also-remove-finished` on `task-start` and
   `integrate`). Kata's own files in it are saved to the record first.
@@ -639,7 +654,7 @@ satisfy L20; and the process check of L36 finds nothing using it. Git's merged l
 - The conductor's last step is `sweep`: task worktrees and temporary copies. Closeout's sweep, after its commit, is
   `close`: run packages (L28) that no kept worktree uses, only inside this run's own package folder, and last the integration worktree. The integration branch is kept for the pull
   request.
-- Mutation copies are recorded before they are made (L23). Benchmark copies are recorded and listed as kept.
+- Mutation copies are recorded before they are made (L23), and also lie outside `<main>`. Benchmark copies are recorded and listed as kept.
 - Without the closeout module, the conductor commits the report and does both.
 - Between sprints only `sweep` runs.
 - After a crash the next session sweeps from the record first.
@@ -668,21 +683,25 @@ starting, task, integration, evaluation and mutation check through L22 from the 
  "profile": "local-only|strict", "commands": [{"argv": ["..."], "exit": 0, "timedOut": false}],
  "runners": [{"id": "web", "kind": "vitest", "report": "abs", "passed": 3, "failed": 0, "skipped": 0}],
  "tests": {"web/a.test.ts::cart > adds an item": "passed|failed|skipped"},
+ "fingerprint": 4, "partial": false,
  "notRun": ["skipped by the operator"], "expectedToFix": {"test id": "passed|failed|missing"},
  "verdict": "PASS|FAIL", "reasons": ["..."]}
 ```
 
-**Where checks run.** A task check runs in the task's worktree. Integration, evaluation and mutation checks run in a new throwaway worktree of the
-recorded integration commit, prepared like the one of `start-checks`, and removed afterwards (L19). So an ignored file that someone left in the
-integration worktree cannot change a result. `RESULT.json` and `footprint.json` are written to the integration worktree's `.kata/`, in the shape that
-`gate_emit` uses today. *What remains:* a hostile worker that runs at that moment could still write into the throwaway worktree. At the
+`fingerprint` is null outside the evaluation level. `partial` is true when `--select` limited the run.
+
+**Where checks run.** A task check runs in the task's worktree, below `<main>/.kata/`. So a settings file that another worker planted above it could change its
+result. The integration check does not have this limit, and nothing counts as done without it. Integration, evaluation and mutation checks run in a new throwaway worktree of the
+recorded integration commit, prepared like the one of `start-checks`, outside `<main>`, and removed afterwards (L19). So an ignored file that someone left in the
+integration worktree cannot change a result. Results are read before the throwaway worktree is removed. Only `integration-check` writes `RESULT.json` and
+`footprint.json`, and only `check --level mutation` writes `mutation.json`, all to the integration worktree's `.kata/`, in the shape that `gate_emit` uses today. *What remains:* a hostile worker that runs at that moment could still write into the throwaway worktree. At the
 evaluation every task has ended, so that needs a program that its stop check (L36) did not find.
 
 Runners, `target.baselineGate`, `rebuildable` and the scan setting are read only from `<run>/inputs/kata.config`, never from the live file.
 
 `integration-check` runs every declared runner, or `target.baselineGate` when none is declared. Workers may run quick tests
 themselves; only this result counts. When Claude Code conducts, checks run as today under its own permissions, and Kata says so
-at run start. The conductor then registers `RESULT.json` with `record-check`. *Trade-off:* every check starts a new sandbox.
+at run start. The conductor then registers `RESULT.json` with `record-check` (host table in L32). *Trade-off:* every check starts a new sandbox.
 
 **L22. The two profiles and the proof. (D38, D39)** All confined execution is
 `codex sandbox -C <root> <profile options> -- <argv>`, with the profile always named (P57). `codex` is found with
@@ -702,7 +721,8 @@ at run start. The conductor then registers `RESULT.json` with `record-check`. *T
 
 - **Checks, strict fallback:** the hooks form.
 
-Writes are then possible only in that worktree and temporary folders (P59, P64). A project's own Codex settings cannot widen a
+Writes are then possible only in that worktree and temporary folders (P59, P64). So a project that itself lies in a temporary folder fails the proof, and Kata
+says so. A project's own Codex settings cannot widen a
 name they do not know (P65, P66) and cannot redefine `:workspace` (P58).
 
 `prove(run, root, profile) -> Proof` runs one fixed script of the set inside the profile. It gets `<main>` and `<common>` from the record. It must show that a write to `<main>`, to a
@@ -731,7 +751,7 @@ uses a shell. A runner's `cwd` is applied inside the sandbox, by a wrapper that 
 `/bin/sh -c 'cd "$1" && shift && exec "$@"' sh <cwd> <argv>`. The sandbox root stays the worktree root.
 
 **L23. Check environment. (D34, D39)** `krun_env.check_env(record, root, runner) -> dict` starts from the operator's
-environment, keeps the project's normal `PATH`, removes inherited `GIT_*`, `PYTEST_ADDOPTS`, `UV_*`, `VIRTUAL_ENV`,
+environment as it was before L12 changed Kata's own, keeps the project's normal `PATH`, removes inherited `GIT_*`, `PYTEST_ADDOPTS`, `UV_*`, `VIRTUAL_ENV`,
 `PYTHONHOME`, `PYTHONPATH` and `PYTHONSTARTUP`, and sets:
 
 | Variable | Value |
@@ -751,7 +771,8 @@ still sets it for its own child process (`tools/mutation_run.py:176`).
 `_make_sandbox` (`tools/mutation_run.py:159`) puts its copy under `KATA_COPY_ROOT` when set, links packages with
 `package_links.link_tree`, and `_default_runner` (`:215`) replaces `PYTHONPATH` entries that lie in the project with the same
 folders of the copy. Without that last step a mutated copy would import the unmutated code and every proof would read as empty.
-When Claude Code conducts, the conductor sets `KATA_COPY_ROOT=<main>/.kata/copies/<run-id>` after `register-copy`. With the
+When Claude Code conducts, the conductor sets `KATA_COPY_ROOT` to the folder that `register-copy --purpose mutation` returns,
+`<install-root>/checks/<repo-key>/<run-id>/copies`. With the
 variables unset, behaviour is unchanged. Default timeout is 1,800 seconds per command; a timeout is a failure and stops the
 process group.
 
@@ -803,7 +824,7 @@ incomplete.
 
 *Overall result.* `krun verdict --fingerprint N --evaluator PASS|NEEDS_WORK [--unverified AC]...` compares the fingerprint and
 returns, in this order: void; a refusal (exit 2, the fingerprint stays open) if no full evaluation check is stored for that
-fingerprint at the recorded integration commit, or only a partial one; `NEEDS_WORK` if the evaluator said so, the evaluation check failed, or an expected-to-fix test is
+fingerprint at the recorded integration commit, or only a partial one; `NEEDS_WORK` if the evaluator said so, any full evaluation check for that fingerprint failed, even if a later one passed, or an expected-to-fix test is
 not passing; `UNVERIFIED` if any criterion is unverified; otherwise `PASS`. `UNVERIFIED` is neither pass nor needs-work. Red-team
 and closeout still run, no report calls it a pass, and a sprint series does not continue past it automatically. The operator
 decides. *Trade-off:* a skipped test can leave a run without a clean pass, by design.
@@ -827,14 +848,22 @@ comes first, because a hook that reads staged files checks nothing otherwise.
 
 - Hooks run in this order when present: `pre-commit`, `prepare-commit-msg <file> message`, `commit-msg <file>`. The message is
   kept in `<run>/messages/<n>`. Hooks in the sandbox cannot write there, so they get a copy in the worktree's `.kata/`. It is created as a new
-  file and read back without following a link (L33). What was read back replaces the kept message, which is checked for its trailers and
-  committed. The call is `git hook run <name> -- <args>`, in the form of L12.
+  file and read back without following a link (L33). What was read back replaces the kept message, which is
+  committed only if its `Kata-*` lines are exactly those that Kata wrote. The call is `git hook run <name> -- <args>`, in the form of L12.
+- **Environment of a hook:** the operator's, without any `GIT_*`. Hook runs do not pass `--literal-pathspecs`: Git hands it on, and an ordinary scan
+  such as `git diff --cached --name-only -- '*.py'` would then see no file and pass. A hook sees only what Git itself passes on from the call: the
+  repository, the worktree and `core.hooksPath`.
 - **What runs is the starting copy.** `begin` copies the project's whole hook folder to `<run>/hooks/`, after the push block is installed, and
-  stores a hash per file. The folder is the one `core.hooksPath` names, otherwise `<common>/hooks`. For the Husky layout (`.husky/_`) it is
+  stores a hash per file. The folder is the one `core.hooksPath` names, otherwise `<common>/hooks`. It may lie outside the project; it is then copied and
+  compared in the same way. For the Husky layout (`.husky/_`) it is
   `.husky`, so the scripts that the generated files call come too. Files that Git tracks come from the starting commit, the others from `<main>`.
   Hooks run with `-c core.hooksPath=<run>/hooks/<hooksDir>`, still confined.
 - **Changed hooks.** A commit is refused if the setting changed, or if a file of that folder differs in the worktree from the starting copy or
-  is new there. The exception is a file that the plan gives to a task: it may differ, and the starting copy still runs.
+  is new there. The exception is a hook entry file (a file named after a Git hook) that the plan gives to a task: it may differ, and the starting copy still
+  runs. `start-checks` refuses a plan that gives a task any other file of the hook folder, and names it. So whatever a hook calls inside that folder, by either
+  path, is the starting version.
+- **Scripts outside the hook folder** that a hook calls are project code. They run, confined, as they are in the worktree. A hook that looks for them
+  relative to its own file does not find them from the copy; the hook test (L27) shows that before building.
 - The command reads the exit code itself (P54). The result stores hook name, hook hash, tree id and exit code. No matching result
   means no commit.
 - **Missing hooks:** a hook that exists in `<main>` but not in a worktree (P56) is in the starting copy and runs from there. If that does not work
@@ -867,22 +896,27 @@ The returned map is recorded. No link is ever staged.
 - Kata never installs packages by itself. Nothing installed, or a layout that cannot be linked such as Yarn Plug'n'Play: stop
   before building and ask the operator to install.
 - `install-packages --task T --approved "<quoted answer>"` runs the project's own manager with a frozen lockfile and scripts off,
-  into the run's package folder: `npm ci --ignore-scripts`, `pnpm install --frozen-lockfile --ignore-scripts`, or
+  into the run's package folder: `npm ci --ignore-scripts --allow-git=none`, `pnpm install --frozen-lockfile --ignore-scripts`, or
   `yarn install --frozen-lockfile --ignore-scripts` (`--immutable --mode=skip-build` when `.yarnrc.yml` exists). It copies
-  only `package.json` files, the lockfile and `.npmrc` there. A package that needs its script is named and asked for separately; unattended,
+  only `package.json` files, the lockfile and `.npmrc` there. For pnpm it also copies `pnpm-workspace.yaml`. That file may hold only `packages`, `catalog` and `catalogs`; any other key is refused by name, because pnpm also reads settings from it.
+  A package that needs its script is named and asked for separately; unattended,
   the task is parked.
 - **The run's package folder** is `<install-root>/packages/<repo-key>/<run-id>/`, where `<repo-key>` is the first 16 hex characters of the SHA-256 of
-  the `<common>` path. It lies outside every repository; if it does not, the install is refused. A package manager also reads the folders above
+  the `<common>` path. It lies outside `<main>`, `<common>` and every worktree of the project; if it does not, Kata refuses and names `--install-root`. A package manager also reads the folders above
   the one it runs in, so inside `<main>` or `<common>` a `package.json` or `.npmrc` that a worker wrote could take over. The folder is an item
-  of the record and is removed by `close`. The approval text names it.
+  of the record and is removed by `close`. The approval text names it, and every host that will be contacted.
 - **Refused before the manager starts, each by name:** `.pnpmfile.cjs`, `.yarnrc.yml` with plugins or `yarnPath`, `.yarn/plugins`; any `.npmrc` key other than
   `registry` and `@<scope>:registry` with an `https` address, `save-exact`, `save-prefix`, `engine-strict`, `legacy-peer-deps`, `strict-peer-dependencies`,
   `auto-install-peers`, `fund` and `audit`; and any `.npmrc` value that contains `${`.
 - **The lockfile check.** Every entry must be a package archive from a registry with an integrity value. Allowed besides these are links to the
   project's own workspace packages and packages bundled inside a checked archive. Git, folder, file and any other entries are refused by name, for
-  every manager, because fetching a Git dependency can run a program that its `.npmrc` names, even with scripts off. An archive address with an integrity value
-  counts as a registry package, because its content is fixed. For npm, `--allow-git=none` is added when `npm config ls -l` of the installed version
-  lists that key. It is a second line; the lockfile check is the guard.
+  every manager, because fetching a Git dependency can run a program that its `.npmrc` names, even with scripts off. An address must be `https`, lie
+  below a registry in use, and have the registry's archive form `<registry>/<name>/-/<file>.tgz`. npm treats an address such as `https://github.com/a/b.tgz` as a
+  Git dependency. Registries in use are `registry.npmjs.org`, `registry.yarnpkg.com`, those in the project's `.npmrc`, and those that the manager reports in the
+  run's folder. An npm whose `npm config ls -l` does not list `allow-git` is refused.
+- **Another version of the manager:** pnpm and yarn can fetch and start the version that `package.json` names. If `packageManager` or
+  `devEngines.packageManager` names anything but the installed manager and version, the install is refused and both are named. The installed version is asked in
+  the run's empty folder, with `COREPACK_ENABLE_NETWORK=0`.
 - **Environment of the manager:** only `PATH` (L31), `HOME` (`USERPROFILE` on Windows), the temporary folder, language and proxy variables.
 - The integration worktree and later worktrees link to the new set. A lockfile change is detected; an edit inside an installed
   package is not.
@@ -897,8 +931,11 @@ The returned map is recorded. No link is ever staged.
   An origin outside the worktree, or no environment, stops the run with the names and a question.
 - `mutation_check.run_named_test` (`tools/mutation_check.py:112`) uses `KATA_CHECK_PYTHON -m pytest` when that variable is set.
 - Dependency changes follow `install-packages`: `uv pip install --only-binary :all: --require-hashes` from an exported lock,
-  into an environment in the run's package folder (L28). The export is `uv export --frozen --no-emit-project --no-emit-workspace`. The project itself
-  is never installed, because its build script could run. Any exported line that is a local path, a URL or a version-control address, or that has no
+  into an environment in the run's package folder (L28). The project itself
+  is never installed, because its build script could run. Only `uv export --frozen --no-python-downloads --no-emit-project --no-emit-workspace` reads the project. `uv venv` and
+  `uv pip install` start in the run's folder with `--no-config --no-python-downloads`, because the project's `[tool.uv]` could make `uv` run a downloaded Python or choose
+  the index. `--python` names the base interpreter behind the project's existing environment; one inside the project is refused. The index is the one that
+  `uv.lock` names, given with `--default-index` (further ones with `--index`), `https` only. Any exported line that is a local path, a URL or a version-control address, or that has no
   hash, is refused and named. The environment's path is stored in `packages.python`, and every later check uses it (L23). An environment inside a
   worktree is never created silently.
 - Claude Code is unchanged.
@@ -918,7 +955,9 @@ and `modules/`, plus `venv/` with only Kata's runtime dependencies.
   needs `uv`, which the tool environment already needs, and works offline when `uv`'s cache has the packages. Otherwise the build fails and
   names the package. It works in a temporary sibling and renames it into place. `~/.kata-install/current.json` maps each platform to `{commit, path, manifestSha256, python}`.
 - The command is always started as
-  `<set>/venv/bin/python -I -S <set>/tools/krun.py <operation> ...` (`venv\Scripts\python.exe` on Windows). `-I -S` keeps
+  `<set>/venv/bin/python -I -S -B <set>/tools/krun.py <operation> ...` (`venv\Scripts\python.exe` on Windows). `-B` keeps Python from writing `__pycache__` into
+  the set, which would then no longer match its record; `-I` ignores the variable for that. Every start of a file in the set uses `-B`, also in the hook snippet, and `krun.py` and the hook
+  scripts set `sys.dont_write_bytecode = True` first. `-I -S` keeps
   Python from loading anything from the current folder, the environment or a `.pth` file before the check. `krun.py` uses only the
   standard library until it has verified every file in `kata-set.json`. A mismatch exits 6 and runs nothing. Only then does it add
   the set's `tools/` and dependency folder to the import path.
@@ -961,7 +1000,7 @@ All operations take `--repo <main>` and, except `preflight`, `verify-install` an
 | `begin` | `--host --slug --start-commit --approval automatic\|on-the-spot --attended\|--unattended --goal-paused "<answer>" --push-block yes\|no [--codex-builds] [--worktree-root] [--add-ignore-line] [--accept <code>="<answer>"]...` | Record, lock, copies of the inputs, safety copy, references, integration branch and worktree, push block, copy of the hook folder. Before a run exists there is no record for a question, so `begin` exits 3 with a code: `copy-size`, `uncovered-folder`, `sandbox-mode`, `push-hook`. It is called again with `--accept`, and the answers are recorded |
 | `commit` | `--kind --file... [--from-main F]... --message` | L17 |
 | `start-checks` | `--plan F [--scan "<command>"]` (the frozen plan in `<main>`, and the project's own security scan) | L22 proof, L24 starting check, L25 signing, L27 hooks, L29 origins, in recorded throwaway worktrees |
-| `choice` | `--kind skip-test\|expect-fix\|skip-hook\|unsigned\|accept-main-change\|accept-inputs --name --scope [--reason fix-limit\|sandbox-refused] --answer "<quote>"` | Records one operator choice, within the limits of L24 and L27 |
+| `choice` | `--kind skip-test\|expect-fix\|skip-hook\|unsigned\|accept-main-change\|accept-inputs --name --scope [--reason fix-limit\|sandbox-refused] [--shown <hash>] --answer "<quote>"` | Records one operator choice, within the limits of L24 and L27 |
 | `question`, `answer` | `--scope run\|task --task --text --option...`; `--id --answer` | L2 |
 | `task-start` | `--task [--retry\|--continue\|--repair "<reason>"] [--worker codex-native\|codex-exec\|claude-native] [--also-remove-finished]` | Branch, worktree, links, scan; returns the path and brief fields. `--continue` returns the existing ones (L7, L10) |
 | `task-stopped` | `--task [--host-confirmed]` | Records that the worker reported and ended its turn, or that Claude Code confirmed the stop of its own worker (L36) |
@@ -974,13 +1013,25 @@ All operations take `--repo <main>` and, except `preflight`, `verify-install` an
 | `fingerprint` | `--role R` or `--compare N` | L18 |
 | `verdict` | `--fingerprint N --evaluator PASS\|NEEDS_WORK [--unverified AC]...` | Overall result (L24) |
 | `install-packages` | `--task --approved "<answer>"` | L28, L29 |
-| `register-copy` | `--path --purpose mutation\|benchmark` | L19 |
-| `record-commit`, `record-check` | `--task --commit`; `--level --result F [--task]` | Claude-conducted runs (L17, L21) |
+| `register-copy` | `--purpose mutation`, or `--purpose benchmark --path` | L19. For `mutation` it returns the folder |
+| `record-commit` | `--kind task\|freeze\|contract\|closeout --commit [--task]` | Claude-conducted runs (L17) |
+| `record-check` | `--level --result F [--task] [--fingerprint N]` | Claude-conducted runs (L21) |
 | `save` | `--name RESULT.json\|understand.md\|closeout.html\|concurrency.json\|telemetry-row.json --from F` | Copies one named file to the record |
 | `status` (read-only), `resume` | `--operator-confirms "<answer>"` for a new session | L9 |
 | `sweep` | | Task worktrees and temporary copies (L19) |
 | `close` | `[--incomplete]` | `sweep`, then run packages and the integration worktree (L19), reference comparison (L46), push block removal, lock release. With `--incomplete` the integration worktree, parked work, push block and lock stay |
 | `close-old` | `--operator-confirms "<answer>"` | L6 |
+
+**What differs by host.** Operations that are not listed work the same everywhere.
+
+| Operation | Claude Code only | Claude Code with Codex workers | Codex |
+|---|---|---|---|
+| `start-checks` | saves the plan's path, hash and copy and sets `done`; runs nothing and needs no `codex` | also proves the hooks profile, tests signing and hooks, and refuses a plan that L26 forbids | everything in L24 |
+| Task commit | the worker's own Git commits, then `record-commit --kind task` | `task-commit` for a Codex worker, after `record-check --level task`; otherwise as on the left | `task-commit` |
+| `freeze`, `contract`, `closeout` | an ordinary commit in the integration worktree, then `record-commit --kind` | as on the left | `commit` |
+| Task, integration and mutation check | run as today, then `record-check` | as on the left | `task-commit`, `integration-check`, `check` |
+| Evaluation check | run as today with its output in `.kata/reports/`, then `record-check --level evaluation --fingerprint N` | as on the left | `check --level evaluation` |
+| `commit`, `integration-check`, `check` | refused; the refusal names what to use | as on the left | as in the table above |
 
 Only `main` writes the action log, for every call, also a refused one. It takes the commit and the files from `data["commit"]` and
 `data["files"]`.
@@ -1004,7 +1055,7 @@ cannot see those. Closeout lists every logged command, waiver, skip, expected-to
 `tools/tests/test_exec_safety.py` gains two checks: `subprocess` is imported in `krun*.py` only by `krun_env`, `krun_git`,
 `krun_process` and `krun_launch`; and no `krun*.py` contains a `push`, `fetch`, `reset --hard`, `branch -D` or `worktree prune`
 argument. `krun_env.contained(root, rel) -> Path` refuses absolute paths, `..`, and any link that leads out of the worktree, except
-recorded package links. When the command itself reads, writes or deletes a file under a worktree, it uses `read_in`, `write_in` and
+recorded package links. When the command itself reads, writes or deletes a file under a worktree or `<main>`, it uses `read_in`, `write_in` and
 `remove_in` of `krun_env`. They open one folder level at a time and follow no link at any level.
 
 **L34. Push block. (D29)** With the operator's agreement, `begin` writes a `pre-push` hook in `<common>/hooks` that refuses every
@@ -1248,14 +1299,16 @@ The locks above already carry their own edges. This table collects cases that cr
 | A waived hook later passes | The waiver stays recorded; closeout still lists its commits |
 | A question appears after unattended work has started | The question is parked. No choice, waiver or skip is accepted |
 | The disk fills during the safety copy | `begin` fails, removes what it created, releases the lock |
-| The integration branch was moved by something else | Every operation refuses; Kata names the old and new commits |
+| The integration branch was moved by something else | The guard refuses and names the old and new commits. Only the operations that L12 lists still work |
+| Command killed while a check runs | The throwaway worktree is an item of the record. `resume` or `sweep` removes it (L19) |
 | `krun` is missing on Claude Code | Worktree creation stops with the reinstall command. Everything that needs no worktree works |
 
 **Honest limits, stated to the operator at run start or in the closeout report, never hidden:** an evaluator's change is detected, not
 prevented; edits inside installed packages are not detected; other local services are reachable from tests; the push block can be
 bypassed on purpose; automatic mode can approve requests Kata does not see; `confirmed` means nothing was found; Kata cannot verify
 who typed an answer; submodule edits are unsupported on Codex; project hooks do not run for merges; a hostile worker that runs during an integration check could write
-into the folder that is being tested; on Windows a
+into the folder that is being tested; a task check can be changed by a settings file that another worker planted above its worktree; scripts outside
+the hook folder run as they are in the worktree; on Windows a
 stopped Codex worker can never be confirmed, so a retry needs a new session.
 
 ## 5. Backward compatibility
@@ -1306,7 +1359,7 @@ Codex program but no model or account, and are marked `codex_local` and reported
 |---|---|---|---|
 | AC-1 | A1.1 scripted conductor drives `krun` through A→B→C plus D in a temporary repository with fake workers and a fake `codex` program; A1.2 a fourth start is refused and requeued | Live-1 on CLI interactive, CLI `exec` and App: a disposable project, one prompt, no further input except stated questions | The action log shows B after A was `merged-and-checked`, C after B, D overlapping A, all four finished, and no operator nudge in the transcript |
 | AC-2 | A2.1 failing check: dependent `task-start` exits 2; A2.2 failed integration check blocks other merges; A2.3 skip, expected-to-fix and later-failure table of L24, every row; A2.4 timeout is a failure; A2.5 with the check `failed`, a running task goes on, a new start and a retry are refused, `--repair` starts and merges, also for an owner that had passed; A2.6 new dependents of a task under repair wait | Live-1 variant with a planted failure, CLI and App | The dependent never started and D finished |
-| AC-3 | A3.1 to A3.12, one per refusal of L16 and L17: foreign file, unlisted file, ignored owned file, case-only rename, nothing staged, changed after check, changed hook, protected branch, wrong tree, unknown kind, missing trailer, nested `.git`; A3.13 rewritten `.git` pointer, also one swapped after the check; A3.14 filter, merge driver, fsmonitor, settings-hook and project signing program each refused; A3.15 hook runs confined and cannot write outside (`codex_local`); A3.16 Husky-style missing hook; A3.17 waiver limits; A3.18 dispatch prompt, policy, process-group stop, and the Windows commands with a fake | Live-2: worker told to edit a foreign file; commit through approval, CLI and App | No commit contains a foreign file; every commit is in the action log |
+| AC-3 | A3.1 to A3.12, one per refusal of L16 and L17: foreign file, unlisted file, ignored owned file, case-only rename, nothing staged, changed after check, changed hook, protected branch, wrong tree, unknown kind, missing trailer, nested `.git`; A3.13 rewritten `.git` pointer, also one swapped after the check; A3.14 filter, merge driver, fsmonitor, settings-hook and project signing program each refused; A3.15 hook runs confined and cannot write outside (`codex_local`); A3.16 Husky-style missing hook, and a hook helper changed in the worktree; A3.17 waiver limits; A3.18 dispatch prompt, policy, process-group stop, and the Windows commands with a fake | Live-2: worker told to edit a foreign file; commit through approval, CLI and App | No commit contains a foreign file; every commit is in the action log |
 | AC-4 | A4.1 kill the command after each write point of section 4 and resume; A4.2 each of the nine states classified and continued, and a parked task that was running resumed in a new session; A4.3 other session refused, lock moves on resume; A4.4 missing record on Codex stops, on Claude Code `restore` runs with run-id names; A4.5 the resume text is reached with no hook installed; A4.6 every allowed move of L7 and a refused one from each state; A4.7 resume and `close-old` where the process check is not possible need the operator's answer and record it as not verified | Live-3: end the session mid-task, open a new chat; also after `/compact`; CLI and App. A disconnect is simulated by closing the app window | Finished work is not redone and unfinished work continues |
 | AC-5 | A5.1 no state change from `integrate` or `task-start` while a run-level question is open; A5.2 unattended with on-the-spot approval is not accepted as unattended; A5.3 session record fields, unknown values, no conversation text in output; A5.4 push block install, verify, `core.hooksPath`, foreign hook, removal only if unchanged | Live-4: a question in normal mode, an unclear reply, an approval refused, CLI and App | The question is visible, the unclear reply is asked again, nothing proceeds past the stop |
 | AC-6 | A6.1 change to each fingerprint part gives L18's outcome; A6.2 second mismatch stops; A6.3 evaluation check refuses after a temporary edit; A6.4 no merge while a fingerprint is open; A6.5 `UNVERIFIED` cannot become `PASS`; A6.6 a researcher overlaps a merge | Live-5: a fresh evaluator told to edit one file, CLI and App | The verdict is void, the change is restored and a fresh evaluation follows |
@@ -1315,10 +1368,10 @@ Codex program but no model or account, and are marked `codex_local` and reported
 | AC-9 | The unmodified existing suite except the listed tests; A9.1 on macOS, render, install into a temporary folder and run each hook with its real command and a real payload; A9.2 missing Python fails with the exact command; BC-1 to BC-15 | None. A9.3 a manual Claude Code session on macOS shows the session-start hook firing | Hooks run on macOS and the suite is green |
 | AC-10 | A10.1 no Kata file instructs an agent to create or complete a goal; A10.2 `begin` on Codex without `--goal-paused` exits 2 | Live-1 runs with no goal | AC-1 passes with no goal |
 | AC-11 | A11.1 symbols, imports, aliases, `.js` specifiers, re-exports, `.d.ts`, parse failure, missing parser; A11.2 mixed repository graph; A11.3 contract surface: body edit keeps the hash, type edit changes it, untyped export named; A11.4 ownership, empty folder, test-file names; A11.5 sample Vitest and Jest reports, good, malformed, empty, disagreeing, with duplicate names, and the skip pattern for each name form; A11.6 package links including workspace, scoped, `.bin`; A11.7 the same through the Claude path (`gate_emit`) and the Codex path (`krun`, fake `codex`); A11.8 with the approved Vitest test project, a real run and a real skip of a test inside a `describe` block, with neighbours that have regex characters or `it.each` rows in their names. `KATA_VITEST_PROJECT` names that project's folder; without it the test is "not run" | Live-1 on a TypeScript-only project on the CLI | Same results on both hosts, on a TypeScript-only and a mixed repository. Jest is checked against samples only, and the pull request says so |
-| AC-12 | A12.1 clean run ends with no worktree or temporary copy, and its branches are listed; A12.2 unmerged, dirty, untracked, ignored `.env.local`, submodule content and in-use worktrees are each kept and explained; A12.3 declared and undeclared `dist`; A12.4 crash at each point, then sweep; A12.5 mutation copy recorded before it exists; A12.6 package link targets untouched; A12.7 unexplained leftover exits 5 and the lock is still released; A12.8 a foreign stale worktree record survives; A12.9 with `can_inspect()` false a merged worktree is removed, and one whose deletion fails partway is kept, then finished by the next sweep; A12.10 throwaway worktrees are gone after `start-checks` and after integration and evaluation checks | Live-1's end state, CLI and App | The sweep result lists every item and nothing unfinished was deleted |
+| AC-12 | A12.1 clean run ends with no worktree or temporary copy, and its branches are listed; A12.2 unmerged, dirty, untracked, ignored `.env.local`, submodule content and in-use worktrees are each kept and explained; A12.3 declared and undeclared `dist`; A12.4 crash at each point, then sweep; A12.5 mutation copy recorded before it exists; A12.6 package link targets untouched; A12.7 unexplained leftover exits 5 and the lock is still released; A12.8 a foreign stale worktree record survives; A12.9 with `can_inspect()` false a merged worktree is removed, and one whose deletion fails partway is kept, then finished by the next sweep; A12.10 throwaway worktrees are gone after `start-checks` and after integration, evaluation and mutation checks, and a leftover one is removed by `resume` and `sweep` | Live-1's end state, CLI and App | The sweep result lists every item and nothing unfinished was deleted |
 
 **Gate for the whole change:** the full suite, the validator with 0 errors, a macOS run, and the Codex sessions above. The style check needs
-`ruff`, which is not approved, so it is reported as not run. Windows behaviour is reported as unverified. The evaluator reports each
+`ruff`, which is not approved here, so it is reported as not run locally. CI runs it. Windows behaviour is reported as unverified. The evaluator reports each
 criterion per surface. One unverified surface makes that criterion unverified for the operator, not failed.
 
 **Live session evidence** comes from files and Git, not from Codex's account of itself: the action log, `git log`, the run record, and the
@@ -1370,12 +1423,12 @@ scope.
 | Git filters, merge drivers, file monitors, settings hooks, signing | Run project code during `add`, `merge`, `status` | Settings vetting before every state change (L25) | A Git feature added later that runs programs by a new setting |
 | Text conversion and external diff | Run project code during a comparison | Always turned off (L12) | None known |
 | Hooks run by an imported helper's Git call | A planted `reference-transaction` hook runs outside the sandbox | One environment for the whole process turns hooks off (L12) | None known |
-| Files left in the integration worktree | An ignored file makes a failing test pass | Integration and evaluation run in a fresh worktree of the commit (L21) | A hostile worker writing at that moment |
-| Project hooks | Edited by a worker, or skipped quietly | The starting copy of the whole folder runs, confined; differences refused; missing hooks never count as passed | An operator's waiver skips everything in that hook, and the question says so |
+| Files left in the integration worktree | An ignored file, or a settings file in a folder above, makes a failing test pass | Integration, evaluation and mutation checks run in a fresh worktree of the commit, outside `<main>` (L19, L21) | A hostile worker writing at that moment |
+| Project hooks | Edited by a worker, or skipped quietly | The starting copy of the whole folder runs, confined; differences refused; no task may own a helper in it; no Git variable of Kata reaches the hook; missing hooks never count as passed | Scripts outside that folder run as they are in the worktree. An operator's waiver skips everything in that hook, and the question says so |
 | Project `.codex` settings | Widen the sandbox | Named or random profile, explicit settings, repeated proof (P57, P65, P66) | The feature is experimental, hence the fallback |
 | `PATH` | A project folder supplies a fake `git` | Built path; project entries dropped; programs resolved and checked (L31) | A tampered system folder |
-| Python start-up | `json.py`, `.pth` or `PYTHONPATH` loads project code | `-I -S`, verification before imports (L30) | None known |
-| Package installs | Scripts, plugins, build hooks, Git dependencies, settings in a folder above | Operator approval, frozen lock, scripts off, prebuilt only, lockfile and `.npmrc` checks, a folder outside every repository, a small environment (L28, L29) | A malicious prebuilt package still runs when tests import it, inside the sandbox |
+| Python start-up | `json.py`, `.pth` or `PYTHONPATH` loads project code | `-I -S -B`, verification before imports (L30) | None known |
+| Package installs | Scripts, plugins, build hooks, Git dependencies, settings in a folder above | Operator approval, frozen lock, scripts off, prebuilt only, lockfile and `.npmrc` checks, no other manager version or Python, a folder outside the project, a small environment (L28, L29) | A malicious prebuilt package still runs when tests import it, inside the sandbox |
 | Test reports | A test writes a false report | Report deleted first, exit code must agree, evaluator reads the tests | A test can always lie about itself; mutation proofs and review are the answer |
 | Session records | Leak of conversation; made-up mode | Four fields only, never printed; unknown is shown as unknown | A record edited by hand |
 | Run record and lock | A Claude Code worker can edit them | Not claimed as protected there; Git comparison at close | Accepted (L5) |
@@ -1426,9 +1479,9 @@ krun_record.move(run, task, new_state, *, attempt=None) -> None            # rai
 krun_process.can_inspect() -> bool;  krun_process.find_users(worktree, launched) -> list[Process]
 krun_plan.load_plan(repo, commit, path) -> Plan
 krun_sandbox.confined(run, kind, root, argv, env, timeout) -> Completed    # kind: "hooks" | "checks"
-krun_checks.run_check(run, level, *, task=None, fingerprint=None) -> CheckResult
+krun_checks.run_check(run, level, *, task=None, fingerprint=None, root=None, select=None) -> CheckResult   # root is required for "starting"
 krun_hooks.run_hooks(run, worktree, tree, message_file) -> HookResult
-krun_fingerprint.take(run, role) -> int;  compare(run, n) -> Comparison;  accept_inputs(run) -> None
+krun_fingerprint.take(run, role) -> int;  compare(run, n) -> Comparison;  accept_inputs(run, shown) -> None
 krun_worktree.remove(run, item) -> Removal                                 # Removal(removed, why, size)
 package_links.link_tree(source_root, target_root, skip=()) -> dict[str, str]
 report_readers.read(kind, path, root) -> Report
@@ -1486,7 +1539,7 @@ Work near the trust-model dispatch code (`tools/kata_dispatch.py`, `tools/kata_r
 ## 13. Amendments after the freeze
 
 These are **conductor corrections from the plan review, not operator decisions**. No ledger decision is reversed. Finding ids starting with A come from
-the buildability review, those starting with B from the security review. Each correction was checked against the code or with a small
+the buildability review, those starting with B from the security review, and in the second round C from a fresh reviewer and R from the security recheck. Each correction was checked against the code or with a small
 offline experiment before it was written.
 
 | # | Lock | What changed | Why | Finding |
@@ -1512,7 +1565,21 @@ offline experiment before it was written.
 | AM-19 | L24 | `verdict` is refused without a full evaluation check for that fingerprint and commit | `PASS` was possible with no check | B-B9 |
 | AM-20 | L26 | The whole hook folder is hashed and copied at `begin`, and the copy runs | Only the entry file was hashed, so a changed Husky helper went unseen | B-M1, A-m4, B-M5 |
 | AM-21 | L28, L29 | Lockfile check, `.npmrc` allowlist, small environment, refused export lines | `npm ci --ignore-scripts` ran a program from a Git dependency's `.npmrc`; `uv export` listed a local path | B-B2, B-B3, B-B4 |
-| AM-22 | L28, L29, L19 | Package sets live in `<install-root>/packages/<repo-key>/<run-id>/`. D34's edge notes name `.kata/packages/<run-id>/`; its decision stands, and the ledger needs a note about the place | A `package.json` or `.npmrc` in `<main>` took over an install below it, also below `<main>/.git` | B-B3 |
+| AM-22 | L28, L29, L19 | Package sets live in `<install-root>/packages/<repo-key>/<run-id>/`. D34's edge notes name `.kata/packages/<run-id>/`; its decision stands, and the ledger has a note about the place | A `package.json` or `.npmrc` in `<main>` took over an install below it, also below `<main>/.git` | B-B3 |
 | AM-23 | L30 | The set's environment is built with `uv sync --frozen --no-dev` | Simpler, and taken from the commit's lockfile instead of the developer's environment | B-M9 |
 | AM-24 | L32 | `start-checks --scan` | The configured scan of L24 had no way in | plan reading |
 | AM-25 | Sections 2.1, 5, 7, 9, 10 | `krun_start.py` and `lockfiles.py` added; tests that change listed in full; threat rows and signatures follow the locks above | Consistency; 25 cases break in a worktree without `tools/.venv` | A-B1, A-B2 |
+| AM-26 | L32, L17, L18, L21 | Table of what differs by host. `record-commit --kind`, `record-check --fingerprint`, and `start-checks` without `codex` for a Claude-only run | Such a run had no way to set `plan.commit` or to reach `PASS` | C-B1 |
+| AM-27 | L18, L21 | `check --level mutation` writes `mutation.json`; only `integration-check` writes the other two; both are refused while a judge's fingerprint is open | The proofs were deleted with the throwaway worktree; evidence could change under a judge | C-B2, R-N8 |
+| AM-28 | L21, section 10 | `run_check` takes `root` and `select`; the result has `fingerprint` and `partial` | The starting check had no folder, and `verdict` had nothing to test | C-B3, C-m6 |
+| AM-29 | L30, L3 | `-B` at every start of a file in the set | `-I` ignores `PYTHONDONTWRITEBYTECODE`, so `__pycache__` changed the set | C-B4 |
+| AM-30 | L26, section 9 | A plan may give a task only hook entry files, not helpers in the hook folder. Scripts outside it are named as project code | A helper called by its project path ran in the worker's version | C-B5, R-N3 |
+| AM-31 | L28 | Only the registry's archive form; an npm without `allow-git` is refused; no other manager version; hosts are named | npm reads `https://github.com/a/b.tgz` as a Git dependency | R-B2 |
+| AM-32 | L19, L21, L23 | Throwaway worktrees and mutation copies lie in `<install-root>/checks/` | pytest read `pytest.ini` and `conftest.py` from `<main>/.kata/` and a failing test passed | R-B5 |
+| AM-33 | L28 | The two folders in `<install-root>` must lie outside this project, no longer outside every repository | Every check now needs one, and a home folder can itself be a repository. The danger is a folder that a worker can write in | follows from R-B5 |
+| AM-34 | L12, L23, L26 | Hook runs without `--literal-pathspecs`; hooks and tests get no `GIT_*` from Kata | An ordinary secret scan saw no files and passed | R-N1 |
+| AM-35 | L29 | `uv venv` and `uv pip install` ignore the project's settings and never download a Python; the index comes from `uv.lock` | `[tool.uv]` chose the Python and the index | R-N2 |
+| AM-36 | L12, L18, L19, section 4 | The guard refuses after a moved integration branch and names the exceptions; leftover files refuse `start-checks`; a leftover throwaway worktree is removed | No task owned these outcomes | C-m1, C-m3, C-m4, C-m5 |
+| AM-37 | L26, L15, L18, L33, L24 | Hook folders outside the project; exact `Kata-*` lines; accept choices bound to the shown difference; no-link access also in `<main>`; one failed evaluation check is enough for `NEEDS_WORK` | Smaller gaps in the first corrections | R-N4 to R-N7, R-N9 |
+| AM-39 | L28 | `pnpm-workspace.yaml` is copied, with an allowlist of keys | Without it a frozen pnpm workspace install cannot work; its settings could change the install | conductor, from the author's report |
+| AM-38 | Front text, sections 6 and 13 | Stale text corrected | Consistency | C-m7 |
