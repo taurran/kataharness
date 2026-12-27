@@ -380,7 +380,8 @@ def run_steps(record: Mapping, git: GitState, *, is_open: bool = True, new_sessi
     steps += [f"Ask the operator question {question['id']}: {question['text']} Then run `krun answer --id {question['id']} --answer "
               "\"<the operator's own words>\"`." for question in record["questions"] if question["scope"] == "run" and question["answer"] is None]
     if not record["startingCheck"]["done"]:
-        steps.append(f"Run `krun start-checks --plan {record['plan']['path'] or '<plan>'}` and repeat it after each answer until it exits 0.")
+        steps.append(f"Run `krun start-checks --plan {record['plan']['path'] or '<plan>'}` and repeat it after each answer until it exits 0. "
+                     "Give the project's security scan with `--scan \"<command>\"`, the same one each time.")
     elif not record["plan"]["commit"]:
         steps.append("Make the freeze commit: `krun commit --kind freeze --file <file> --message \"<message>\"`." if record["codexBuilds"] else
                      "Make the freeze commit, then `krun record-commit --kind freeze --commit <commit>`.")

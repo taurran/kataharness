@@ -694,6 +694,22 @@ def test_l24_a_required_scan_asks_and_goes_on_after_the_setting_was_accepted(tmp
 
 
 @posix
+@pytest.mark.parametrize("edited", ["plan", "config", "intent"])
+def test_an_accepted_plan_or_config_is_not_checked_yet(tmp_path, edited):
+    kit = Kit(tmp_path, GATE, files={**PASSING, "INTENT.md": "one\n"})
+    kit.start("true")
+    assert kit.check["done"] is True
+    path = {"plan": PLAN_PATH, "config": "kata.config", "intent": "INTENT.md"}[edited]
+    text = {"plan": (kit.repo / PLAN_PATH).read_text(encoding="utf-8") + "\nMore.\n",
+            "config": json.dumps({**GATE, "securityScan": "off"}), "intent": "two\n"}[edited]
+    write(kit.repo / path, text)
+    kit.choose("accept-inputs", shown=kit.do(krun_fingerprint.compare_inputs).sha256)
+    assert kit.check["done"] is (edited == "intent")
+    kit.start("true")
+    assert kit.check["done"] is True
+
+
+@posix
 def test_l24_a_scan_that_takes_too_long_was_not_done(tmp_path, monkeypatch):
     monkeypatch.setattr(krun_checks, "TIMEOUT", 0.5)
     kit = Kit(tmp_path, GATE, files=PASSING)
