@@ -991,10 +991,10 @@ def op_restore_integration(run: Run, args: Namespace) -> OpResult:
     Saved in ``<run>/diffs/``: ``restore-<k>.patch`` (the files against the commit), ``restore-<k>.staged.patch`` (the
     index, when it says something else), ``restore-<k>/`` (untracked files) and ``restore-<k>.links.json`` (untracked or
     changed links and where they led). Ignored files stay. No branch moves. With a fingerprint the evidence comes back from its copy
-    too, and ``krun_fingerprint.compare`` must then find no change in ``integration`` and ``evidence``.
+    too, and ``krun_fingerprint.restore_evidence`` confirms that both match the "before" value. Only a void one can be named.
 
     ``data``: ``restoredTo``, ``files`` (every name that differed), ``saved`` (``diffs/restore-<k>`` or null), ``left`` (names
-    that still differ, by part). Exit 1 when ``left`` is not empty.
+    that still differ, from the commit as ``integration`` and from the fingerprint as ``fingerprint``). Exit 1 when ``left`` is not empty.
     """
     path, commit = _integration(run)
     number = getattr(args, "fingerprint", None)
@@ -1017,9 +1017,12 @@ def op_restore_integration(run: Run, args: Namespace) -> OpResult:
     if number is not None:
         import krun_fingerprint  # a later module, which may import this one
 
-        krun_fingerprint.restore_evidence(run, int(number))
-        changed = krun_fingerprint.compare(run, int(number)).changed
-        left.update({part: sorted({*left.get(part, []), *changed[part]}) for part in ("integration", "evidence") if changed.get(part)})
+        try:
+            krun_fingerprint.restore_evidence(run, int(number))
+        except Refusal as error:
+            if error.code != "not-restored":
+                raise
+            left["fingerprint"] = list(error.items)
     notes = [f"The difference was saved in {saved} of the run record."] if saved else []
     if left:
         notes.append("The integration worktree is not back to its earlier state. Nothing may be judged or merged there.")
@@ -1032,6 +1035,8 @@ def _require_fingerprint(run: Run, number: int, commit: str) -> None:
         known = json.loads(read_in(run.dir / "fingerprints", f"{number}.json"))
     except FileNotFoundError:
         raise Refusal("no-fingerprint", f"this run has no fingerprint {number}", (str(number),)) from None
+    if known["state"] != "void":  # asked before anything is restored
+        raise Refusal("not-void", f"fingerprint {number} is {known['state']}. Compare it first. Only a void one is restored", (str(number),))
     if known["commit"] != commit:
         raise Refusal("other-commit", f"fingerprint {number} was taken at {known['commit']}, not at {commit}", (str(number),))
 

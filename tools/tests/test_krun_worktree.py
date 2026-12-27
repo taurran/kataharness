@@ -19,6 +19,7 @@ from krun_runkit import PLAN_PATH, RUN_ID, SESSION, make_run, plan_text
 from krun_testkit import make_deps, plain_git
 
 import krun_env
+import krun_fingerprint
 import krun_process
 import krun_record
 import krun_worktree as kw
@@ -1787,44 +1788,56 @@ def test_l14_a_file_that_cannot_be_saved_stops_the_restore_before_any_change(tmp
     assert (kit.integration / "README.md").read_text() == "changed\n" and (kit.integration / "closed.txt").exists()
 
 
-def fingerprint_stand_in(monkeypatch, kit: Kit, changed: dict) -> list:
-    """What T12's module offers here: ``restore_evidence`` and ``compare``, whose result has ``changed`` by part."""
-    calls = []
-
-    def restore_evidence(run: Run, number: int) -> None:
-        calls.append(("restore", number, plain_git(kit.integration, "status", "--porcelain")))
-        write(kit.integration / ".kata" / "RESULT.json", "before\n")
-
-    def compare(run: Run, number: int) -> SimpleNamespace:
-        calls.append(("compare", number, (kit.integration / ".kata" / "RESULT.json").read_text()))
-        return SimpleNamespace(changed=changed)
-    monkeypatch.setitem(sys.modules, "krun_fingerprint", SimpleNamespace(restore_evidence=restore_evidence, compare=compare))
-    return calls
+def judged(kit: Kit) -> int:
+    """A real evaluator fingerprint of T12, open, with evidence in the integration worktree."""
+    write(kit.integration / ".kata" / "RESULT.json", "before\n")
+    kit.do(lambda run: krun_fingerprint.copy_main(run, krun_fingerprint.measure_main(run.repo)))
+    return kit.do(krun_fingerprint.take, "evaluator")
 
 
-@pytest.mark.parametrize(("changed", "left"), [
-    ({}, {}), ({"main": ["x"], "integration": [], "evidence": []}, {}),
-    ({"evidence": ["RESULT.json"]}, {"evidence": ["RESULT.json"]}), ({"integration": ["index"]}, {"integration": ["index"]}),
-])
-def test_l14_restore_with_a_fingerprint_brings_back_and_confirms_the_evidence(tmp_path, monkeypatch, changed, left):
-    kit = Kit(tmp_path)
-    write(kit.dir / "fingerprints" / "3.json", json.dumps({"id": 3, "role": "evaluator", "state": "open", "commit": kit.plan_commit}))
-    calls = fingerprint_stand_in(monkeypatch, kit, changed)
+def spoiled(kit: Kit) -> int:
+    """The same after a judge that changed the worktree and the evidence. Kata closed it as void."""
+    number = judged(kit)
     changed_file(kit.integration)
+    write(kit.integration / "new.txt", "new\n")
     write(kit.integration / ".kata" / "RESULT.json", "edited\n")
-    result = kit.restore(3)
-    assert calls == [("restore", 3, ""), ("compare", 3, "before\n")]
-    assert result.data["left"] == left and result.exit == (1 if left else 0)
-    assert ("Nothing may be judged" in " ".join(result.notes)) is bool(left)
+    assert set(kit.do(krun_fingerprint.settle, number).changed) == {"integration", "evidence"}
+    return number
 
 
-def test_l14_restore_with_a_missing_or_older_fingerprint_changes_nothing(tmp_path, monkeypatch):
+def test_l14_restore_with_a_fingerprint_brings_back_worktree_and_evidence(tmp_path):
     kit = Kit(tmp_path)
-    calls = fingerprint_stand_in(monkeypatch, kit, {})
+    number = spoiled(kit)
+    result = kit.restore(number)
+    assert result.data["left"] == {} and result.exit == 0
+    assert (kit.integration / ".kata" / "RESULT.json").read_text() == "before\n"
+    assert plain_git(kit.integration, "status", "--porcelain") == ""
+    again = kit.do(krun_fingerprint.take, "evaluator")
+    assert kit.do(krun_fingerprint.settle, again).matched
+
+
+def test_l14_what_still_differs_from_the_fingerprint_is_named(tmp_path, monkeypatch):
+    kit = Kit(tmp_path)
+    number = spoiled(kit)
+
+    def restore_evidence(run: Run, n: int) -> None:
+        raise Refusal("not-restored", "still different", ("RESULT.json",))
+    monkeypatch.setattr(krun_fingerprint, "restore_evidence", restore_evidence)
+    result = kit.restore(number)
+    assert result.data["left"] == {"fingerprint": ["RESULT.json"]} and result.exit == 1
+    assert "Nothing may be judged" in " ".join(result.notes)
+
+
+def test_l14_restore_with_a_fingerprint_that_cannot_be_used_changes_nothing(tmp_path):
+    kit = Kit(tmp_path)
+    number = judged(kit)
     changed_file(kit.integration)
     with refused("no-fingerprint"):
-        kit.restore(3)
-    write(kit.dir / "fingerprints" / "3.json", json.dumps({"id": 3, "role": "evaluator", "state": "open", "commit": "0" * 40}))
+        kit.restore(number + 1)
+    with refused("not-void"):
+        kit.restore(number)
+    place = kit.dir / "fingerprints" / f"{number}.json"
+    write(place, json.dumps({**json.loads(place.read_text(encoding="utf-8")), "commit": "0" * 40}))
     with refused("other-commit"):
-        kit.restore(3)
-    assert calls == [] and (kit.integration / "README.md").read_text() == "changed\n"
+        kit.restore(number)
+    assert (kit.integration / "README.md").read_text() == "changed\n"
