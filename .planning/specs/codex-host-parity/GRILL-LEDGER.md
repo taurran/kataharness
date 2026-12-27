@@ -755,3 +755,6 @@ Vitest 5.1.2, TypeScript 7.1.2 and what they need, 38 packages.
 - **D34, open question to the operator.** Package installs had a finding in each round, and pnpm and yarn cannot be tested here. The
   operator was asked whether Kata should install with npm and uv only, never install, or keep all four. Until the answer, the
   install code (T4 step 6 and T14) is not started.
+- **D34, answered.** Operator, 2026-12-27: "Go ahead and install any validated components." Conductor reading, told to the operator: Kata installs, after
+  approval each time, only with the package managers that were tested here, npm and uv. For any other manager the operator installs and Kata
+  checks and links the result (AM-52, AM-53). It is not read as leave to download tools or to install Kata on this machine.

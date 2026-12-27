@@ -899,30 +899,30 @@ The returned map is recorded. No link is ever staged.
 
 - Kata never installs packages by itself. Nothing installed, or a layout that cannot be linked such as Yarn Plug'n'Play: stop
   before building and ask the operator to install.
-- `install-packages --task T --approved "<quoted answer>"` runs the project's own manager with a frozen lockfile and scripts off,
-  into the run's package folder: `npm ci --ignore-scripts --allow-git=none`, `pnpm install --frozen-lockfile --ignore-scripts`, or
-  `yarn install --frozen-lockfile --ignore-scripts` (`--immutable --mode=skip-build` when `.yarnrc.yml` exists). It copies
-  only `package.json` files, the lockfile and `.npmrc` there. For pnpm it also copies `pnpm-workspace.yaml`. That file may hold only `packages`, `catalog` and `catalogs`; any other key is refused by name, because pnpm also reads settings from it.
-  A package that needs its script is named and asked for separately; unattended,
+- `install-packages --task T --approved "<quoted answer>"` installs with npm only: `npm ci --ignore-scripts --allow-git=none`, into the run's package
+  folder. It copies only `package.json` files, the lockfile (`package-lock.json` or `npm-shrinkwrap.json`) and `.npmrc` there. A package that needs its script is named and asked for separately; unattended,
   the task is parked.
 - **The run's package folder** is `<install-root>/packages/<repo-key>/<run-id>/`, where `<repo-key>` is the first 16 hex characters of the SHA-256 of
   the `<common>` path. It lies, with links resolved, outside `<main>`, `<common>`, every worktree of the project and the temporary folders, because a worker can write there; if it does not, Kata refuses and names `--install-root`. A package manager also reads the folders above
   the one it runs in, so inside `<main>` or `<common>` a `package.json` or `.npmrc` that a worker wrote could take over. The folder is an item
   of the record and is removed by `close`. The approval text names it, and every host that will be contacted.
-- **Refused before the manager starts, each by name:** `.pnpmfile.cjs`, `.yarnrc.yml` with plugins or `yarnPath`, `.yarn/plugins`; any `.npmrc` key other than
+- **Every other manager is the operator's to run.** That is the case when `packageManager` or `devEngines.packageManager` names another one than npm, or when the
+  project has a lockfile of another one (pnpm, Yarn, Bun). Kata then starts no manager. Without `--approved`, `install-packages` copies the `package.json` files, that lockfile and the
+  manager's settings files into the run's package folder and exits 3. The question names the manager, the folder, and each copied file that differs from the starting commit; it
+  says that Kata did not check these files, and asks the operator to install there. With `--approved`, Kata checks that every dependency that a `package.json` there names is installed and that
+  the layout can be linked, names what is missing, and otherwise uses the folder as the set. Unattended, the task is parked.
+- **Refused before npm starts, each by name:** any `.npmrc` key other than
   `registry` and `@<scope>:registry` with an `https` address, `save-exact`, `save-prefix`, `engine-strict`, `legacy-peer-deps`, `strict-peer-dependencies`,
   `auto-install-peers`, `fund` and `audit`; and any `.npmrc` value that contains `${`.
 - **The lockfile check.** Every entry must be a package archive from a registry with an integrity value. Allowed besides these are links to the
   project's own workspace packages and packages bundled inside a checked archive. Git, folder, file and any other entries are refused by name, for
   every manager, because fetching a Git dependency can run a program that its `.npmrc` names, even with scripts off. An address must be `https`, lie
   below a registry in use, and have the registry's archive form `<registry>/<name>/-/<file>.tgz`. A workspace pattern, a package path or an importer in these files that leaves the copied folder is refused. npm treats an address such as `https://github.com/a/b.tgz` as a
-  Git dependency. Registries in use are `registry.npmjs.org`, `registry.yarnpkg.com`, those in the project's `.npmrc`, and those that the manager reports in the
+  Git dependency. Registries in use are `registry.npmjs.org`, those in the project's `.npmrc`, and those that the manager reports in the
   run's folder. An npm whose `npm config ls -l` does not list `allow-git` is refused.
-- **Another version of the manager:** pnpm and yarn can fetch and start the version that `package.json` names. If `packageManager` or
-  `devEngines.packageManager` names anything but the installed manager and version, the install is refused and both are named. The installed version is asked in
-  the run's empty folder, with `COREPACK_ENABLE_NETWORK=0`.
 - **Environment of the manager:** only `PATH` (L31), `HOME` (`USERPROFILE` on Windows), the temporary folder, language and proxy variables.
-- The integration worktree and later worktrees link to the new set. A lockfile change is detected; an edit inside an installed
+- The task's worker must have ended its turn: `install-packages` is refused while T is `running`. The links of T's own worktree and of the integration worktree are replaced
+  by links to the new set, and later worktrees link to it. Other running worktrees keep theirs. A lockfile change is detected; an edit inside an installed
   package is not.
 
 **L29. Python environments. (D34, D12)** A worktree has no environment. Commands stay as written.
@@ -935,7 +935,8 @@ The returned map is recorded. No link is ever staged.
 - Before building, `import_origins(run, root, env) -> list[Problem]` finds each project module's origin, confined, without importing it.
   An origin outside the worktree, or no environment, stops the run with the names and a question. A module that is part of Python itself is no such origin.
 - `mutation_check.run_named_test` (`tools/mutation_check.py:112`) uses `KATA_CHECK_PYTHON -m pytest` when that variable is set.
-- Dependency changes follow `install-packages`: `uv pip install --only-binary :all: --require-hashes` from an exported lock,
+- A Python project without `uv.lock`: Kata installs nothing. It names the environment that the checks use, asks the operator to install there, and goes on after the answer.
+- Dependency changes of a project with `uv.lock` follow `install-packages`: `uv pip install --only-binary :all: --require-hashes` from an exported lock,
   into an environment in the run's package folder (L28). The project itself
   is never installed, because its build script could run. Only `uv export --frozen --no-python-downloads --no-emit-project --no-emit-workspace` reads the project. `uv venv` and
   `uv pip install` start in the run's folder with `--no-config --no-python-downloads`, because the project's `[tool.uv]` could make `uv` run a downloaded Python or choose
@@ -1602,4 +1603,6 @@ offline experiment before it was written.
 | AM-49 | L29 | A folder below a `src` folder is not a source folder of its own | With `src/acme/logging/` and no `src/acme/__init__.py`, `src/acme` was put on the path and replaced Python's own `logging` | T1, T14 |
 | AM-50 | L29 | A project file named like a module of Python itself does not stop the run | Python loads its own module in every checkout, so no wrong copy is tested, and the operator could not have answered the question | T14 |
 | AM-51 | L5, L17, L18 | A `contract` commit changes `plan.commit` only. `<run>/inputs/PLAN.md` and `plan.sha256` stay the operator's plan from `start-checks`, and are compared with the file in `<main>`. Workers, checks and evaluators read the plan of `plan.commit` | Updating the copy would make it differ from `<main>` and stop the evaluation, although nobody edited an input | T12, T19, T22 |
+| AM-52 | L28, L29 | Kata installs with npm and uv only. The rules for pnpm and Yarn, among them AM-39, are removed. For another manager, or a Python project without `uv.lock`, the operator installs and Kata checks and links the result | Operator: "Go ahead and install any validated components." Read as: only with the managers that were tested here. npm and uv were; pnpm and Yarn were not | T4, T14 |
+| AM-53 | L28 | `install-packages` is refused while the task runs, and replaces the links of the task's own worktree too | Only the integration worktree and later ones got the new set, so the task that needed the package could not go on in its worktree | T14 |
 | AM-38 | Front text, sections 6 and 13 | Stale text corrected | Consistency | C-m7 |

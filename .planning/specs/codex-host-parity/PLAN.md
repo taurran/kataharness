@@ -232,7 +232,7 @@ report_readers.invocations(runner, report_path, skips=()) -> list[Call]         
 report_readers.merge(reports) -> dict;  .ReportError
 package_links.link_tree(source_root, target_root, skip=()) -> dict[str, str];  .unlink_tree(target_root, links) -> None
 lockfiles.check_lock(name, text, workspace, registries) -> list[str];  .hosts(name, text) -> list[str];  .uv_indexes(text) -> list[str]
-lockfiles.check_manager(package_json, name, version) -> list[str];  .check_npmrc(text) -> list[str];  .check_requirements(text) -> list[str]   # what is refused, by name
+lockfiles.manager_of(package_json, files) -> str   # "npm", or the name of another manager (AM-52);  .check_npmrc(text) -> list[str];  .check_requirements(text) -> list[str]   # what is refused, by name
 kata_handoff_break.find_handoff(base) -> str | None                                          # a path, or "<branch>:<path>"
 ```
 
@@ -437,20 +437,18 @@ baseline skips remain. Then a fresh evaluator, the red-team review, and section 
      > replaces `PYTHONPATH` entries that lie in the project with the same folders of the copy
   4. `mutation_check.run_named_test` uses `KATA_CHECK_PYTHON -m pytest` when that variable is set. Keep the other arguments.
   5. A small `mutation_run.py --specs <json> --out <json>` entry that calls `prove_many`, so that T16 can run proofs inside the sandbox (reading 7 of section 11).
-  6. `lockfiles.py`, pure functions over text for `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `yarn.lock` (classic and berry), `.npmrc` and exported requirements. An unknown format or version is refused.
+  6. `lockfiles.py` (AM-52: npm and uv only), pure functions over text for `package-lock.json`, `npm-shrinkwrap.json`, `.npmrc` and exported requirements. An unknown format or version is refused.
      > Every entry must be a package archive from a registry with an integrity value. Allowed besides these are links to the project's own workspace packages and packages bundled inside a checked archive.
      > and any `.npmrc` value that contains `${`
      > An address must be `https`, lie below a registry in use, and have the registry's archive form `<registry>/<name>/-/<file>.tgz`.
-     > If `packageManager` or `devEngines.packageManager` names anything but the installed manager and version, the install is refused
-     > For pnpm it also copies `pnpm-workspace.yaml`. That file may hold only `packages`, `catalog` and `catalogs`; any other key is refused by name, because pnpm also reads settings from it.
-     `check_manager` applies the last rule to pnpm and yarn; npm fetches no other version of itself (tested while planning). `uv_indexes` returns the indexes of `uv.lock` and refuses any that is not `https`.
-     npm marks links with `link: true` and bundled packages with `inBundle: true`; version 1 npm lockfiles are refused. Yarn berry entries need a `checksum` and an `npm:` resolution; an archive address inside that resolution (`__archiveUrl`) must pass the address rule too; `workspace:` and yarn's own builtin patches are allowed.
+     `manager_of` names the manager of a project from `packageManager`, `devEngines.packageManager` and the lockfiles present; npm fetches no other version of itself (tested while planning). `uv_indexes` returns the indexes of `uv.lock` and refuses any that is not `https`.
+     npm marks links with `link: true` and bundled packages with `inBundle: true`; version 1 npm lockfiles are refused.
   7. Build `node_modules` trees in `tmp_path`: the repository ignores that folder name.
 - **verify:** `env -C tools PYTHONDONTWRITEBYTECODE=1 UV_NO_SYNC=1 UV_OFFLINE=1 UV_PROJECT_ENVIRONMENT="$KATA_VENV" uv run pytest -q -p no:cacheprovider tests/test_package_links.py tests/test_lockfiles.py tests/test_mutation_run.py tests/test_mutation_run_parallel.py tests/test_mutation_check.py`
 - **acceptance_criteria:**
   - A11.6: workspace, scoped and `.bin` entries resolve as quoted, and a second call gives the same map.
   - A12.6 (link half): targets keep their content and count after `unlink_tree`.
-  - Each lockfile format: a clean sample passes; a Git, folder, file, hashless and foreign-link entry is each refused by name. R-B2: `https://github.com/a/b.tgz`, the same on `gitlab.com` and `bitbucket.org` (there also in the `/-/` form with no such registry in use), a workspace pattern, package path or `importers` key with `..` or an absolute path, and an archive on a host that is no registry in use are refused, each with an integrity value. A `packageManager` line with another version is refused for pnpm and yarn. A `pnpm-workspace.yaml` with only the three allowed keys passes; one with any other key is refused by name. Each `.npmrc` key off the list, an `http` registry and `${` are refused. `-e ./x`, `../x`, `x @ https://...`, `git+...` and a line with no hash are refused.
+  - Each lockfile format: a clean sample passes; a Git, folder, file, hashless and foreign-link entry is each refused by name. R-B2: `https://github.com/a/b.tgz`, the same on `gitlab.com` and `bitbucket.org` (there also in the `/-/` form with no such registry in use), a workspace pattern or package path with `..` or an absolute path, and an archive on a host that is no registry in use are refused, each with an integrity value. `manager_of` names pnpm, Yarn and Bun from a `package.json` line and from a lockfile, also when an npm lockfile lies beside it. Each `.npmrc` key off the list, an `http` registry and `${` are refused. `-e ./x`, `../x`, `x @ https://...`, `git+...` and a line with no hash are refused.
   - A mutated copy imports the mutated module even when `PYTHONPATH` names the original project.
   - Negative: with the variables unset, commands, copies and the environment are the same as before, and existing cases are unmodified (BC-9).
 - **STRIDE:** S: none. T: a link that leads outside the installed set; the recorded map lists each target. R: the map. I: none. D: a leftover copy; the caller records it. E: package code still runs only in a check; no install program of a dependency is allowed through.
@@ -737,12 +735,12 @@ baseline skips remain. Then a fresh evaluator, the red-team review, and section 
 - **owns:** see front matter. **estimate:** 95. **depends_on:** T4, T6, T7
 - **read_first:** DESIGN 3 L28, L29, L23, L19 (`close`), L31, L32 (`install-packages`); EVIDENCE P52, P64, P68; ledger D34; `tools/lockfiles.py` (T4); `tools/kata_preflight.py` `_build_argv`
 - **action:**
-  1. `op_install_packages` (L28), exact commands:
-     > `npm ci --ignore-scripts --allow-git=none`, `pnpm install --frozen-lockfile --ignore-scripts`, or `yarn install --frozen-lockfile --ignore-scripts` (`--immutable --mode=skip-build` when `.yarnrc.yml` exists)
+  1. `op_install_packages` (L28, AM-52, AM-53), exact command:
+     > `npm ci --ignore-scripts --allow-git=none`
+     For every other manager Kata prepares the folder, asks, and checks what the operator installed; it starts none.
      > **The run's package folder** is `<install-root>/packages/<repo-key>/<run-id>/`, where `<repo-key>` is the first 16 hex characters of the SHA-256 of the `<common>` path.
      > The approval text names it, and every host that will be contacted.
      > An npm whose `npm config ls -l` does not list `allow-git` is refused.
-     > The installed version is asked in the run's empty folder, with `COREPACK_ENABLE_NETWORK=0`.
      > only `PATH` (L31), `HOME` (`USERPROFILE` on Windows), the temporary folder, language and proxy variables.
      The folder comes from `krun_env.outside_folder`. Files are read with `read_in`, checked with `lockfiles`, and the checked bytes are what is written.
      It needs `--approved` text; the question names the folder and what was checked. A package that needs its script is named and asked for separately; unattended, the task is parked.
@@ -755,13 +753,14 @@ baseline skips remain. Then a fresh evaluator, the red-team review, and section 
      > The index is the one that `uv.lock` names, given with `--default-index` (further ones with `--index`), `https` only.
      > The environment's path is stored in `packages.python`, and every later check uses it (L23).
   3. `import_origins` finds each project module's origin, confined, without importing it. An origin outside `root`, or no environment, is a `Problem`.
-  4. Record the set as `packages.set` and an item. The integration worktree and later worktrees link to it.
+  4. Record the set as `packages.set` and an item. Replace the links of the task's own and of the integration worktree (`package_links`), and record them; later worktrees link to it.
 - **verify:** `env -C tools PYTHONDONTWRITEBYTECODE=1 UV_NO_SYNC=1 UV_OFFLINE=1 UV_PROJECT_ENVIRONMENT="$KATA_VENV" uv run pytest -q -p no:cacheprovider tests/test_krun_packages.py`
 - **acceptance_criteria:**
-  - Each manager gets exactly its quoted command, checked with a fake runner. No test downloads.
+  - npm and uv get exactly their quoted commands, checked with a fake runner. No test downloads.
+  - pnpm, Yarn and Bun: no manager is started; the first call prepares the folder and exits 3, naming manager, folder and changed files; the second links a complete set and names a missing dependency. A Python project without `uv.lock` gets the question that names its environment.
+  - Refused while the task runs. Afterwards the task's own and the integration worktree lead to the new set, another running worktree still to its old one.
   - Each refused file, `.npmrc` key and lockfile entry is refused by name before the manager starts (one test per check; the forms are tested in T4).
   - B-B3 (skips without `npm`): with a hostile `package.json` and `.npmrc` in `<main>` and in `<common>`, an offline install of a project with no dependencies runs in the run's folder and changes nothing in `<main>`. An install root inside the project is refused.
-  - A pnpm project's `pnpm-workspace.yaml` is checked and copied (AM-39).
   - R-B2: an npm that does not list `allow-git` is refused. The approval text lists the hosts of the lockfile and of the registries.
   - R-N2 (skips without `uv`): with a project whose `[tool.uv]` names a local mirror address, another index and managed Python only, the offline `uv venv` uses the given interpreter and a verbose dry run of the install names neither address.
   - The manager's environment holds no `npm_config_*`, `NODE_OPTIONS`, `UV_*`, `PIP_*` or token variable.
@@ -1358,7 +1357,7 @@ Report at the end which tasks were merged and what the sweep kept.
 
 **After the sessions.** Record each result per surface in the closeout report. The conductor updates the surface status in `README.md`, `docs/SETUP.md` and `adapters/codex/README.md` to what was seen, checks the base again (L45), and only then may a pull request be prepared with the operator's agreement.
 
-**Stays unverified, and is said so:** Windows (all of it: only unit tests with fakes); Jest against a real run (sample reports only); `ruff` (not run locally; CI runs it); AC-11 in the App; yarn and pnpm with real installs; what Codex's automatic reviewer refuses over many runs.
+**Stays unverified, and is said so:** Windows (all of it: only unit tests with fakes); Jest against a real run (sample reports only); `ruff` (not run locally; CI runs it); AC-11 in the App; npm and uv installs with a real download; what pnpm, Yarn and Bun install, which the operator runs; what Codex's automatic reviewer refuses over many runs.
 
 ## 10. Order and longest chain
 
