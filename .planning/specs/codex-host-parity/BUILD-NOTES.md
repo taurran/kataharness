@@ -274,3 +274,20 @@ be told apart (AM-46).
   a check leaves the recorded worktree, and the next call names `sweep`. Not run on Windows or Linux.
 - Conductor corrections: AM-61; `status` and `resume` now name `--scan`.
 - Tests with the real sandbox share `<checkout>/.kata` as their ground. They must not delete that folder: in parallel another one may be using it (found in a full run, fixed in five files).
+
+## T19, the commit path
+- `op_task_commit(run, args)`: `task`, `file` (list), `message` (the text, not a path). `data`: `task, attempt, state, commit, files, result, hooks[{id, hook, state}]`. `result` is the summary of the
+  check, or only its number when Claude Code registered it. A failed check gives exit 1 with `commit` null.
+- `op_commit(run, args)`: `kind`, `file` (list or None), `from_main` (list or None), `message`. `data`: `kind, commit, files, invalidated, hooks`.
+- `op_record_commit(run, args)`: `kind`, `commit` (full id), `task` (only for the kind `task`, otherwise None). `data`: `kind, task, state, commit, files, invalidated`.
+- Questions when attended (exit 3): `main-changed`, `hook-not-passed`. Unattended a task is parked (exit 2); `contract` and `closeout` are refused; a failed hook on `freeze` stays a question.
+- **T22, T23, for the texts:**
+  - A `contract` message has `Kata-Supersede: <contract>@<hash>` once and one `Kata-Invalidated: <task>` line for each task. Kata adds `Kata-Run`, `Kata-Kind` and `Kata-Attempt`.
+  - Order for a Claude worker: it commits, then `task-stopped`, `record-check --level task`, `record-commit --kind task`. For Codex workers of Claude Code an ignored file is staged
+    (`git add -f`) before `record-check`.
+  - The telemetry row needs a question of scope `run` that names `.planning/telemetry-ledger.md`, answered with `approve`.
+  - Kata does not check quoted operator answers in closeout files. The text has to say which may be there (L17).
+- `krun_resume._adopt_kind_commit` reads the plan with `codex_builds=True`. That is right: it only sees runs in which Codex builds. An ignored `kata.config` is an input, and its live
+  file is never used (B-B6), so an edit does not stop a commit.
+- Known limits: hooks and checks ran with the stand-in for the sandbox in these tests; signing with a real key and a file system that respects letter case were not tried.
+- Conductor correction: AM-63, test first, also for a killed one.
