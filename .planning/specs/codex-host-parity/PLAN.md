@@ -149,7 +149,7 @@ class OpResult:   data: dict; exit: int = 0; notes: tuple[str, ...] = ()      # 
 @dataclass(frozen=True)
 class Deps:       # every field has a real default; DEFAULT_DEPS = Deps()
     run: Callable[..., Completed]; now: Callable[[], datetime]; token: Callable[[int], str]   # token(n) -> n hex characters
-    fault: Callable[[str], None]; environ: Mapping[str, str]; os_name: str; home: Path; install_root: Path; sleep: Callable[[float], None]
+    fault: Callable[[str], None]; temp_dirs: tuple[Path, ...]; environ: Mapping[str, str]; os_name: str; home: Path; install_root: Path; sleep: Callable[[float], None]
 FAULT_POINTS = ("run-folder-made", "start-result-saved", "item-planned", "item-created", "check-recorded", "commit-made", "merge-started", "merge-made", "remove-started", "record-saved")
 REBUILDABLE_DIRS; def is_rebuildable(rel, root, *, ignored, declared=None, extra=()) -> bool          # the L20 list, one copy
 def run(argv, *, cwd, env, timeout, stdin=None) -> Completed
@@ -158,7 +158,7 @@ def contained(root, rel, links=()) -> Path
 def read_in(root, rel) -> bytes;  def write_in(root, rel, data, *, new=False) -> None;  def remove_in(root, rel) -> None   # L33: follow no link at any level
 def own_environment(repo, record=None, *, environ=os.environ) -> ContextManager[None]     # L12 "Imported helpers"; restores the old values on exit
 def operator_environ(environ=os.environ) -> dict[str, str]     # as before own_environment, without any GIT_*. Checks and hooks start from this
-def outside_folder(repo, run_id, kind, deps) -> Path     # <install-root>/<kind>/<repo-key>/<run-id>; kind "packages" | "checks". Refusal when inside the project (L28)
+def outside_folder(repo, run_id, kind, deps) -> Path     # <install-root>/<kind>/<repo-key>/<run-id>; kind "packages" | "checks". Refusal when inside the project or a temporary folder, links resolved (L28)
 def program_path(record) -> str;  def find_program(name, record) -> str      # Refusal when missing or inside the project
 def check_env(record, root, runner) -> dict[str, str];  def source_folders(root) -> list[str]
 def wrap(command, cwd=None, os_name=os.name) -> list[str]     # text -> /bin/sh -c; cwd wrapper of L22
@@ -341,7 +341,7 @@ baseline skips remain. Then a fresh evaluator, the red-team review, and section 
      forbidden Git words as whole arguments, so `pre-push` is allowed.
      > `subprocess` is imported in `krun*.py` only by `krun_env`, `krun_git`, `krun_process` and `krun_launch`; and no `krun*.py` contains a `push`, `fetch`, `reset --hard`, `branch -D` or `worktree prune` argument
   8. `krun_testkit.py`: `make_repo(tmp_path)`, `make_deps(**overrides)` with a fixed clock and counting tokens, and `fake_codex(folder)`, a script that
-     drops the sandbox arguments up to `--` and runs the rest, as DESIGN section 7 describes.
+     drops the sandbox arguments up to `--` and runs the rest, as DESIGN section 7 describes. For the probe of L22 it runs nothing and prints a fixed passing result, or a failing one when asked, so no test writes outside or uses the network.
 - **verify:** `env -C tools PYTHONDONTWRITEBYTECODE=1 UV_NO_SYNC=1 UV_OFFLINE=1 UV_PROJECT_ENVIRONMENT="$KATA_VENV" uv run pytest -q -p no:cacheprovider tests/test_krun_env.py tests/test_krun_git.py tests/test_exec_safety.py`
 - **acceptance_criteria:**
   - A3.12 (scan half): a nested `.git` file or folder is refused by name before any Git call; a submodule of the base commit is not.
@@ -349,7 +349,7 @@ baseline skips remain. Then a fresh evaluator, the red-team review, and section 
   - B-B1: with a planted `reference-transaction` hook, `kata_trail.snapshot_board` inside `own_environment` does not start it; outside, it does (that proves the test). The process environment is the old one afterwards.
   - B-B7: with `pages/[id].tsx` and `pages/d.tsx` both changed, adding the first stages only the first.
   - B-B8: with a linked `.kata`, `read_in`, `write_in` and `remove_in` refuse and the link's target is untouched.
-  - R-N1: inside `own_environment`, `check_env` and `operator_environ` hold no `GIT_*` and the operator's own `PATH`. `outside_folder` refuses an install root in `<main>`, `<common>` or a worktree, and accepts one in a home folder that is itself a repository.
+  - R-N1: inside `own_environment`, `check_env` and `operator_environ` hold no `GIT_*` and the operator's own `PATH`. `outside_folder` refuses an install root in `<main>`, `<common>`, a worktree or a temporary folder (the list of temporary folders comes from `Deps`, so that tests can run in `tmp_path`), and accepts one in a home folder that is itself a repository.
   - `check_env` uses `packages.python` when it is set, otherwise the project's own environment.
   - A3.14: a custom filter, a merge driver, an fsmonitor program, a settings hook and a project signing program are each refused by name; the standard LFS
     commands are accepted.
@@ -444,13 +444,13 @@ baseline skips remain. Then a fresh evaluator, the red-team review, and section 
      > If `packageManager` or `devEngines.packageManager` names anything but the installed manager and version, the install is refused
      > For pnpm it also copies `pnpm-workspace.yaml`. That file may hold only `packages`, `catalog` and `catalogs`; any other key is refused by name, because pnpm also reads settings from it.
      `check_manager` applies the last rule to pnpm and yarn; npm fetches no other version of itself (tested while planning). `uv_indexes` returns the indexes of `uv.lock` and refuses any that is not `https`.
-     npm marks links with `link: true` and bundled packages with `inBundle: true`; version 1 npm lockfiles are refused. Yarn berry entries need a `checksum` and an `npm:` resolution; `workspace:` and yarn's own builtin patches are allowed.
+     npm marks links with `link: true` and bundled packages with `inBundle: true`; version 1 npm lockfiles are refused. Yarn berry entries need a `checksum` and an `npm:` resolution; an archive address inside that resolution (`__archiveUrl`) must pass the address rule too; `workspace:` and yarn's own builtin patches are allowed.
   7. Build `node_modules` trees in `tmp_path`: the repository ignores that folder name.
 - **verify:** `env -C tools PYTHONDONTWRITEBYTECODE=1 UV_NO_SYNC=1 UV_OFFLINE=1 UV_PROJECT_ENVIRONMENT="$KATA_VENV" uv run pytest -q -p no:cacheprovider tests/test_package_links.py tests/test_lockfiles.py tests/test_mutation_run.py tests/test_mutation_run_parallel.py tests/test_mutation_check.py`
 - **acceptance_criteria:**
   - A11.6: workspace, scoped and `.bin` entries resolve as quoted, and a second call gives the same map.
   - A12.6 (link half): targets keep their content and count after `unlink_tree`.
-  - Each lockfile format: a clean sample passes; a Git, folder, file, hashless and foreign-link entry is each refused by name. R-B2: `https://github.com/a/b.tgz`, the same on `gitlab.com` and `bitbucket.org`, and an archive on a host that is no registry in use are refused, each with an integrity value. A `packageManager` line with another version is refused for pnpm and yarn. A `pnpm-workspace.yaml` with only the three allowed keys passes; one with any other key is refused by name. Each `.npmrc` key off the list, an `http` registry and `${` are refused. `-e ./x`, `../x`, `x @ https://...`, `git+...` and a line with no hash are refused.
+  - Each lockfile format: a clean sample passes; a Git, folder, file, hashless and foreign-link entry is each refused by name. R-B2: `https://github.com/a/b.tgz`, the same on `gitlab.com` and `bitbucket.org` (there also in the `/-/` form with no such registry in use), a workspace pattern, package path or `importers` key with `..` or an absolute path, and an archive on a host that is no registry in use are refused, each with an integrity value. A `packageManager` line with another version is refused for pnpm and yarn. A `pnpm-workspace.yaml` with only the three allowed keys passes; one with any other key is refused by name. Each `.npmrc` key off the list, an `http` registry and `${` are refused. `-e ./x`, `../x`, `x @ https://...`, `git+...` and a line with no hash are refused.
   - A mutated copy imports the mutated module even when `PYTHONPATH` names the original project.
   - Negative: with the variables unset, commands, copies and the environment are the same as before, and existing cases are unmodified (BC-9).
 - **STRIDE:** S: none. T: a link that leads outside the installed set; the recorded map lists each target. R: the map. I: none. D: a leftover copy; the caller records it. E: package code still runs only in a check; no install program of a dependency is allowed through.
@@ -637,6 +637,7 @@ baseline skips remain. Then a fresh evaluator, the red-team review, and section 
 - **read_first:** DESIGN 3 L2 (what an open question blocks), L7, L8 (`installs`), L10, L13, L14, L18 (merges while a fingerprint is open, evidence restore), L19 (conditions, partial removal, throwaway), L12 (naming a worktree), L20, L28 (links in a worktree), L33 (file access), L36 (settled table); section 4; `tools/kata_trail.py:91`, `tools/kata_restore.py:206`
 - **action:**
   1. `create_integration`, `throwaway`, `remove` and the five operations of section 2. Each item is recorded as `planned`, made, then `created`; before removal it is `removing`.
+     Test folders lie in `tmp_path`; see T1 for the list of temporary folders.
      `throwaway` makes its worktree at `outside_folder(..., "checks")/<n>`, links packages and refuses a second one while one exists. Its removal is one function, `remove_throwaway(run, item)`, that also works after a crash (T17 calls it).
      > They lie at `<install-root>/checks/<repo-key>/<run-id>/<n>`
   2. Names and places (L10). Links are made with `package_links.link_tree`, recorded, and removed one by one before the folder.
@@ -714,7 +715,7 @@ baseline skips remain. Then a fresh evaluator, the red-team review, and section 
      > A missing hook is never recorded as passed.
      The result holds hook name, hook hash, tree id and exit code.
      > committed only if its `Kata-*` lines are exactly those that Kata wrote.
-     Start hooks with `krun_git.hook_argv` and `krun_env.operator_environ`.
+     Start hooks with `krun_git.hook_argv` and `krun_env.operator_environ`. `hook_argv` names `git` by the path from `find_program`. Test: a fake `git` first on the operator's `PATH`, in a project folder, is never started and a failing hook still fails.
      > A hook sees only what Git itself passes on from the call: the repository, the worktree and `core.hooksPath`.
   3. `test_hooks` (L27) in the worktree it is given: a small staged change to one tracked file of each type the plan will edit, and a sample message. States `passed`, `failed`, `not tested`, `waived`.
      > A hook with no real sample is "not tested" and gets the same choice as a failed one.
@@ -748,7 +749,10 @@ baseline skips remain. Then a fresh evaluator, the red-team review, and section 
   2. Python dependencies (L29):
      > `uv pip install --only-binary :all: --require-hashes` from an exported lock, into an environment in the run's package folder (L28). The project itself is never installed, because its build script could run. Only `uv export --frozen --no-python-downloads --no-emit-project --no-emit-workspace` reads the project.
      > `uv venv` and `uv pip install` start in the run's folder with `--no-config --no-python-downloads`
-     > `--python` names the base interpreter behind the project's existing environment; one inside the project is refused. The index is the one that `uv.lock` names, given with `--default-index` (further ones with `--index`), `https` only.
+     > `--python` names the base interpreter that `begin` stored in `basePythons`, before any worker could edit the environment.
+     > A path in `<main>`, `<common>`, a worktree or a temporary folder is refused.
+     `krun_packages.base_pythons(main, deps) -> dict[str, str]` finds them for `begin` (T20 calls it). Test: change `pyvenv.cfg` after `begin`; the changed path is never started.
+     > The index is the one that `uv.lock` names, given with `--default-index` (further ones with `--index`), `https` only.
      > The environment's path is stored in `packages.python`, and every later check uses it (L23).
   3. `import_origins` finds each project module's origin, confined, without importing it. An origin outside `root`, or no environment, is a `Problem`.
   4. Record the set as `packages.set` and an item. The integration worktree and later worktrees link to it.
@@ -822,7 +826,7 @@ baseline skips remain. Then a fresh evaluator, the red-team review, and section 
   4. Mutation level: `mutation_run.py --specs <file from --select>` inside the sandbox; skipped tests are left out and named. Read its records with `read_in` before the throwaway worktree goes, then write `mutation.json` as `{"records": [...], "allNonVacuous": ...}` (`tools/gate_emit.py:143-152`).
      > `integration-check` and `check --level mutation` write evidence, so they are refused while a judging fingerprint is open.
   5. `op_record_check` when Claude Code conducts: reads a `RESULT.json` of today's shape (or `mutation.json` for that level), stores it as an L21 result and moves the tasks (L7). For integration and evaluation its `resultSha` must be the recorded integration commit. For evaluation it needs `--fingerprint` and compares first.
-     The verdict is `PASS` only with exit code 0 and no failed test. It cannot see whether the whole suite ran; `partial` is false and the text of T22 says to register only full runs. When Claude Code conducts, `integration-check` and `check` refuse and name `record-check`.
+     The verdict is `PASS` only with exit code 0 and no failed test. It cannot see whether the whole suite ran; `partial` is false and the text of T22 says to register only full runs. When Claude Code conducts, `integration-check` and `check` refuse and name `record-check`. `record-check --level task` stores the tree id of the working files in `tree`, so that T19 can see later changes.
 - **verify:** `env -C tools PYTHONDONTWRITEBYTECODE=1 UV_NO_SYNC=1 UV_OFFLINE=1 UV_PROJECT_ENVIRONMENT="$KATA_VENV" uv run pytest -q -p no:cacheprovider tests/test_krun_checks.py`
 - **acceptance_criteria:**
   - A2.3: one test per row and rule of L24, including no named test, unattended, deleted test, renamed test, skip after expect-fix. A2.4: a timeout is a failure.
@@ -914,7 +918,7 @@ baseline skips remain. Then a fresh evaluator, the red-team review, and section 
      No commit of any kind while an evaluator or red-team fingerprint is open (L18).
   4. When Claude Code conducts Codex workers, step 5 uses the result registered with `record-check`, and the files must be unchanged since. `op_record_commit --kind` registers an ordinary Git commit (L17, last paragraph) through the same function that updates the record for `op_commit`.
      > `record-commit` refuses a commit that is not the tip of its branch or does not descend from the recorded one.
-     When Claude Code conducts, `op_commit` refuses and names `record-commit`.
+     In a run that Claude Code conducts without Codex workers, `op_commit` refuses and names `record-commit`. With Codex workers it works as on Codex, and `record-commit` accepts only `task` commits of Claude workers. On Codex `record-commit` and `record-check` are refused. One test per column of the host table, and one that a `closeout` commit with Codex workers runs the hooks confined.
 - **verify:** `env -C tools PYTHONDONTWRITEBYTECODE=1 UV_NO_SYNC=1 UV_OFFLINE=1 UV_PROJECT_ENVIRONMENT="$KATA_VENV" uv run pytest -q -p no:cacheprovider tests/test_krun_commit.py`
 - **acceptance_criteria:**
   - A3.1 foreign file, A3.2 unlisted file, A3.3 ignored owned file, A3.4 case-only rename committed correctly, A3.5 nothing staged, A3.6 changed after the check, A3.7 changed hook, A3.8 protected branch, A3.9 wrong tree, A3.10 unknown kind, A3.11 missing trailer, A3.12 nested `.git`.
@@ -922,7 +926,7 @@ baseline skips remain. Then a fresh evaluator, the red-team review, and section 
   - A3.2 also: staged names that differ from the list are refused, with `pages/[id].tsx` beside `pages/d.tsx`.
   - A-B5: after `<main>`'s `kata.config` is edited and accepted with `choice`, the next task commit works.
   - B-M8: a closeout file with the home folder, an absolute repository path or a session id is refused with file and line; the same file with relative paths is committed. Home and session id come from `Deps`.
-  - C-B1: in a Claude-only run each kind is registered. `freeze` sets `plan.commit`, `contract` updates it and resets the invalidated tasks, every kind moves the recorded integration commit, and `task` gives `committed`. A freeze with another plan, a file outside the kind's list, a home path in a closeout file and a commit that is not the tip are each refused with the record unchanged.
+  - C-B1: in a Claude-only run each kind is registered. `freeze` sets `plan.commit`, `contract` updates it and resets the invalidated tasks, every kind except `task` moves the recorded integration commit, and `task` gives `committed`. A commit whose direct parent is not the recorded one (kinds other than `task`), a freeze with another plan, a file outside the kind's list, a home path in a closeout file and a commit that is not the tip are each refused with the record unchanged.
   - B-M7: an edited `STEERING.md` does not stop a commit.
   - A freeze commit with another plan is refused. One edit in `<main>` stops one commit; unattended, it parks one task.
   - A linked `.kata` in the worktree: refused, nothing written through it.
@@ -1001,7 +1005,7 @@ baseline skips remain. Then a fresh evaluator, the red-team review, and section 
      > `begin` exits 3 with a code: `copy-size`, `uncovered-folder`, `sandbox-mode`, `push-hook`
      > `begin` needs that answer (`--goal-paused`) on Codex, attended or not.
      > `preflight` states the estimate `8 + 4 x tasks` as "about"
-     `preflight` prints the honest limits of section 4 as notes, the starting point with its last fetch time (L11), open runs, and the temporary-ref proof. On Codex it refuses a linked worktree (L10), and prints the command for a repository with no commits. At every Codex run start the installed files are checked again (exit 6). `begin` copies `programDirs` from
+     `preflight` prints the honest limits of section 4 as notes, the starting point with its last fetch time (L11), open runs, and the temporary-ref proof. On Codex it refuses a linked worktree (L10), and prints the command for a repository with no commits. At every Codex run start the installed files are checked again (exit 6). `begin` stores `basePythons` from `krun_packages.base_pythons` (AM-41). `begin` copies `programDirs` from
      `current.json` into the record.
   3. `test_codex_bindings.py`:
      > checks that every operation and option named in a skill or in `BINDINGS.md` exists in `krun`'s parser
@@ -1395,4 +1399,4 @@ Each is the narrowest reading found. The plan review confirms or rejects them.
 20. **Exit 3 (L32)** may leave facts in the run record: the starting result, or a recorded question. The project itself is unchanged.
 21. **A worker's helper in the hook folder (L26).** D5 promises the starting version of a hook for the whole run. The copy cannot promise that for a helper called by its project path, so a plan may not give such a file to a task. The operator changes it outside a run.
 22. **Registered checks (L32).** When Claude Code conducts, the command checks the commit and the numbers of a result, not how it was made. This is today's trust, and Kata says so at run start.
-23. **Leftover files of the starting check (L18).** D6 says "ignored or declared". Declaring means a line in `<common>/info/exclude`: a file that Git still lists would block every task commit (L16) and the removal of its worktree (L19).
+23. **Leftover files of the starting check (L18, L20).** D6 says "ignored or declared". Declaring means a line in `<common>/info/exclude`: a file that Git still lists would block every task commit (L16) and the removal of its worktree (L19).

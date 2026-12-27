@@ -303,6 +303,7 @@ it, because it could restart work past an approval stop. `begin` needs that answ
                   "check": "none|pending|passed|failed", "checkResult": 7},
   "plan": {"path": "rel", "commit": "sha or null before freeze", "sha256": "hex"},
   "programDirs": ["abs"],
+  "basePythons": {"rel folder of a pyproject.toml": "abs"},
   "beginAnswers": {"goal-paused": "quoted text", "copy-size": "quoted text"},
   "pushBlock": {"state": "active|declined|unavailable|no longer active|removed", "path": "abs", "sha256": "hex"},
   "hooksAtStart": {"setting": "core.hooksPath value or null", "folder": "rel to <main>, abs when outside it, null for <common>/hooks", "hooksDir": "rel in <run>/hooks",
@@ -576,9 +577,10 @@ differs from `contract_edges.invalidation_set` is refused.
 
 When Claude Code conducts Claude workers only, commits are made with ordinary Git as today. The conductor then calls
 `record-commit` and `record-check`, so the record is complete on every host. `record-commit` refuses a commit that is not the tip of its branch or does not descend
-from the recorded one. For the kinds other than `task` it applies this lock's file list, plan hash, `Kata-Invalidated` and closeout-content rules, and is
+from the recorded one. When Codex builds it accepts only `task` commits of Claude workers, and when Codex conducts it is refused (host table in L32).
+For the kinds other than `task` the recorded commit must be the direct parent, and it applies this lock's file list, plan hash, `Kata-Invalidated` and closeout-content rules, and is
 refused while a judging fingerprint is open. A refused closeout commit is not published yet, so the conductor amends it. `record-commit` and `commit` update the record in the same way: the integration
-commit always, and `plan.commit` for `freeze` and for a `contract` commit that changes the plan.
+commit for every kind except `task`, and `plan.commit` for `freeze` and for a `contract` commit that changes the plan.
 
 **L18. Fingerprints. (D6)** `krun_fingerprint.take(record, role) -> int` stores a "before" value in `<run>/fingerprints/` and,
 for judging roles, a copy of the evidence. `compare(record, n) -> Comparison` only reads. The file is:
@@ -668,7 +670,7 @@ satisfy L20; and the process check of L36 finds nothing using it. Git's merged l
 **L20. Ignored files. (D36)** The rebuildable list is fixed in code: `node_modules`; a folder holding `pyvenv.cfg`;
 `__pycache__`; the tool caches `.pytest_cache`, `.ruff_cache`, `.mypy_cache`; and `dist`, `build`, `coverage`, `.next` when Git
 ignores them. Inside a task's owned set the last four count only if `build_outputs` declares them. `kata.config` may add folder
-names in `rebuildable`; a worker cannot, because the list is read from the copy in `<run>/inputs/`. Any other ignored file keeps the worktree, and closeout lists names, never contents. A
+names in `rebuildable`; a worker cannot, because the list is read from the copy in `<run>/inputs/`. Any other ignored file keeps the worktree, and closeout lists names, never contents. That includes a file the operator put in `info/exclude` (L18), unless its name is also in `rebuildable`; `start-checks` says so. A
 worktree kept for this reason is explained, so closeout can still be clean. Closeout names any `dist`, `build`, `coverage` or
 `.next` folder it removed that no plan declared. *Trade-off:* an unfamiliar cache keeps a worktree until it is named.
 
@@ -849,7 +851,7 @@ comes first, because a hook that reads staged files checks nothing otherwise.
 - Hooks run in this order when present: `pre-commit`, `prepare-commit-msg <file> message`, `commit-msg <file>`. The message is
   kept in `<run>/messages/<n>`. Hooks in the sandbox cannot write there, so they get a copy in the worktree's `.kata/`. It is created as a new
   file and read back without following a link (L33). What was read back replaces the kept message, which is
-  committed only if its `Kata-*` lines are exactly those that Kata wrote. The call is `git hook run <name> -- <args>`, in the form of L12.
+  committed only if its `Kata-*` lines are exactly those that Kata wrote. The call is `git hook run <name> -- <args>`, in the form of L12. `git` is named by the absolute path that L31 finds, because the hook's `PATH` is the operator's and may name a project folder first.
 - **Environment of a hook:** the operator's, without any `GIT_*`. Hook runs do not pass `--literal-pathspecs`: Git hands it on, and an ordinary scan
   such as `git diff --cached --name-only -- '*.py'` would then see no file and pass. A hook sees only what Git itself passes on from the call: the
   repository, the worktree and `core.hooksPath`.
@@ -902,7 +904,7 @@ The returned map is recorded. No link is ever staged.
   A package that needs its script is named and asked for separately; unattended,
   the task is parked.
 - **The run's package folder** is `<install-root>/packages/<repo-key>/<run-id>/`, where `<repo-key>` is the first 16 hex characters of the SHA-256 of
-  the `<common>` path. It lies outside `<main>`, `<common>` and every worktree of the project; if it does not, Kata refuses and names `--install-root`. A package manager also reads the folders above
+  the `<common>` path. It lies, with links resolved, outside `<main>`, `<common>`, every worktree of the project and the temporary folders, because a worker can write there; if it does not, Kata refuses and names `--install-root`. A package manager also reads the folders above
   the one it runs in, so inside `<main>` or `<common>` a `package.json` or `.npmrc` that a worker wrote could take over. The folder is an item
   of the record and is removed by `close`. The approval text names it, and every host that will be contacted.
 - **Refused before the manager starts, each by name:** `.pnpmfile.cjs`, `.yarnrc.yml` with plugins or `yarnPath`, `.yarn/plugins`; any `.npmrc` key other than
@@ -911,7 +913,7 @@ The returned map is recorded. No link is ever staged.
 - **The lockfile check.** Every entry must be a package archive from a registry with an integrity value. Allowed besides these are links to the
   project's own workspace packages and packages bundled inside a checked archive. Git, folder, file and any other entries are refused by name, for
   every manager, because fetching a Git dependency can run a program that its `.npmrc` names, even with scripts off. An address must be `https`, lie
-  below a registry in use, and have the registry's archive form `<registry>/<name>/-/<file>.tgz`. npm treats an address such as `https://github.com/a/b.tgz` as a
+  below a registry in use, and have the registry's archive form `<registry>/<name>/-/<file>.tgz`. A workspace pattern, a package path or an importer in these files that leaves the copied folder is refused. npm treats an address such as `https://github.com/a/b.tgz` as a
   Git dependency. Registries in use are `registry.npmjs.org`, `registry.yarnpkg.com`, those in the project's `.npmrc`, and those that the manager reports in the
   run's folder. An npm whose `npm config ls -l` does not list `allow-git` is refused.
 - **Another version of the manager:** pnpm and yarn can fetch and start the version that `package.json` names. If `packageManager` or
@@ -934,7 +936,7 @@ The returned map is recorded. No link is ever staged.
   into an environment in the run's package folder (L28). The project itself
   is never installed, because its build script could run. Only `uv export --frozen --no-python-downloads --no-emit-project --no-emit-workspace` reads the project. `uv venv` and
   `uv pip install` start in the run's folder with `--no-config --no-python-downloads`, because the project's `[tool.uv]` could make `uv` run a downloaded Python or choose
-  the index. `--python` names the base interpreter behind the project's existing environment; one inside the project is refused. The index is the one that
+  the index. `--python` names the base interpreter that `begin` stored in `basePythons`, before any worker could edit the environment. `begin` finds it by reading `pyvenv.cfg` and resolving links, and never starts the environment's own Python. A path in `<main>`, `<common>`, a worktree or a temporary folder is refused. The index is the one that
   `uv.lock` names, given with `--default-index` (further ones with `--index`), `https` only. Any exported line that is a local path, a URL or a version-control address, or that has no
   hash, is refused and named. The environment's path is stored in `packages.python`, and every later check uses it (L23). An environment inside a
   worktree is never created silently.
@@ -1028,10 +1030,13 @@ All operations take `--repo <main>` and, except `preflight`, `verify-install` an
 |---|---|---|---|
 | `start-checks` | saves the plan's path, hash and copy and sets `done`; runs nothing and needs no `codex` | also proves the hooks profile, tests signing and hooks, and refuses a plan that L26 forbids | everything in L24 |
 | Task commit | the worker's own Git commits, then `record-commit --kind task` | `task-commit` for a Codex worker, after `record-check --level task`; otherwise as on the left | `task-commit` |
-| `freeze`, `contract`, `closeout` | an ordinary commit in the integration worktree, then `record-commit --kind` | as on the left | `commit` |
+| `freeze`, `contract`, `closeout` | an ordinary commit in the integration worktree, then `record-commit --kind` | `commit`, so that hooks stay confined (L26) | `commit` |
 | Task, integration and mutation check | run as today, then `record-check` | as on the left | `task-commit`, `integration-check`, `check` |
 | Evaluation check | run as today with its output in `.kata/reports/`, then `record-check --level evaluation --fingerprint N` | as on the left | `check --level evaluation` |
-| `commit`, `integration-check`, `check` | refused; the refusal names what to use | as on the left | as in the table above |
+| `commit` | refused; the refusal names what to use | as in the table above | as in the table above |
+| `integration-check`, `check` | refused; the refusal names what to use | as on the left | as in the table above |
+| `record-commit` | every kind | only `task`, for a Claude worker | refused |
+| `record-check` | every level | every level | refused |
 
 Only `main` writes the action log, for every call, also a refused one. It takes the commit and the files from `data["commit"]` and
 `data["files"]`.
@@ -1582,4 +1587,7 @@ offline experiment before it was written.
 | AM-36 | L12, L18, L19, section 4 | The guard refuses after a moved integration branch and names the exceptions; leftover files refuse `start-checks`; a leftover throwaway worktree is removed | No task owned these outcomes | C-m1, C-m3, C-m4, C-m5 |
 | AM-37 | L26, L15, L18, L33, L24 | Hook folders outside the project; exact `Kata-*` lines; accept choices bound to the shown difference; no-link access also in `<main>`; one failed evaluation check is enough for `NEEDS_WORK` | Smaller gaps in the first corrections | R-N4 to R-N7, R-N9 |
 | AM-39 | L28 | `pnpm-workspace.yaml` is copied, with an allowlist of keys | Without it a frozen pnpm workspace install cannot work; its settings could change the install | conductor, from the author's report |
+| AM-40 | L32, L17 | With Codex workers, `freeze`, `contract` and `closeout` go through `commit`; when `record-commit` is accepted; direct parent; `task` does not move the integration commit | An ordinary commit ran a hook that a worker had changed, outside the sandbox (D38) | third round, C and R |
+| AM-41 | L29, L5, L28 | The base Python is found and stored at `begin`; temporary folders are refused for it and for the install root; paths in package files stay inside the copied folder | A worker could edit `pyvenv.cfg` and so choose the program that `uv` ran | third round, R |
+| AM-42 | L26, L20 | Hooks are started with the absolute `git`; excluded leftovers keep a worktree unless named in `rebuildable` | Left open in the text | third round, C and R |
 | AM-38 | Front text, sections 6 and 13 | Stale text corrected | Consistency | C-m7 |
