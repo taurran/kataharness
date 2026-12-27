@@ -158,3 +158,60 @@ def test_run_named_test_sanitized_env_composes_with_cwd_pythonpath(monkeypatch, 
     env = seen.get("env") or {}
     assert "PYTEST_ADDOPTS" not in env
     assert str(tmp_path) in env.get("PYTHONPATH", "")
+
+
+# ---------------------------------------------------------------------------
+# KATA_CHECK_PYTHON: the Python of the prepared environment (codex-host-parity L29)
+# ---------------------------------------------------------------------------
+
+
+def _argv_and_env(monkeypatch, cwd=None):
+    seen: dict = {}
+
+    class _Ok:
+        returncode = 0
+
+    def spy_run(argv, **kwargs):
+        seen.update(kwargs, argv=argv)
+        return _Ok()
+
+    monkeypatch.setattr(mutation_check.subprocess, "run", spy_run)
+    assert mutation_check.run_named_test("t.py", "test_x", cwd=cwd) is True
+    return seen["argv"], seen["env"]
+
+
+def test_l29_named_test_uses_the_check_python_when_set(monkeypatch):
+    """Only the program changes; every other argument, the folder and the environment stay."""
+    import os
+
+    monkeypatch.delenv("KATA_CHECK_PYTHON", raising=False)
+    plain_argv, plain_env = _argv_and_env(monkeypatch, cwd="/clone")
+    monkeypatch.setenv("KATA_CHECK_PYTHON", "/env/bin/python")
+    argv, env = _argv_and_env(monkeypatch, cwd="/clone")
+
+    assert plain_argv[:3] == ["uv", "run", "pytest"]
+    assert argv == ["/env/bin/python", "-m", "pytest", *plain_argv[3:]]
+    assert env == {**plain_env, "KATA_CHECK_PYTHON": "/env/bin/python"}
+    assert env["PYTHONPATH"].split(os.pathsep)[0] == "/clone"
+
+
+def test_bc_9_named_test_command_is_unchanged_without_the_variable(monkeypatch):
+    for value in (None, ""):
+        if value is None:
+            monkeypatch.delenv("KATA_CHECK_PYTHON", raising=False)
+        else:
+            monkeypatch.setenv("KATA_CHECK_PYTHON", value)
+        argv, _ = _argv_and_env(monkeypatch)
+        assert argv == ["uv", "run", "pytest", "-p", "no:randomly", "t.py::test_x", "-q"]
+
+
+def test_l29_named_test_really_runs_with_that_python(monkeypatch, tmp_path):
+    import sys
+
+    (tmp_path / "test_s.py").write_text(
+        "import sys\n\n\ndef test_exe():\n    assert sys.executable == " + repr(sys.executable)
+        + "\n\n\ndef test_bad():\n    assert False\n", encoding="utf-8")
+    monkeypatch.setenv("KATA_CHECK_PYTHON", sys.executable)
+    monkeypatch.setenv("PATH", "")  # uv could not be found
+    assert mutation_check.run_named_test("test_s.py", "test_exe", cwd=str(tmp_path)) is True
+    assert mutation_check.run_named_test("test_s.py", "test_bad", cwd=str(tmp_path)) is False
