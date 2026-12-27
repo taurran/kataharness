@@ -1,0 +1,48 @@
+{
+  "numFailedTestSuites": 1,
+  "numFailedTests": 1,
+  "numPassedTestSuites": 0,
+  "numPassedTests": 1,
+  "numPendingTestSuites": 0,
+  "numPendingTests": 0,
+  "numTodoTests": 0,
+  "numTotalTestSuites": 1,
+  "numTotalTests": 2,
+  "startTime": 1000,
+  "success": false,
+  "testResults": [
+    {
+      "assertionResults": [
+        {
+          "ancestorTitles": [
+            "cart"
+          ],
+          "duration": 1,
+          "failureMessages": [
+            "AssertionError: expected 1 to be 2"
+          ],
+          "fullName": "cart adds an item",
+          "meta": {},
+          "status": "failed",
+          "tags": [],
+          "title": "adds an item"
+        },
+        {
+          "ancestorTitles": [],
+          "duration": 1,
+          "failureMessages": [],
+          "fullName": "top level",
+          "meta": {},
+          "status": "passed",
+          "tags": [],
+          "title": "top level"
+        }
+      ],
+      "endTime": 1002,
+      "message": "",
+      "name": "/project/web/a.test.ts",
+      "startTime": 1000,
+      "status": "failed"
+    }
+  ]
+}
