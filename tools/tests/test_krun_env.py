@@ -701,6 +701,20 @@ def test_own_environment_sets_path_and_options_and_restores_everything(repo, tmp
     assert krun_env._changed == []
 
 
+def test_own_environment_leaves_out_temporary_folders(repo, tmp_path):
+    """AM-43: a worker in the sandbox can write there, and could plant a ``git``. A link to one counts too."""
+    for name in ("bin", "temporary/bin"):
+        (tmp_path / name).mkdir(parents=True)
+    (tmp_path / "linked").symlink_to(tmp_path / "temporary" / "bin")
+    environ = {"PATH": f"{tmp_path}/temporary/bin:{tmp_path}/linked:{tmp_path}/bin"}
+    with krun_env.own_environment(repo, environ=environ, temp_dirs=(tmp_path / "temporary",)):
+        assert environ["PATH"] == f"{tmp_path}/bin"
+    environ = {"PATH": f"{tmp_path}/linked"}
+    with refused("no-program-path"), krun_env.own_environment(repo, environ=environ, temp_dirs=(tmp_path / "temporary",)):
+        pass
+    assert environ == {"PATH": f"{tmp_path}/linked"}
+
+
 def test_a_hook_folder_that_is_not_empty_is_refused(repo):
     hooks = repo / ".git" / "kata" / "empty-hooks"
     hooks.mkdir(parents=True)

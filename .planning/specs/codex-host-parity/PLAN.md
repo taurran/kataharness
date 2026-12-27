@@ -880,7 +880,7 @@ baseline skips remain. Then a fresh evaluator, the red-team review, and section 
      > `ok` is false if nothing was linked, if the shared folders or `BINDINGS.md` are missing, if no commit was supplied, or if the tool environment is missing.
      > Altered Kata copies and foreign entries at Kata names are listed and never overwritten without the operator's OK (`--replace-altered`; foreign entries must be moved by the operator).
      `_link_or_copy` is not changed.
-  2. New options `--set-source`, `--install-root`, `--program-dir`, `--replace-altered`. Uninstall removes Codex links and `<set>`. `--update`, `--factory-reset` and the overlay pass work for Codex.
+  2. New options `--set-source`, `--install-root`, `--program-dir` (refused for a temporary folder, AM-43), `--replace-altered`. Uninstall removes Codex links and `<set>`. `--update`, `--factory-reset` and the overlay pass work for Codex.
   3. Claude Code gains `<set>` with the command; skills stay live links. If the set cannot be built:
      > skills are linked as today, the result says that worktrees cannot be created until the reinstall command is run
   4. `--install-hooks --platform codex` through `kata_host_settings.apply_hooks_change`, with the same consent flow.
@@ -925,6 +925,8 @@ baseline skips remain. Then a fresh evaluator, the red-team review, and section 
   - A3.17 (commit half): commits made without a waived hook are listed in the record.
   - A3.2 also: staged names that differ from the list are refused, with `pages/[id].tsx` beside `pages/d.tsx`.
   - A-B5: after `<main>`'s `kata.config` is edited and accepted with `choice`, the next task commit works.
+  - A staged entry of mode `160000` (a submodule) that the base commit does not have is refused by name, in `task-commit` and `commit` (L12). It is planted with
+    `git update-index --cacheinfo`, because the scan for nested `.git` does not see it.
   - B-M8: a closeout file with the home folder, an absolute repository path or a session id is refused with file and line; the same file with relative paths is committed. Home and session id come from `Deps`.
   - C-B1: in a Claude-only run each kind is registered. `freeze` sets `plan.commit`, `contract` updates it and resets the invalidated tasks, every kind except `task` moves the recorded integration commit, and `task` gives `committed`. A commit whose direct parent is not the recorded one (kinds other than `task`), a freeze with another plan, a file outside the kind's list, a home path in a closeout file and a commit that is not the tip are each refused with the record unchanged.
   - B-M7: an edited `STEERING.md` does not stop a commit.
@@ -999,7 +1001,7 @@ baseline skips remain. Then a fresh evaluator, the red-team review, and section 
      > `krun.py` runs one function, `guard`, before every state-changing operation.
      > `krun.py` runs every operation inside `krun_env.own_environment(...)`.
      > `task-start` runs `classify` itself first and is refused, naming `resume`, when the record and Git disagree.
-     `main` makes that call before `op_task_start`.
+     `main` makes that call before `op_task_start`. It passes `temp_dirs=deps.temp_dirs` to `own_environment` (AM-43); a test plants a `git` in a temporary folder that is first on `PATH`.
      `main(argv, deps)` parses the L32 table, calls the operation, logs it once (L32), and prints exactly one JSON object. Exit codes exactly as in L32. An unexpected error exits 70 with no traceback in the JSON.
   2. `verify-install`, `preflight` and `begin`. `verify-install` also says when a checkout is newer than the set, without failing. `begin` runs in this order: checks and all four `--accept` codes, record, lock, inputs, references, main state and safety copy, integration branch and worktree, push block with `krun_pushblock.prove`, `save_hooks` (when Codex builds). Any failure removes what it made and releases the lock.
      > `begin` exits 3 with a code: `copy-size`, `uncovered-folder`, `sandbox-mode`, `push-hook`

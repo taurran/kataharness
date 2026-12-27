@@ -974,7 +974,7 @@ and `modules/`, plus `venv/` with only Kata's runtime dependencies.
 
 **L31. Finding programs. (D24)** `krun_env.program_path(record) -> str` starts from the inherited `PATH` plus folders recorded
 at install with `--program-dir` (`programDirs` in `current.json`, copied to `record.json`), and drops relative entries and any entry that leads, after resolving links, into the project, its
-worktrees or `.kata`. `git`, `git-lfs` (when LFS filters are configured), `codex` (when needed) and package managers must be found
+worktrees or `.kata`. `own_environment` also leaves out entries in a temporary folder, and `--program-dir` refuses one (AM-43). `git`, `git-lfs` (when LFS filters are configured), `codex` (when needed) and package managers must be found
 on it. A program that is missing or resolves into the project is refused by name. That path is passed to everything the command
 starts itself. Checks and hooks inside the sandbox keep the project's normal `PATH`.
 
@@ -1590,4 +1590,5 @@ offline experiment before it was written.
 | AM-40 | L32, L17 | With Codex workers, `freeze`, `contract` and `closeout` go through `commit`; when `record-commit` is accepted; direct parent; `task` does not move the integration commit | An ordinary commit ran a hook that a worker had changed, outside the sandbox (D38) | third round, C and R |
 | AM-41 | L29, L5, L28 | The base Python is found and stored at `begin`; temporary folders are refused for it and for the install root; paths in package files stay inside the copied folder | A worker could edit `pyvenv.cfg` and so choose the program that `uv` ran | third round, R |
 | AM-42 | L26, L20 | Hooks are started with the absolute `git`; excluded leftovers keep a worktree unless named in `rebuildable` | Left open in the text | third round, C and R |
+| AM-43 | L31, L12 | Entries of `PATH` in a temporary folder are left out of the command's own environment, and `--program-dir` refuses one | A sandboxed worker can write in temporary folders and could plant a `git` there; AM-41 closed the same gap for two other places | T1 builder's report |
 | AM-38 | Front text, sections 6 and 13 | Stale text corrected | Consistency | C-m7 |

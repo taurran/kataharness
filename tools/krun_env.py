@@ -696,14 +696,20 @@ def own_environment(
     record: Mapping | None = None,
     *,
     environ: MutableMapping[str, str] = os.environ,
+    temp_dirs: Iterable[str | os.PathLike[str]] = (),
 ) -> Iterator[None]:
     """Make this process's environment safe for imported helpers that start Git themselves (L12).
 
-    Inside, ``PATH`` is the one of L31 and the only ``GIT_*`` variables are Kata's own options. The
-    environment is exactly the old one afterwards.
+    Inside, ``PATH`` is the one of L31 and the only ``GIT_*`` variables are Kata's own options. Entries of
+    ``PATH`` in ``temp_dirs`` are left out too, because a sandboxed worker can write there. The environment
+    is exactly the old one afterwards.
     """
     known = {**(record or {}), "main": {**((record or {}).get("main") or {}), "path": str(repo)}}
-    path = program_path(known, environ=environ)
+    temporary = tuple(temp_dirs)
+    entries = program_path(known, environ=environ).split(os.pathsep)
+    path = os.pathsep.join(entry for entry in entries if not lies_in(entry, temporary))
+    if not path:
+        raise Refusal("no-program-path", "PATH has no usable folder outside the project and the temporary folders")
     options = safe_git_options(common_dir(repo))
     before = dict(environ)
     _changed.append((environ, before))

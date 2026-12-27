@@ -35,3 +35,17 @@ Facts from finished tasks that later tasks need. The conductor keeps this file. 
 - `parsedCounts` is true when at least one runner gave counts. `--command` beside `--runners` runs too and must pass.
 - With `-x` or `--bail`, tests that never ran are missing or shown as skipped. `judge` must not let an expected-to-fix test pass because of that.
 - A file that fails while loading is a `ReportError`, even when other tests fail by name.
+
+## T1, process, path and Git foundation
+- `read_in`, `write_in` and `remove_in` refuse a link at every level, also above `root`. So paths in the record have their links resolved once, at
+  `begin`. `read_in` and `remove_in` raise `FileNotFoundError` for a missing name; `write_in` makes missing folders.
+- `git()`: the command comes first, never an option. `env` only adds variables, and of `GIT_*` only the index file, identity and dates.
+  A worktree path must have its links resolved.
+- `is_rebuildable(ignored=...)` wants Git's list of ignored paths with whole folders (`--directory`). `contained(links=...)` wants the recorded map.
+- `prove_writable(repo, deps.token(4))`. `packages.python` is the environment folder, not the program.
+- `own_environment(..., temp_dirs=deps.temp_dirs)`: T20 has to pass it (AM-43). The compaction hook (T15) passes `krun_env.DEFAULT_DEPS.temp_dirs`.
+- `krun_testkit`: `make_repo`, `make_deps`, `fake_codex`, `codex_calls`, `plain_git`. For the probe, `fake_codex` prints one JSON object with
+  `main`, `sibling`, `common`, `internet`, `local` and `proxy`, each `"refused"` or `"allowed"`; `local` and `proxy` are null in strict. T7's
+  `--probe` prints the same shape.
+- LFS: `vet_settings` refuses configured LFS filters without a `git-lfs` program, also when the project uses no LFS (L31). T20 and T24 explain it.
+- `scan_nested` finds a nested `.git`, not an entry of mode `160000` that is already staged. T19 checks that.
