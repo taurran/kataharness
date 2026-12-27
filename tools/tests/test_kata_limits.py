@@ -15,7 +15,7 @@ posix_only = pytest.mark.skipif(os.name == "nt", reason="Windows does not tell w
 
 
 def start(code: str, temp: Path, **more) -> subprocess.Popen:
-    env = {name: value for name, value in os.environ.items() if name != "KATA_TEST_SLOT"}
+    env = {name: value for name, value in os.environ.items() if name != "KATA_TEST_LIMITED"}
     env.update(TMPDIR=str(temp), TEMP=str(temp), TMP=str(temp), PYTHONPATH=HERE)
     return subprocess.Popen([sys.executable, "-B", "-c", code], env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, **more)
 
@@ -29,24 +29,48 @@ def alive(pid: int) -> bool:
 
 
 def test_these_tests_run_within_the_limits():
-    assert os.environ["KATA_TEST_SLOT"] == "1" and kata_limits.SLOTS <= 4
+    assert os.environ["KATA_TEST_LIMITED"] == "1"
     if hasattr(os, "nice"):
         assert os.nice(0) >= kata_limits.NICE
 
 
-def test_one_process_too_many_waits_until_a_place_is_free(tmp_path):
-    code = "import kata_limits, sys, time; kata_limits.apply(); print('in', flush=True); time.sleep(60)"
-    running = [start(code, tmp_path) for _ in range(kata_limits.SLOTS)]
+@pytest.mark.parametrize("busy, heat, first, waits", [
+    (49, 0, False, False), (51, 0, False, True),  # by load
+    (99, 0, True, False), (10, 1, True, False), (10, 1, False, True),  # one goes on
+    (10, 2, True, True), (10, 3, False, True),  # heavy heat stops all
+])
+def test_the_rule(busy, heat, first, waits):
+    assert kata_limits.must_wait(busy, heat, first, 50.0) is waits
+
+
+def test_the_gauge_reads_this_machine(monkeypatch):
+    idle, everything = kata_limits._ticks()
+    assert 0 < idle < everything and kata_limits.heat() >= 0
+    samples = iter([(0, 0), (20, 100), (120, 200)])  # 80 percent busy, then idle
+    monkeypatch.setattr(kata_limits, "_ticks", lambda: next(samples))
+    gauge = kata_limits.Gauge()
+    gauge.update()
+    assert gauge.busy == pytest.approx(40)
+    gauge.update()
+    assert gauge.busy == pytest.approx(20)
+
+
+def test_while_busy_one_process_goes_on_and_the_next_follows_when_it_ends(tmp_path):
+    code = (
+        "import kata_limits, time; limits = kata_limits.apply(); limits.gauge.update = lambda: None; limits.gauge.busy = 99; "
+        "limits.before_test(); print('in', flush=True); time.sleep(60)"
+    )
+    first = start(code, tmp_path)
     late = None
     try:
-        assert [process.stdout.readline() for process in running] == ["in\n"] * kata_limits.SLOTS
-        late = start("import kata_limits; kata_limits.apply(); print('in', flush=True)", tmp_path)
-        time.sleep(1.5)
+        assert first.stdout.readline() == "in\n"
+        late = start(code.replace("time.sleep(60)", "pass"), tmp_path)
+        time.sleep(2)
         assert late.poll() is None
-        running[0].kill()  # the system frees the place
+        first.kill()  # the system frees the lock
         assert late.communicate(timeout=20)[0] == "in\n"
     finally:
-        for process in filter(None, [*running, late]):
+        for process in filter(None, [first, late]):
             process.kill()
             process.communicate()
 

@@ -1,4 +1,4 @@
-"""Run Kata's whole test suite in a few parallel parts, within the limits of ``kata_limits``.
+"""Run Kata's whole test suite in parallel parts. ``kata_limits`` makes them wait while the machine is busy.
 
 Usage, from ``tools/``: ``python tests/run_all.py [--parts N] [--timeout SECONDS] [test file ...]``
 
@@ -36,8 +36,8 @@ def parts_of(counts: dict[str, int], number: int) -> list[list[str]]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--parts", type=int, choices=range(1, kata_limits.SLOTS + 1), default=3)
-    parser.add_argument("--timeout", type=int, default=kata_limits.TIMEOUT)
+    parser.add_argument("--parts", type=int, default=max(2, (os.cpu_count() or 2) // 3))
+    parser.add_argument("--timeout", type=int, default=2 * kata_limits.TIMEOUT)
     parser.add_argument("files", nargs="*")
     args = parser.parse_args()
 
@@ -53,7 +53,10 @@ def main() -> int:
     for each in signals:
         signal.signal(each, stop)
 
-    _only = kata_limits.wait_for(["full-run"], "the full test run of another session")  # held until this process ends
+    if not kata_limits.try_lock("full-run"):
+        print("waiting for the full test run of another session", flush=True)
+        while not kata_limits.try_lock("full-run"):
+            time.sleep(1)
     began = time.monotonic()
     pytest = [sys.executable, "-B", "-m", "pytest", "-q", "-p", "no:cacheprovider"]
     listing = subprocess.run([*pytest, "--collect-only", *args.files], cwd=TOOLS, capture_output=True, text=True)

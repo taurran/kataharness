@@ -1,6 +1,17 @@
-"""Applies the machine-wide limits of ``kata_limits`` to every run of these tests."""
+"""Keeps every run of these tests within the load limits of ``kata_limits``."""
+import pytest
+
 import kata_limits
+
+_limits = None
 
 
 def pytest_configure(config):
-    kata_limits.apply()
+    global _limits
+    _limits = _limits or kata_limits.apply()
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_setup(item):
+    if _limits:
+        _limits.before_test()
