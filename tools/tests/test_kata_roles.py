@@ -56,7 +56,7 @@ def test_host_only_roles_reject_off_host():
     Was a doc-vs-code lie: config.md promised fail-closed validation, but
     resolve_roles silently accepted then dropped these assignments."""
     for role in ("orchestrator", "evaluator"):
-        with pytest.raises(ValueError, match="host-only"):
+        with pytest.raises(ValueError, match="must run on the conducting host"):
             kr.resolve_roles({role: {"platform": "codex"}}, ["codex"])
 
 
@@ -64,6 +64,59 @@ def test_host_only_roles_allowed_on_host():
     """Explicitly pinning a host-only role to the host is fine (no-op)."""
     resolved = kr.resolve_roles({"evaluator": {"platform": "claude"}}, ["codex"])
     assert resolved["evaluator"]["platform"] == "claude"
+
+
+# ---------------------------------------------------------------------------
+# codex-host-parity: Codex conducts (L1), models on Codex (L39)
+# ---------------------------------------------------------------------------
+
+def test_l1_codex_conducts_with_every_role_on_codex():
+    block = {role: {"platform": "codex"} for role in kr.ROLE_GROUPS}
+    assert kr.resolve_roles(block, [], host_platform="codex") == block
+    assert kr.resolve_roles(None, [], host_platform="codex") == block
+
+
+@pytest.mark.parametrize("role", sorted(kr.ROLE_GROUPS - kr.HOST_ONLY_ROLES))
+def test_l1_codex_conductor_offers_only_codex_workers(role):
+    """Refused also for a confirmed platform, and never with the advice to confirm it."""
+    for confirmed in ([], ["claude", "kiro"]):
+        for platform in ("claude", "kiro"):
+            with pytest.raises(ValueError, match="only Codex workers are offered"):
+                kr.resolve_roles({role: {"platform": platform}}, confirmed, host_platform="codex")
+
+
+@pytest.mark.parametrize("role", sorted(kr.HOST_ONLY_ROLES))
+def test_l1_host_only_roles_stay_on_a_codex_conductor(role):
+    with pytest.raises(ValueError, match="must run on the conducting host 'codex'"):
+        kr.resolve_roles({role: {"platform": "claude"}}, ["claude"], host_platform="codex")
+
+
+def test_l1_other_hosts_still_offer_confirmed_platforms():
+    resolved = kr.resolve_roles({"coder": {"platform": "kiro"}}, ["kiro"], host_platform="claude")
+    assert resolved["coder"] == {"platform": "kiro"}
+
+
+def test_l39_model_rule():
+    assert kr.codex_model(None) == kr.codex_model("") == kr.codex_model("  ") == (None, None)
+    assert kr.codex_model("gpt-5-codex") == ("gpt-5-codex", None)
+    model, note = kr.codex_model("anchor-1")
+    assert model is None and "anchor-1" in note and "ignored" in note
+    for name in ("claude-opus-5", "claude-3-5-sonnet@20240620", "haiku", "Opus"):
+        with pytest.raises(ValueError, match="Claude model"):
+            kr.codex_model(name)
+
+
+def test_l39_applies_to_every_role_when_codex_conducts():
+    block = {
+        "coder": {"model": "anchor-1", "effort": "low"},
+        "validator": {"model": "gpt-5-codex"},
+    }
+    resolved = kr.resolve_roles(block, [], host_platform="codex", anchor="opus", family="anthropic")
+    note = resolved["coder"].pop("modelNote")
+    assert "anchor-1" in note and resolved["coder"] == {"platform": "codex", "effort": "low"}
+    assert resolved["validator"] == {"platform": "codex", "model": "gpt-5-codex"}
+    with pytest.raises(ValueError, match="Claude model"):
+        kr.resolve_roles({"coder": {"model": "claude-opus-5"}}, [], host_platform="codex")
 
 
 # ---------------------------------------------------------------------------
