@@ -95,6 +95,10 @@ existing`; bootstrap sets `runShape: debug` + module `kata/module/debug`. To sta
 - **Plan before building.** Use the `plan/` skills (grill → context → design-doc → plan). Freeze the
   plan before execution.
 - **Build in isolation.** Concurrent code work uses git worktrees (one owner per file set).
+- **Do not overload the machine with tests.** They start thousands of short programs. Every pytest process of `tools/tests` takes one of
+  4 places that the whole machine shares and runs at low priority (`tools/tests/kata_limits.py`). Run the full suite only with
+  `python tests/run_all.py` from `tools/`, once at a time, never one per worktree. While you work, run the test files you touched. Scripts
+  that try planted breaks run them one after the other. Do not raise or bypass the limits.
 - **Commit at every checkpoint.** Conventional commits (`feat:`/`fix:`/`docs:`/`chore:`). End commit
   messages with the project co-author trailer.
 - **Improve via kata.** Every milestone: capture surprises/decisions in `.planning/LESSONS-LEARNED.md`
