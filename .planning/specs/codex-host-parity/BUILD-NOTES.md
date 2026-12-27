@@ -146,3 +146,21 @@ be told apart (AM-46).
 - A flat project without `pyproject.toml` gets no environment from `check_env`, so its top-level packages give `no-environment`. T26 asks; it does not guess.
 - `tests`, `docs` and `examples` folders without `__init__.py` do not count. A package that changes its own search path when it is imported is not seen.
 - Conductor corrections after the build: AM-49 (in `krun_env.source_folders`) and AM-50.
+
+## T13, project hooks and waivers
+- T19: call `changed_hooks` before `run_hooks`, which does not do it. `core.hooksPath` in its list means that the setting changed. `attempt` is `"T1#2"`,
+  `message_file` lies directly in `<run>/messages/`, `tree` is the index's `write-tree`. When the steps repeat, start again from the original message,
+  otherwise a hook that adds a line adds it twice. List the commit under each name in `HookResult.waived`. Check for a linked `.kata` also without a message hook.
+- T20: call `save_hooks` only when Codex builds; its refusals (`hook-folder-link`, `hook-folder-too-wide`, `hook-folder-submodule`, `unreadable-hooks`) would
+  otherwise stop a run of Claude Code alone. It and `test_hooks` change `run.record` but do not save.
+- T26: save before raising `skip_question`. The staged samples stay in the throwaway worktree. Show `noSample`.
+- T16: hook results have `level: "hook"` and no `tests`; `check-recorded` is not fired for them.
+- Confirmed readings: a hook that is itself a link is recorded and not followed, so it fails the start test and the operator stops or skips it (known limit,
+  for the closeout report); another task's hook file may differ only as in the commit that the worktree started from; a changed right to execute is a
+  changed hook; the loss of Kata's push block never stops a commit; Husky without its generated `_` folder fails; a `__pycache__` that a helper creates in the
+  hook folder blocks the next commit from that worktree and is named.
+- Not run for real: hooks on Linux and Windows.
+
+## Load on the machine
+- Tests wait by themselves while the machine is busy or warm (`tools/tests/kata_limits.py`, AGENTS.md). Builders run only the tests of their files; the
+  conductor runs `python tests/run_all.py` after a merge. A script with planted breaks reuses its scratch folder and runs at most two at a time.
