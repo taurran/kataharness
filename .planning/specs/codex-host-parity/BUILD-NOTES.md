@@ -257,3 +257,19 @@ be told apart (AM-46).
 - **T22, T23:** a criterion that only a skipped test covers must be given with `--unverified`; Kata cannot know which test covers what. See AM-58 for the exit code in `RESULT.json`.
 - Known limits: not run on Windows. Jest was not run. Vitest ran with a stand-in for the sandbox. If two pytest runners list the same id, a skip applies to both.
 - Conductor correction: AM-59, second part (test first; it failed with `PASS` before the fix).
+
+## T26, the start of a run
+- `op_start_checks(run, args) -> OpResult` with `args.plan` and `args.scan` (text or None). `data`: `plan`, `startingCheck`, `hooks`, `commit: None`, `files: []`. Notes of a question or
+  refusal are appended to its text.
+- Questions (exit 3): `starting-check-failed` (`stop`, `skip <id>`, `expect-fix <id>` only when `fixes_tests` names it), `import-origins` (`stop`, `check again`: the operator repairs the
+  environment, no choice exists), `scan-required` (edit `kata.config`, then `choice accept-inputs --shown`), `signing-failed` (`choice --kind unsigned`), `hook-not-passed`
+  (`choice --kind skip-hook --scope run`).
+- Own refusals: `already-frozen`, `question-open`, `outside-project`, `plan-missing`, `unknown-runner`, `bad-config`, `plan-owns-hook-files`, `leftover-files`, `bad-git-setting`.
+- `startingCheck.scan` is `passed`, `failed`, `not done` or `not configured`, and null when Claude Code conducts. The scan is stored as a result of level `scan`.
+- **T22:** record the answer to a `krun question` before the repeat. Give the same `--scan` each time. "Stop" means `krun close`.
+- Confirmed readings: a changed plan drops only `expect-fix` choices; a tracked file that the tests change is a note; origins are checked for declared runners or the baseline gate, not
+  for environments that only `verify` commands use.
+- Known limits: where Kata finds no Python, TypeScript or JavaScript test files (Go, Rust), no starting check runs, and a broken baseline appears only at integration; a note says so.
+  A flat Python project without `pyproject.toml` cannot pass the origins question until it has one and a `.venv`. Signing was tested with a stand-in for GnuPG. A hard kill during
+  a check leaves the recorded worktree, and the next call names `sweep`. Not run on Windows or Linux.
+- Conductor corrections: AM-61; `status` and `resume` now name `--scan`.
