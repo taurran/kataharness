@@ -109,3 +109,17 @@ call `log_action`. Exit 4 for an unwritable `<common>` can already come from `op
 be told apart (AM-46).
 
 `krun_runkit.make_run(...)` returns `Made(repo, commit, run)`; `worktree=True` also makes the integration worktree.
+
+## T8, sessions, stopped workers and push block
+- T11, T17: `stop_status(wt, turn_ended=..., launched=read_launched(wt), since=<start of the run's first session>)`. It never raises. `find_users` raises
+  `CannotInspect` when its answer is incomplete; a removal then keeps the worktree. `find_elsewhere` is for information only.
+- A desktop app or editor that refreshes its Git view can be found for a moment, and a busy machine can make the list incomplete. T11 repeats an
+  `unconfirmed` check up to twice, 2 seconds apart with `deps.sleep`, only when the turn has ended, and reports the last answer.
+- After a crash `remove(repo, planned(repo, run_id))` removes a leftover push block without its record (T17).
+- T20: ask `obstacle` before the `push-hook` question. `approval_status` does not judge the sandbox mode; T20 compares `sandbox_mode` with
+  `workspace-write`. `operator-stated` without problems means that the record could not be read.
+- A sprint series is one run with one lock (L6), so its push block stays the same one until the final sprint.
+- T15: a worker starts the launcher from inside its worktree. Its own exit codes are 2, 125 and 127.
+- Live tests: the field names `turn_context`, `approval_policy`, `approvals_reviewer` and `sandbox_policy`, and the reviewer value for automatic approval, come
+  from the program's text and not from a real record. A wrong name gives `unknown` and `operator-stated`, never `matches`.
+- Not run for real: Linux and Windows.
