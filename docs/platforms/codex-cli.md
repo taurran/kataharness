@@ -1,11 +1,44 @@
 # Codex CLI — recommended context-autonomy config
 
-> **Docs-only in v0.2.1 — no non-Claude code legs (CA-L39).** This page states the recommended
-> degradation posture for driving OpenAI Codex CLI under KataHarness. There is **no live Codex leg** in
-> v0.2.1: Claude Code is the only platform with shipped context-autonomy machinery. Everything below is a
-> *build reference* for a future Codex adapter, sourced verbatim from `RESEARCH-CROSS-PLATFORM.md`. Every
-> load-bearing claim carries its citation and verification verdict; `UNVERIFIABLE` items stay flagged and
-> ride the **Re-verify before build** section.
+> **Two subjects on this page.** First the status and limits of the Codex adapter (`adapters/codex/`). Then the recommended
+> degradation posture for context autonomy, which is still **docs-only (CA-L39)**: Claude Code is the only platform with shipped
+> context-autonomy machinery, and Kata has no gauge on Codex. That part is a *build reference*, sourced verbatim from
+> `RESEARCH-CROSS-PLATFORM.md`. Every load-bearing claim there carries its citation and verification verdict; `UNVERIFIABLE` items
+> stay flagged and ride the **Re-verify before build** section.
+
+## Status and limits of the Codex adapter
+
+The adapter lets a Codex session conduct a Kata run. Skills are installed to `~/.agents/skills` ([`docs/SETUP.md`](../SETUP.md)). A surface counts as
+verified only after a complete Kata run on it. No surface has had one.
+
+| Surface | Status |
+|---|---|
+| Codex CLI, interactive | built, not yet verified |
+| Codex CLI, `codex exec` | built, not yet verified |
+| Codex app | built, not yet verified |
+
+What was seen in small trials is in [`adapters/codex/README.md`](../../adapters/codex/README.md).
+
+**Not verified yet:**
+
+- **Windows and Linux.** On Windows Kata cannot confirm that a stopped Codex worker is gone, so a retry needs a new session, and a Codex that is
+  installed as `codex.cmd` is refused as a worker of Claude Code. On Linux `codex` may look for its sandbox helper on the project's `PATH`.
+- **Jest.** Its report was checked against samples only, not in a real Jest project.
+- **`ruff`** was not run on the machine where the adapter was built. It runs in CI.
+- **The hooks.** No Kata hook was seen to run in a Codex session. Kata does not depend on them.
+
+**Limits:**
+
+- At most 3 workers at a time, all Codex, all on the session's model. Kata has no model ladder for Codex.
+- A run starts only from the main checkout. Submodules cannot be edited. A project with Git LFS filters but without `git-lfs` is refused.
+- An evaluator's changes are detected, not prevented. Changes inside installed packages are not detected.
+- Tests can reach other services on this computer. The push block can be bypassed on purpose.
+- In automatic mode Codex can approve requests that Kata does not see, and Kata cannot verify who typed an answer. `confirmed` means that nothing
+  was found.
+- Project hooks do not run for merges. Hook scripts outside the hook folder run as they are in the worktree.
+- A hostile worker could write into the folder that an integration check is testing, or plant a settings file above its worktree that changes a check.
+- The import checks for TypeScript do not see names used only in `vi.mock` or `jest.mock`, computed names, workspace packages imported by package
+  name, and imports in `.vue` and `.svelte` files. The review looks at those.
 
 ## The §5 degradation row (frozen)
 

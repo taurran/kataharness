@@ -4,6 +4,7 @@ Read this FIRST when dispatched to review, evaluate, audit, or forensically insp
 (gate agent, inline evaluator, forensics pass, calibration work). It tells you where every observability
 artifact lives, how each schema reads, and the gotchas that produce a silently-wrong read. It documents
 WHAT EXISTS at v0.2.0, plus the v0.2.1 additions (each marked below) — it does not describe anything unbuilt.
+The codex-host-parity entries state that spec's contract: a run record exists only where a run was made with `krun`.
 
 ## Where everything lives
 
@@ -14,12 +15,14 @@ WHAT EXISTS at v0.2.0, plus the v0.2.1 additions (each marked below) — it does
 | Per-task telemetry | `.kata/telemetry/<taskId>.json` | `kata_telemetry.write_task_telemetry` (kata_telemetry.py:951-974) | **Gitignored**, session-local (`.kata/` is never committed) |
 | Checkpoint trailers | `Kata-Checkpoint: {...}` trailer in commit messages on the task's **active attempt branch** (`<task>` or `<task>-attemptN`) | Worker, via `kata_telemetry emit-trailer` CLI (kata_telemetry.py:1314-1364) | **Committed** as part of normal task-branch history — durable as long as the branch/ref survives |
 | Preflight | `.kata/preflight.json` | `kata_preflight.py` (N3 schema; kata_preflight.py:6,535-568) | **Gitignored**, session-local |
-| Handoff | `.planning/HANDOFF.md` | [[kata-handoff]] — frontmatter carries `kind: manual/self/boundary` provenance (v0.2.1, CA-L21; protocol/handoff.md:18,41) | **Committed**, durable. Staleness rule (v0.2.1, CA-L19): protocol/handoff.md §Staleness |
+| Handoff | `.planning/HANDOFF.md`; for the newest run in its integration worktree, else on its integration branch (codex-host-parity; protocol/handoff.md §Where to find the handoff) | [[kata-handoff]] — frontmatter carries `kind: manual/self/boundary` provenance (v0.2.1, CA-L21; protocol/handoff.md:18,41) | **Committed**, durable. Staleness rule (v0.2.1, CA-L19): protocol/handoff.md §Staleness |
+| Run record (codex-host-parity) | `<common>/kata/runs/<run-id>/`, `<common>` = `git rev-parse --git-common-dir`: `record.json` (state), `actions.jsonl` (every `krun` call), `results/` (checks and hooks), `evidence/`, `fingerprints/`, `sweep.json` | `krun`, the Kata command (protocol/state.md §The run record) | **Local to this clone**: never committed or pushed, but outside every worktree, so it outlives the session and `.kata/`. Git wins if the two disagree. A durable citation restates what it needs |
 | Reports (v0.2.1, live) | `.kata/reports/<runId>-<taskId>-<agent>-<kind>.md` | Review/eval/forensics agents (gate agents, inline evaluators, etc.) | **Gitignored**, session-local. **If a DECISION line or a ledger row cites a report's contents, the citing artifact must quote/durably restate what it needs** — never point a durable citation at a file that can vanish with the session. |
 
 Rule of thumb: if it must survive past this session (a DECISION, a ledger row, a calibration input), it
 lives in the ledger, in a commit trailer, or on `refs/kata/trail`. Everything under `.kata/` is scratch —
-useful in-run, not citable after the fact unless re-derived from a committed artifact.
+useful in-run, not citable after the fact unless re-derived from a committed artifact. Scratch means *not citable*,
+not *safe to delete*: `.kata/worktrees/` can hold unfinished work (protocol/state.md §The run record).
 
 ## How to read the ledger
 
