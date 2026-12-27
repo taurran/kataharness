@@ -58,6 +58,8 @@ def main() -> int:
         while not kata_limits.try_lock("full-run"):
             time.sleep(1)
     began = time.monotonic()
+    # Some tests start "python" by name and need this environment's, as "uv run" gives it.
+    os.environ["PATH"] = os.path.dirname(sys.executable) + os.pathsep + os.environ.get("PATH", "")
     pytest = [sys.executable, "-B", "-m", "pytest", "-q", "-p", "no:cacheprovider"]
     listing = subprocess.run([*pytest, "--collect-only", *args.files], cwd=TOOLS, capture_output=True, text=True)
     counts = Counter(line.split("::")[0] for line in listing.stdout.splitlines() if "::" in line)
