@@ -24,6 +24,13 @@
         additional project:
           .\uninstall.ps1 --platform claude --target-dir C:\path\to\other
 
+        With --platform codex the skills in ~/.agents/skills go, and Kata's
+        installed copy in ~/.kata-install (another folder: --install-root).
+        Kata's Codex hooks start files of that copy, so remove them first:
+          & '<home>\tools\.venv\Scripts\python.exe' '<home>\tools\kata_install.py' --uninstall-hooks --platform codex
+        With --platform claude the copy goes too, unless --host-dir names
+        another host folder and --install-root is not given.
+
     Re-running on an already-uninstalled target exits 0 (no-op).
 .NOTES
     Requires PowerShell 5.1+ (ships with Windows 10/11).

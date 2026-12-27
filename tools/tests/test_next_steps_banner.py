@@ -43,6 +43,14 @@ def test_best_effort_banner_uses_agents_skills_path():
     assert "kata-initiate" in out  # mentioned as a skill name, not a command
 
 
+def test_l3_codex_banner_names_what_replaces_each_command():
+    out = ki._next_steps_banner("codex", "/h/.kata-home", "symlink", 47)
+    assert "~/.agents/skills" in out and "kata-loop skill" in out
+    lines = [line.split() for line in out.splitlines()]
+    for command, instead in ki._CODEX_COMMANDS.items():
+        assert any(line[:1] == [command] and line[2:] == instead.split() for line in lines), command
+
+
 def test_count_omitted_when_zero():
     out = ki._next_steps_banner("codex", "/h", "unknown", 0)
     assert "skills *" not in out  # no "N skills" token when count is 0
