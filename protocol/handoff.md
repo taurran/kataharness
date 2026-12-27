@@ -4,7 +4,7 @@ Canonical shape for the two-way, git-committed handoff produced by [[kata-handof
 (machine, `.kata/`), the handoff is a **durable, Obsidian-native** doc (YAML frontmatter + wikilinks +
 tags) — it is meant to be read by a human or a fresh agent ([[STANDARDS]] §5).
 
-- **Location:** `.planning/HANDOFF.md` (durable, git-committed BEFORE any compaction/session end).
+- **Location:** `.planning/HANDOFF.md` (durable, git-committed BEFORE any compaction/session end), in the checkout that *Where to find the handoff* names.
 - **Required sections** (see [[kata-handoff]] for the discipline):
   1. **Read-in order** — exact files, in sequence, to rebuild context (re-anchor on the FROZEN plan).
   2. **State** — branch / commit / green numbers (tests, build, security) with expected values for the
@@ -62,3 +62,16 @@ PROCESS clocks ([[protocol|board]]'s stated single-host assumption), the handoff
 clock. Acceptable on a single host at this rule's granularity; the strict `>` + ties-favor-the-handoff
 convention is also the skew posture (a same-second ambiguity never demotes). Multi-machine runs re-visit this
 with the board's own documented revisit item.
+
+## Where to find the handoff (codex-host-parity L17)
+A run with a run record (`<common>/kata/runs/<run-id>/record.json`, [[protocol|state]] §The run record) writes and commits
+its handoff in its **integration worktree**, not in the operator's main checkout. Take the first of these:
+
+1. **The newest run's integration worktree**, while it exists: `.planning/HANDOFF.md` there.
+2. **That run's integration branch**, when the worktree is gone: `git show <branch>:.planning/HANDOFF.md`.
+3. **The main checkout**, when there is no run record or neither place has a handoff: `.planning/HANDOFF.md`, as before.
+
+The newest run is the one whose first session started last, then the one with the higher run id. The record names the
+worktree and the branch; Git wins if the two disagree. `kata_handoff_break.find_handoff` does this lookup, and the
+session-start hooks use it. An older handoff can still lie in the main checkout: do not anchor on it when the lookup names
+another one. The final handoff is committed with the closeout report. A decision made after that is in the run record.

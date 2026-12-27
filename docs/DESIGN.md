@@ -120,8 +120,9 @@ and the **closeout is goal-anchored** — it leads with plain-language what-chan
 (D9/D56). Full contract: `.planning/specs/ws3-user-friendliness/DESIGN.md` (L1–L11).
 
 The closeout is **two-tier** (WS-3R, D96): a concise CLI/GUI summary that links to a durable, self-contained,
-on-brand **HTML report** (`.kata/closeout.html`) with a Markdown source (`.kata/CLOSEOUT.md`), rendered by filling
-a committed template in-context. Carries the first **KataHarness logo** (`modules/closeout/resources/`). Per-host
+on-brand **HTML report** (`closeout.html` in the run record, `<common Git folder>/kata/runs/<run-id>/`) with a Markdown source
+(`.planning/specs/<run-id>/CLOSEOUT.md`, committed on the run's branch), rendered by filling a committed
+template in-context. Carries the first **KataHarness logo** (`modules/closeout/resources/`). Per-host
 native rendering of that report (hooks/statusline) is deferred adapter work (M8). WS-3 was field-exercised (n=1)
 by building this through the friendly loop.
 

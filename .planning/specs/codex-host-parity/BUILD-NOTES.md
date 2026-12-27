@@ -207,3 +207,25 @@ be told apart (AM-46).
   (`left`: by `integration` and `fingerprint`), and takes only a void fingerprint.
 - Confirmed readings: `codex-exec` is refused in a run begun without Codex workers; while the check is `failed`, `--retry` of a repair is allowed (L7).
 - Conductor correction: `restore-integration --fingerprint` compared a closed fingerprint, which T12 refuses. The tests now use T12's module, not a stand-in.
+
+## T21, protocol, validator pins and documentation
+- Status texts say "built, not yet verified". After the live acceptance runs (PLAN section 9) change them together with `STATUS` in `test_text_docs.py`. If the
+  run ends before that, "built" must still be true of every listed part.
+- T22 to T24: `protocol/state.md` §The run record and `protocol/handoff.md` §Where to find the handoff are the places to point to.
+- T23: `docs/DESIGN.md` names the new closeout places already; the closeout skill still writes to `.kata/`.
+- Confirmed: the dated history section "Multi-model layer" in `CONTEXT.md` stays as it is; claims in `AGENTS.md` and `README.md` that Kata works on Codex are gone.
+- Seen, not part of this run's plan: Claude Code's pre-compact hook looks only at `.planning/HANDOFF.md` in the current checkout, the session-start hook at the
+  newest run first. Named in the closeout report.
+- Conductor note: a merge command must stop on a failed test. One merge (T11) went through with a failing new test, because a pipe hid the exit code. Corrected
+  in the next commit, before anything was built on it.
+
+## T14 and T4 step 6, package installs
+- `op_install_packages(run, args)`: `args.task`, `args.approved` (None or text). Exit 3 with code `install-packages` or `package-scripts`; exit 1 with `failed`
+  and `output`; success gives `task, set, python, links, files, commit`.
+- The words of the answer are not interpreted. T22: the conductor passes `--approved` only for a yes, and repeats the call after each question.
+- T16: worktrees link from `packages.set`, or `<main>` when it is None. T17 (`close`): items of type `packages`, one per numbered folder; older sets stay until
+  `close`, because other worktrees may link to them. T20: `base_pythons(main, deps)`. T26: `packages.python` is the environment folder.
+- Known limits for the closeout report: no install with a real download was run; nothing on Windows (`npm.cmd`) or Linux; extras and other groups of `uv` are left
+  out; private indexes with a login are not supported; with several `uv` indexes an install can fail, because `uv` takes the first index that has a package, and
+  the weaker setting is not used on purpose. A worker without network cannot refresh a lockfile itself; the operator does that, or approves network for it.
+- Conductor addition: refused while a fingerprint is open (AM-55).
