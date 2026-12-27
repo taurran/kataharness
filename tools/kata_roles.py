@@ -20,6 +20,10 @@ resolve_roles(roles_block, confirmed_platforms, host_platform="claude", *, ancho
     Relative model tokens ("anchor", "anchor-1", "anchor-2") in a role's ``model``
     field are resolved via ``kata_models`` using *anchor* + *family*; unknown or
     absent context inherits by omission (model field omitted from the entry).
+    With ``host_platform="codex"`` every role stays on Codex and its model follows
+    ``codex_model``; an ignored setting is reported in the entry's ``modelNote``.
+codex_model(model) -> (model | None, note | None)
+    The model rule for a role on Codex. Raises ``ValueError`` for a Claude model.
 is_multimodal(resolved, host_platform="claude") -> bool
     True iff any role resolves to a platform other than the host.
 
@@ -37,7 +41,7 @@ ROLE_GROUPS = frozenset({
     "design-author", "plan-author",
 })
 
-# Roles that MUST run on the orchestrator's own host in v1 (DESIGN LD11 / MM-1):
+# Roles that MUST run on the conducting host, Claude Code or Codex (DESIGN LD11 / MM-1):
 # the orchestrator is the plan-guardian and the evaluator is the default-FAIL gate —
 # neither has a wired off-host dispatch path. config.md advertises `roles` as
 # "validated fail-closed at preflight"; this set is the code that makes the
@@ -82,6 +86,25 @@ def _resolve_relative_model_token(token: str, anchor: str, family: str) -> str |
         return None  # unrecognised token → inherit-on-doubt
 
 
+def codex_model(model: str | None) -> tuple[str | None, str | None]:
+    """The model to name to Codex and a note to report, for a role on Codex (codex-host-parity DESIGN L39).
+
+    Kata has no Codex ladder, so a relative token is ignored and reported. A Claude model is an error.
+    Any other name is passed on; Codex reports it if it is unknown.
+    """
+    name = (model or "").strip()
+    if not name:
+        return None, None
+    if name in _RELATIVE_MODEL_TOKENS:
+        return None, f"model setting {name!r} is ignored on Codex: the role runs on Codex's own model"
+    if _km.tier_token_of(name) or name.lower() in _km.FAMILY_LADDERS["anthropic"]:
+        raise ValueError(
+            f"kata_roles: {name!r} is a Claude model and cannot run on Codex. Name a Codex model or leave the "
+            f"model out. A relative setting such as 'anchor-1' must reach Codex as written, not resolved."
+        )
+    return name, None
+
+
 def resolve_roles(
     roles_block: dict | None,
     confirmed_platforms: list[str] | None = None,
@@ -114,9 +137,13 @@ def resolve_roles(
         platform = assign.get("platform") or host_platform
         if role in HOST_ONLY_ROLES and platform != host_platform:
             raise ValueError(
-                f"kata_roles: role {role!r} is host-only in v1 (DESIGN LD11) and cannot be "
-                f"routed to {platform!r}; it has no off-host dispatch path. Remove the override "
-                f"or run it on the host {host_platform!r}."
+                f"kata_roles: role {role!r} must run on the conducting host {host_platform!r} (DESIGN LD11) "
+                f"and cannot be routed to {platform!r}; it has no off-host dispatch path. Remove the override."
+            )
+        if host_platform == "codex" and platform != "codex":
+            raise ValueError(
+                f"kata_roles: role {role!r} cannot be routed to {platform!r}: when Codex conducts, "
+                f"only Codex workers are offered in this version. Remove the override."
             )
         if platform not in confirmed:
             raise ValueError(
@@ -124,7 +151,13 @@ def resolve_roles(
                 f"(confirmedPlatforms={sorted(confirmed - {host_platform})}); confirm it or run on the host"
             )
         entry = {"platform": platform}
-        if assign.get("model"):
+        if host_platform == "codex":
+            model, note = codex_model(assign.get("model"))
+            if model:
+                entry["model"] = model
+            if note:
+                entry["modelNote"] = note
+        elif assign.get("model"):
             model_val: str = assign["model"]
             if model_val in _RELATIVE_MODEL_TOKENS:
                 # Relative token: resolve via kata_models ladder (DESIGN D59).

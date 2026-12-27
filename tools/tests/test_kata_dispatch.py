@@ -7,12 +7,16 @@ test seam DESIGN §7 names. The real subprocess runner is gated on the CLI being
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import time
 from pathlib import Path
 
 import pytest
 
 import kata_dispatch as kd
 import kata_roles as kr
+import krun_env
 
 # BL-F01: build_brief now REQUIRES a plan_path and refuses to build against a plan that
 # is not frozen (kata_restore.assert_frozen). These two fixtures let every OTHER test in
@@ -93,6 +97,7 @@ def test_codex_command_write_sandbox():
     b = kd.build_brief("t2", "coder", "codex", model="m", objective="o", result_path="R", sandbox="write", plan_path=_FROZEN_PLAN)
     cmd = kd.codex_command(b, "/wt")
     assert cmd[cmd.index("--sandbox") + 1] == "workspace-write"
+    assert "do not write files" not in cmd[-1].casefold()
 
 
 def test_codex_command_has_skip_git_repo_check():
@@ -116,34 +121,226 @@ def test_codex_command_has_skip_git_repo_check():
     assert cmd[-1] == kd._brief_prompt(b, capture="emit")
 
 
+class _FakeProc:
+    """A process start that is recorded, not made. ``ends`` is an exit code or an exception."""
+
+    pid = 77
+
+    def __init__(self, ends, seen):
+        self.ends, self.seen = ends, seen
+
+    def __call__(self, cmd, **kwargs):
+        self.seen.update(kwargs, cmd=cmd)
+        kwargs["stdout"].write("ok")
+        kwargs["stderr"].write("warn: something")
+        return self
+
+    def wait(self, timeout=None):
+        self.seen["timeout"] = timeout
+        if isinstance(self.ends, BaseException):
+            raise self.ends
+        return self.ends
+
+
 def test_subprocess_runner_closes_stdin(tmp_path, monkeypatch):
     """_subprocess_runner must pass stdin=DEVNULL so codex never blocks reading stdin.
 
     codex exec reads instructions from an open stdin and blocks until timeout otherwise
-    (the live 120s-timeout finding). Capture the kwargs passed to subprocess.run.
+    (the live 120s-timeout finding). Capture the arguments of the process start.
     """
-    import subprocess
-
     captured = {}
-
-    class _Proc:
-        returncode = 0
-        stdout = "ok"
-        stderr = "warn: something"
-
-    def fake_run(cmd, **kwargs):
-        captured.update(kwargs)
-        return _Proc()
-
-    monkeypatch.setattr(kd.subprocess, "run", fake_run)
+    monkeypatch.setattr(kd.subprocess, "Popen", _FakeProc(0, captured))
     code, stdout, stderr, result_text = kd._subprocess_runner(["codex", "exec"], str(tmp_path), "RESULT.json", 600)
     assert captured.get("stdin") is subprocess.DEVNULL
     # existing behaviour preserved
-    assert captured.get("capture_output") is True
-    assert captured.get("text") is True
+    assert captured["cmd"] == ["codex", "exec"] and captured["cwd"] == str(tmp_path)
+    assert not captured.get("shell")
     assert captured.get("timeout") == 600
     # the 4-tuple contract: stderr is CARRIED, not discarded (dispatch-stderr-fix D1)
     assert (code, stdout, stderr, result_text) == (0, "ok", "warn: something", "")
+
+
+# ----- codex-host-parity L38: prompt, policy and process group -----
+def _codex_brief(sandbox="write", model=None, **more):
+    return kd.build_brief("t1", "coder", "codex", model=model, objective="o", result_path="RESULT.json",
+                          sandbox=sandbox, plan_path=_FROZEN_PLAN, **more)
+
+
+def _stand_in_codex(tmp_path, monkeypatch, body):
+    """A program named ``codex`` that comes first on PATH. The real one is never started."""
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    program = folder / "codex"
+    program.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+    program.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    return worktree
+
+
+def _gone(pid):
+    for _ in range(200):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.02)
+    return False
+
+
+_NO_POSIX = "Windows unverified"
+posix_only = pytest.mark.skipif(os.name == "nt", reason=_NO_POSIX)
+_GRANDCHILD = "sleep 60 & echo $! > pid; echo working; echo 'last words' >&2; "
+
+
+def test_a3_18_write_prompt_policy_and_group_stop(tmp_path, monkeypatch):
+    brief = _codex_brief(owned_files=["src/a.py", "src/b.py"])
+    prompt = kd._brief_prompt(brief)
+    assert kd.codex_command(brief, "/wt") == [
+        "codex", "exec", "--skip-git-repo-check", "--cd", "/wt", "--sandbox", "workspace-write",
+        "-c", 'approval_policy="never"', "-o", "RESULT.json", prompt,
+    ]
+    lines = prompt.split("\n")
+    assert "You may only modify: src/a.py, src/b.py" in lines
+    assert any(line.startswith("Do not commit.") for line in lines)
+    assert lines[-1] == "Emit that JSON object as your FINAL message; it is captured automatically."
+    assert "do not write files" not in prompt.casefold()
+
+    if os.name == "nt":
+        pytest.skip(_NO_POSIX)
+    worktree = _stand_in_codex(tmp_path, monkeypatch, _GRANDCHILD + "wait")
+    began = time.monotonic()
+    result = kd.dispatch(brief, str(worktree), timeout=1)
+    assert time.monotonic() - began < 20
+    assert result["status"] == "timeout" and result["payload"] == {"stderr": "last words\n"}
+    assert _gone(int((worktree / "pid").read_text()))
+
+
+@posix_only
+def test_a3_18_failed_worker_leaves_no_grandchild_and_is_not_waited_for(tmp_path, monkeypatch):
+    """The grandchild holds the worker's output open; the failure is still seen at once, as a failure."""
+    worktree = _stand_in_codex(tmp_path, monkeypatch, _GRANDCHILD + "exit 3")
+    began = time.monotonic()
+    result = kd.dispatch(_codex_brief(), str(worktree), timeout=40)
+    assert time.monotonic() - began < 20
+    assert result["status"] == "failed" and result["raw"] == "working\n"
+    assert result["payload"] == {"error": "worker exited 3", "stderr": "last words\n"}
+    assert _gone(int((worktree / "pid").read_text()))
+
+
+@posix_only
+def test_a3_18_worker_that_succeeds_returns_its_result(tmp_path, monkeypatch):
+    """The whole chain with a stand-in program that writes to the path after ``-o``."""
+    body = 'while [ "$1" != "-o" ]; do shift; done; printf \'{"done": true}\' > "$2"; echo ready; printf \'\\377\''
+    worktree = _stand_in_codex(tmp_path, monkeypatch, body)
+    result = kd.dispatch(_codex_brief(), str(worktree), timeout=40)
+    assert result["status"] == "completed" and result["payload"] == {"done": True}
+    assert result["raw"] == "ready\n\ufffd"  # a byte that is not text does not lose the result
+    assert "modelNote" not in result
+
+
+def test_a3_18_group_is_stopped_on_timeout_failure_and_interruption_only(tmp_path, monkeypatch):
+    stopped = []
+    monkeypatch.setattr(kd, "stop_group", lambda proc, os_name: stopped.append((proc.pid, os_name)))
+
+    def run(ends):
+        monkeypatch.setattr(kd.subprocess, "Popen", _FakeProc(ends, {}))
+        return kd._subprocess_runner(["codex"], str(tmp_path), "R", 5)
+
+    assert run(0)[0] == 0 and stopped == []
+    assert run(3)[:3] == (3, "ok", "warn: something") and stopped == [(77, os.name)]
+    with pytest.raises(subprocess.TimeoutExpired) as late:
+        run(subprocess.TimeoutExpired(["codex"], 5))
+    assert (late.value.output, late.value.stderr) == ("ok", "warn: something") and len(stopped) == 2
+    with pytest.raises(KeyboardInterrupt):  # Ctrl-C no longer reaches a worker in its own group
+        run(KeyboardInterrupt())
+    assert len(stopped) == 3
+
+
+def test_a3_18_windows_start_and_stop_commands(tmp_path, monkeypatch):
+    started, calls = {}, []
+    monkeypatch.setattr(kd.subprocess, "Popen", _FakeProc(1, started))
+    monkeypatch.setattr(krun_env.subprocess, "run", lambda argv, **more: calls.append(argv))
+    assert kd._subprocess_runner(["codex"], str(tmp_path), "R", 5, os_name="nt")[0] == 1
+    assert started["creationflags"] == 0x200 and "start_new_session" not in started
+    (argv,) = calls
+    assert argv[0].lower().endswith(r"\system32\taskkill.exe") and argv[1:] == ["/T", "/F", "/PID", "77"]
+    started.clear()
+    monkeypatch.setattr(kd, "stop_group", lambda proc, os_name: None)
+    kd._subprocess_runner(["codex"], str(tmp_path), "R", 5, os_name="posix")
+    assert started["start_new_session"] is True and "creationflags" not in started
+
+
+def test_a3_18_read_only_brief_keeps_its_sentence_and_gets_the_policy():
+    brief = _codex_brief(sandbox="read-only", model="gpt-5-codex")
+    cmd = kd.codex_command(brief, "/wt")
+    assert cmd[5:12] == ["--sandbox", "read-only", "-c", 'approval_policy="never"', "--model", "gpt-5-codex", "-o"]
+    assert cmd[-1].endswith(
+        "\nEmit that JSON object as your FINAL message — it is captured automatically; do not write files."
+    )
+    assert "commit" not in cmd[-1] and "You may only modify" not in cmd[-1]
+
+
+def test_a3_18_write_brief_without_a_file_list_still_names_the_limit():
+    assert "You may only modify the files that the objective names." in kd._brief_prompt(_codex_brief()).split("\n")
+
+
+def test_kiro_prompt_is_the_same_for_both_sandboxes():
+    """L38 changes Codex workers only."""
+    prompts = {
+        kd._brief_prompt(_codex_brief(sandbox=sandbox), capture="write") for sandbox in ("write", "read-only")
+    }
+    (prompt,) = prompts
+    assert "commit" not in prompt and prompt.endswith("Write that JSON object to the file `RESULT.json`.")
+
+
+# ----- codex-host-parity L39: models on Codex -----
+@pytest.mark.parametrize("model", [None, "", "  "])
+def test_l39_no_model_means_no_model_option(model):
+    cmd = kd.codex_command(_codex_brief(model=model), "/wt")
+    assert "--model" not in cmd and None not in cmd and "" not in cmd
+
+
+@pytest.mark.parametrize("token", ["anchor", "anchor-1", "anchor-2"])
+def test_l39_relative_setting_is_ignored_and_reported(token):
+    seen = []
+
+    def runner(cmd, cwd, result_path, timeout):
+        seen.extend(cmd)
+        return 0, "ok", "", json.dumps({"done": True})
+    result = kd.dispatch(_codex_brief(model=token), "/wt", runner=runner)
+    assert "--model" not in seen and token not in seen
+    assert result["status"] == "completed" and result["model"] is None
+    assert token in result["modelNote"] and "ignored" in result["modelNote"]
+
+
+def test_l39_the_note_also_survives_a_failed_worker():
+    result = kd.dispatch(_codex_brief(model="anchor-1"), "/wt", runner=_stub_runner({}, exit_code=2))
+    assert result["status"] == "failed" and "anchor-1" in result["modelNote"]
+
+
+@pytest.mark.parametrize("model", ["claude-opus-5", "us.anthropic.claude-opus-4-1-20250805", "opus", " Sonnet "])
+def test_l39_claude_model_on_codex_is_an_error_and_starts_nothing(model):
+    def runner(*args):
+        raise AssertionError("started")
+    with pytest.raises(ValueError, match="Claude model"):
+        kd.dispatch(_codex_brief(model=model), "/wt", runner=runner)
+
+
+@pytest.mark.parametrize("model", ["gpt-5-codex", "some-future-name"])
+def test_l39_any_other_name_is_passed_on(model):
+    cmd = kd.codex_command(_codex_brief(model=model), "/wt")
+    assert cmd[cmd.index("--model") + 1] == model
+    result = kd.dispatch(_codex_brief(model=model), "/wt", runner=_stub_runner({"done": True}))
+    assert result["model"] == model and "modelNote" not in result
+
+
+def test_l39_the_rule_is_for_codex_only():
+    brief = kd.build_brief("t", "researcher", "kiro", model="anchor-1", objective="o", result_path="R",
+                           plan_path=_FROZEN_PLAN)
+    result = kd.dispatch(brief, "/wt", runner=_stub_runner({"claim": "x", "source": "s"}))
+    assert result["model"] == "anchor-1" and "modelNote" not in result
 
 
 # ----- N3 normalize / build_result -----
@@ -294,7 +491,7 @@ def test_brief_prompt_conveys_inputs_and_ownership():
                        inputs=["a.py"], owned_files=["b.py"], sandbox="write", plan_path=_FROZEN_PLAN)
     prompt = kd._brief_prompt(b)
     assert "a.py" in prompt and "b.py" in prompt
-    assert "do not write files" in prompt.casefold()
+    assert "do not write files" not in prompt.casefold()
 
 
 # ----- Slice C: kiro dispatch adapter (MAJOR-1 + kiro_command) -----

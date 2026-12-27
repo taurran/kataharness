@@ -29,11 +29,14 @@ build_result(task_id, role, platform, model, status, payload, raw="") -> dict   
 from __future__ import annotations
 
 import json
+import os
 import subprocess  # noqa: S404 — used only by the default real runner; tests inject a stub
+import tempfile
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from kata_restore import assert_frozen
-from kata_roles import ROLE_GROUPS
+from kata_roles import ROLE_GROUPS, codex_model
+from krun_env import group_kwargs, stop_group
 
 _SANDBOX = frozenset({"read-only", "write"})
 _STATUS = frozenset({"completed", "failed", "timeout", "fallback"})
@@ -45,7 +48,7 @@ def build_brief(
     role: str,
     platform: str,
     *,
-    model: str,
+    model: str | None,
     objective: str,
     result_path: str,
     plan_path: str | Path,
@@ -104,6 +107,8 @@ def _brief_prompt(brief: dict, capture: str = "emit") -> str:
 
     ``capture="emit"`` (codex/default): the result is captured by the adapter's ``-o`` flag from
     the worker's FINAL message — the worker emits and does NOT write the result file itself.
+    A ``write`` brief also says which files may be changed and that the worker must not commit;
+    only a read-only brief says "do not write files" (codex-host-parity DESIGN L38).
     ``capture="write"`` (kiro): kiro has no ``-o`` capture (DESIGN §4 N2); the prompt instructs
     the worker to write the result JSON to ``resultPath`` directly.  ``_subprocess_runner`` reads
     ``resultPath`` after the run in both cases, so both paths converge at the same read point.
@@ -112,12 +117,19 @@ def _brief_prompt(brief: dict, capture: str = "emit") -> str:
     if brief.get("inputs"):
         parts.append("Inputs: " + ", ".join(brief["inputs"]))
     owned = brief.get("boundaries", {}).get("ownedFiles") or []
+    writes = capture == "emit" and brief.get("boundaries", {}).get("sandbox") == "write"
     if owned:
         parts.append("You may only modify: " + ", ".join(owned))
+    elif writes:
+        parts.append("You may only modify the files that the objective names.")
+    if writes:
+        parts.append("Do not commit. The conductor checks and commits your work.")
     parts.append(f"Acceptance: {brief['acceptanceCriteria']}")
     parts.append(f"Output contract: a single JSON object for role '{brief['role']}' ({brief['outputContract']}).")
     if capture == "write":
         parts.append(f"Write that JSON object to the file `{brief['resultPath']}`.")
+    elif writes:
+        parts.append("Emit that JSON object as your FINAL message; it is captured automatically.")
     else:
         parts.append("Emit that JSON object as your FINAL message — it is captured automatically; do not write files.")
     return "\n".join(parts)
@@ -131,14 +143,20 @@ def codex_command(brief: dict, worktree: str) -> list[str]:
     the prompt instructs the worker to emit JSON for its role. (A real per-role JSON-Schema
     file could later be passed to ``--output-schema`` for hard constraint — NOT the result
     path itself; passing the output path as the schema was a latent bug, fixed here.)
+
+    The approval policy is ``never``: nobody answers a headless worker, so a request to leave the
+    sandbox is refused (codex-host-parity DESIGN L38). ``--model`` follows ``kata_roles.codex_model``
+    (L39): a Claude model raises ``ValueError``; ``dispatch`` reports an ignored relative setting.
     """
+    model, _ = codex_model(brief["model"])
     sandbox = "workspace-write" if brief["boundaries"]["sandbox"] == "write" else "read-only"
     return [
         "codex", "exec",
         "--skip-git-repo-check",
         "--cd", str(worktree),
         "--sandbox", sandbox,
-        "--model", brief["model"],
+        "-c", 'approval_policy="never"',
+        *(["--model", model] if model else []),
         "-o", brief["resultPath"],
         _brief_prompt(brief, capture="emit"),
     ]
@@ -208,12 +226,38 @@ def _stderr_tail(stderr) -> str:
     return stderr
 
 
-def _subprocess_runner(cmd: list[str], cwd: str, result_path: str, timeout: int):
-    """Default real runner: shell out, then read the worker's result file. Gated on the CLI existing."""
+def _captured(stream) -> str:
+    """Everything the worker wrote to one of its output files so far."""
+    stream.seek(0)
+    return stream.read()
+
+
+def _subprocess_runner(cmd: list[str], cwd: str, result_path: str, timeout: int, *, os_name: str = os.name):
+    """Default real runner: shell out, then read the worker's result file. Gated on the CLI existing.
+
+    The worker gets its own process group. On timeout, a non-zero exit or an interruption the whole
+    group is stopped (codex-host-parity DESIGN L38); ``TimeoutExpired`` carries the captured text. Output goes
+    to files, not pipes: a program that the worker left behind would hold a pipe open and hide the failure
+    until the timeout.
+    """
     rp = _safe_result_path(result_path, cwd)
-    proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)  # noqa: S603
+    text = {"mode": "w+", "encoding": "utf-8", "errors": "replace"}
+    with tempfile.TemporaryFile(**text) as out, tempfile.TemporaryFile(**text) as err:
+        proc = subprocess.Popen(  # noqa: S603
+            cmd, cwd=cwd, stdin=subprocess.DEVNULL, stdout=out, stderr=err, **group_kwargs(os_name),
+        )
+        try:
+            code = proc.wait(timeout=timeout)
+        except BaseException as exc:
+            stop_group(proc, os_name)
+            if isinstance(exc, subprocess.TimeoutExpired):
+                exc.output, exc.stderr = _captured(out), _captured(err)
+            raise
+        if code != 0:
+            stop_group(proc, os_name)
+        stdout, stderr = _captured(out), _captured(err)
     result_text = rp.read_text(encoding="utf-8") if rp.exists() else ""
-    return proc.returncode, proc.stdout, proc.stderr, result_text
+    return code, stdout, stderr, result_text
 
 
 def dispatch(brief: dict, worktree: str, runner=None, timeout: int = 600) -> dict:
@@ -224,6 +268,9 @@ def dispatch(brief: dict, worktree: str, runner=None, timeout: int = 600) -> dic
     carried — tail-capped via ``_stderr_tail`` — into the payload of every FAILURE envelope
     (exit≠0 / timeout / unparseable result) so the provider error signal survives dispatch;
     the ``completed`` envelope is byte-unchanged and ``raw`` keeps stdout-only semantics.
+
+    On Codex a relative model setting (``anchor-1``) is ignored: ``model`` is then ``None`` and the extra
+    key ``modelNote`` says why. A Claude model raises ``ValueError`` before anything starts (L39).
     """
     platform = brief["platform"]
     builder = _COMMAND_BUILDERS.get(platform)
@@ -234,6 +281,10 @@ def dispatch(brief: dict, worktree: str, runner=None, timeout: int = 600) -> dic
             brief["taskId"], brief["role"], platform, brief.get("model"), "failed",
             {"error": f"no dispatch adapter for platform {platform!r}"}, raw="",
         )
+    if platform == "codex":
+        model, note = codex_model(brief["model"])
+        if note:
+            return {**dispatch({**brief, "model": model}, worktree, runner, timeout), "modelNote": note}
     cmd = builder(brief, worktree)
     runner = runner or _subprocess_runner
 
