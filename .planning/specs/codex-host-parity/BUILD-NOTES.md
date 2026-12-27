@@ -49,3 +49,12 @@ Facts from finished tasks that later tasks need. The conductor keeps this file. 
   `--probe` prints the same shape.
 - LFS: `vet_settings` refuses configured LFS filters without a `git-lfs` program, also when the project uses no LFS (L31). T20 and T24 explain it.
 - `scan_nested` finds a nested `.git`, not an entry of mode `160000` that is already staged. T19 checks that.
+
+## T9, Codex workers from Claude Code
+- T22: pass a Codex role's model to `build_brief` as `kata.config` states it, not as `resolve_roles` returns it. For a Claude host `resolve_roles`
+  still turns `anchor-1` into a Claude model id (BC-12), and Codex refuses that. The line references to `kata_dispatch.py` in the skill moved.
+- `dispatch` raises `ValueError` for a Claude model before anything starts. An ignored setting is reported as `modelNote`.
+- When Codex conducts, `resolve_roles` applies the same model rule and refuses every role on another platform.
+- A program left behind by a worker that succeeded is not stopped (L38). `stop-check` (T11) has to find it.
+- T21: the `roles` row of `protocol/config.md` should name `modelNote`, the refusals and the Claude model error. The `_subprocess_runner` row of
+  `protocol/exec-safety.md` is still true; closed input, group stop and approval policy `never` can be added.
