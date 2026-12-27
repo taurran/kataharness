@@ -1,0 +1,16 @@
+{
+  "failing": {
+    "RESULT.json": "{\n  \"gateName\": \"smoke\",\n  \"command\": \"uv run pytest -q\",\n  \"exitCode\": 1,\n  \"passed\": 40,\n  \"failed\": 2,\n  \"skipped\": 1,\n  \"stdoutTail\": \"FAILED tests/test_a.py::test_x - assert 1 == 2\\n40 passed, 2 failed, 1 skipped in 3.14s\",\n  \"baselineSha\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n  \"resultSha\": \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\n  \"utc\": \"2026-01-02T03:04:05+00:00\",\n  \"parsedCounts\": true\n}",
+    "footprint.json": "{\n  \"footprint\": [\n    \"tools/\"\n  ],\n  \"changed\": [\n    \"tools/a.py\",\n    \"docs/outside.md\"\n  ],\n  \"inFootprint\": [\n    \"tools/a.py\"\n  ],\n  \"outOfFootprint\": [\n    \"docs/outside.md\"\n  ],\n  \"withinFootprint\": false,\n  \"diffstat\": \" tools/a.py | 2 +-\\n\",\n  \"codeBearing\": true\n}",
+    "mutation.json": "{\n  \"records\": [\n    {\n      \"testWentRed\": true,\n      \"nonVacuous\": true\n    },\n    {\n      \"testWentRed\": false,\n      \"nonVacuous\": false\n    }\n  ],\n  \"allNonVacuous\": false\n}"
+  },
+  "no-counts": {
+    "RESULT.json": "{\n  \"gateName\": \"smoke\",\n  \"command\": \"uv run pytest -q\",\n  \"exitCode\": 0,\n  \"passed\": 0,\n  \"failed\": 0,\n  \"skipped\": 0,\n  \"stdoutTail\": \"build finished, caf\\u00e9\",\n  \"baselineSha\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n  \"resultSha\": \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\n  \"utc\": \"2026-01-02T03:04:05+00:00\",\n  \"parsedCounts\": false\n}",
+    "footprint.json": "{\n  \"footprint\": [\n    \"tools/\"\n  ],\n  \"changed\": [],\n  \"inFootprint\": [],\n  \"outOfFootprint\": [],\n  \"withinFootprint\": true,\n  \"diffstat\": \" tools/a.py | 2 +-\\n\",\n  \"codeBearing\": false\n}"
+  },
+  "passing": {
+    "RESULT.json": "{\n  \"gateName\": \"smoke\",\n  \"command\": \"uv run pytest -q\",\n  \"exitCode\": 0,\n  \"passed\": 72,\n  \"failed\": 0,\n  \"skipped\": 0,\n  \"stdoutTail\": \"72 passed in 0.53s\",\n  \"baselineSha\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n  \"resultSha\": \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\n  \"utc\": \"2026-01-02T03:04:05+00:00\",\n  \"parsedCounts\": true\n}",
+    "footprint.json": "{\n  \"footprint\": [\n    \"tools/\"\n  ],\n  \"changed\": [\n    \"tools/a.py\"\n  ],\n  \"inFootprint\": [\n    \"tools/a.py\"\n  ],\n  \"outOfFootprint\": [],\n  \"withinFootprint\": true,\n  \"diffstat\": \" tools/a.py | 2 +-\\n\",\n  \"codeBearing\": true\n}",
+    "mutation.json": "{\n  \"records\": [],\n  \"allNonVacuous\": true\n}"
+  }
+}

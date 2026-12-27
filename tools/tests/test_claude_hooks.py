@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -153,6 +154,69 @@ class TestSessionStartSubprocess:
         cp = _run(SESSIONSTART, "")
         assert cp.returncode == 0
         assert cp.stdout.strip() == ""
+
+
+# --------------------------------------------------------------------------- #
+# kata-sessionstart.py — the handoff of a run (DESIGN L17)
+# --------------------------------------------------------------------------- #
+class TestSessionStartRunHandoff:
+    RUN = "20260101-a-0001"
+    BRANCH = f"kata/{RUN}/integration"
+
+    def _git(self, repo: Path, *args: str) -> None:
+        subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+
+    def _repo(self, tmp_path: Path) -> tuple[Path, Path]:
+        """A project with a run whose integration worktree holds a handoff."""
+        repo = tmp_path.resolve() / "project"
+        subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
+        self._git(repo, "config", "user.name", "t")
+        self._git(repo, "config", "user.email", "t@example.invalid")
+        self._git(repo, "commit", "--allow-empty", "-m", "init")
+        worktree = repo.parent / "wt"
+        self._git(repo, "worktree", "add", "-b", self.BRANCH, str(worktree), "main")
+        _mk_handoff(worktree)
+        self._git(worktree, "add", ".")
+        self._git(worktree, "commit", "-m", "handoff")
+        record = repo / ".git" / "kata" / "runs" / self.RUN / "record.json"
+        record.parent.mkdir(parents=True)
+        record.write_text(json.dumps({
+            "sessions": [{"id": "s", "from": "2026-01-01T00:00:00+00:00"}],
+            "integration": {"branch": self.BRANCH, "path": str(worktree)},
+        }), encoding="utf-8")
+        return repo, worktree
+
+    def _context(self, cwd: Path, script: Path = SESSIONSTART) -> str:
+        cp = _run(script, json.dumps({"source": "compact", "cwd": str(cwd)}))
+        assert cp.returncode == 0
+        return json.loads(cp.stdout)["hookSpecificOutput"]["additionalContext"]
+
+    def test_l17_names_the_handoff_in_the_integration_worktree(self, tmp_path: Path) -> None:
+        repo, worktree = self._repo(tmp_path)
+        ctx = self._context(repo)
+        assert f"`{worktree / '.planning' / 'HANDOFF.md'}`" in ctx
+        assert "staleness" in ctx and "kata-orient" in ctx
+        assert "git show" not in ctx
+
+    def test_l17_names_the_branch_and_how_to_read_it(self, tmp_path: Path) -> None:
+        repo, worktree = self._repo(tmp_path)
+        self._git(repo, "worktree", "remove", str(worktree))
+        assert f"`git show {self.BRANCH}:.planning/HANDOFF.md`" in self._context(repo)
+
+    def test_l17_the_hook_prints_a_path_and_never_content(self, tmp_path: Path) -> None:
+        repo, worktree = self._repo(tmp_path)
+        (worktree / ".planning" / "HANDOFF.md").write_text("SECRET-TEXT", encoding="utf-8")
+        assert "SECRET-TEXT" not in self._context(repo)
+
+    def test_bc_14_a_broken_lookup_falls_back_to_todays_output(self, tmp_path: Path) -> None:
+        """Without the lookup module the hook still re-anchors on the session's own handoff."""
+        repo, _ = self._repo(tmp_path)
+        _mk_handoff(repo)
+        alone = tmp_path / "home" / "adapters" / "claude" / "hooks" / SESSIONSTART.name
+        alone.parent.mkdir(parents=True)
+        shutil.copy2(SESSIONSTART, alone)
+        expected = _load(SESSIONSTART, "kata_sessionstart_bc")._build_context(handoff_exists=True)
+        assert self._context(repo, alone) == expected
 
 
 # --------------------------------------------------------------------------- #
