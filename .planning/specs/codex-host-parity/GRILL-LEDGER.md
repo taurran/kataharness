@@ -738,3 +738,20 @@ Operator, 2026-12-27: "Freeze with Vitest. Freeze, download Vitest and TypeScrip
 This covers the goals, decisions, run settings and local commits on this branch. It does not cover pushing or a pull request.
 The packages went into a throwaway project outside this repository, with checksums enforced and package scripts off:
 Vitest 5.1.2, TypeScript 7.1.2 and what they need, 38 packages.
+
+## Notes after the freeze
+- **D34, place of approved package sets (conductor correction, not an operator decision).** The edge notes of D34 name
+  `.kata/packages/<run-id>/`. The plan review showed that files inside the project can take over an install that runs below it.
+  The sets now go to a folder of the run outside this project, and closeout still removes them (DESIGN section 13, AM-22 and AM-33).
+  The decision itself is unchanged: links instead of installs, approval first, frozen lockfile, scripts off.
+- **D20, where settings are read (conductor correction).** D20 says `INTENT.md` and `kata.config` are read from the main checkout.
+  `begin` copies them from there, and the command then reads only that copy, because a worker can edit the live files (AM-18).
+- **D35, Windows (conductor reading).** D35 keeps the lock while something may still be running. Where Kata cannot check that, as on
+  Windows, it asks the operator, uses the quoted answer and records it as not verified (L6).
+- **D6, leftover files (conductor reading).** D6 says such files must be "ignored or declared". Declaring one means a line in the
+  repository's local exclude file, because a file that Git still lists would block commits and the removal of worktrees (AM-36).
+- **D40, condition met.** The plan review checked D5, D6, D27, D34, D35, D38 and D39 by name. After three rounds of corrections
+  (DESIGN section 13, AM-1 to AM-42) all seven pass. Kata's normal rule for ending a design review was not used.
+- **D34, open question to the operator.** Package installs had a finding in each round, and pnpm and yarn cannot be tested here. The
+  operator was asked whether Kata should install with npm and uv only, never install, or keep all four. Until the answer, the
+  install code (T4 step 6 and T14) is not started.
