@@ -179,3 +179,15 @@ be told apart (AM-46).
 - Confirmed readings: D6 decides A6.6 (a clean merge alone matches); a lockfile or plan changed in the integration worktree counts as an input too.
 - Known limits for the closeout report: ignored lockfiles are not covered; `.git` contents of nested repositories are not hashed; not run on Linux or Windows.
 - Conductor correction: `krun_env.is_rebuildable` and `source_folders` no longer fail on a folder that cannot be read.
+
+## T18, installer and bootstraps
+- Codex is installed by the command line only (`main`, with `--git-sha` and `--set-source` from the scripts). `install("codex")` as a library call returns
+  `ok: False` and names the command. Codex result keys: `set`, `commands`, `findings` (`{path, kind}`). Exit 5 also means changed or foreign Codex skills.
+- Codex uninstall refuses while Kata's Codex hooks still use the copy, and names the command that removes them.
+- `--host-dir H` stands for the home folder on Codex: skills in `H/.agents/skills`, hooks in `H/.codex/hooks.json`.
+- Claude Code through the scripts also gets a copy, for `krun` only. A new clone has no `tools/.venv`: the skills are installed, and the last note says that
+  worktrees cannot be created until `uv sync --frozen --project "<home>/tools"` and the named install command were run.
+- T21: `docs/SETUP.md` still calls Codex best-effort and names `~/.codex/skills/`. It must also describe the new-clone case above.
+- Confirmed readings: a stopped install puts `current.json` back; a plain engine call for Claude says nothing about `krun`, because a golden test pins that output.
+- Not run: the `.ps1` files (compared as text only), and the scripts' fallback to `python3` or `python` without `uv`. Not tested: Kiro installed into the same
+  `.agents/skills` folder after Codex, which would point the links at the checkout again.
