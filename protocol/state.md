@@ -34,7 +34,7 @@ kept separate from durable Obsidian docs ([[STANDARDS]] §5).
 
 ## Sprint progression — three tiers (sprint-cadence D81, GB5; git is the source of truth)
 For an incremental run (`delivery.shape == "incremental"`), progression lives in **three tiers** with strictly
-separated authority — **git is authoritative; the live cache is disposable**:
+separated authority — **git is authoritative; the live cache in `.kata/state.json` is disposable, but the `.kata/` folder is not**:
 
 | Tier | Holds | Lives in | Lifecycle |
 |---|---|---|---|
@@ -48,7 +48,8 @@ separated authority — **git is authoritative; the live cache is disposable**:
   git-committed tier-2 trail — **current sprint = which per-sprint reports exist + are gated**;
   `boundary: dirty` (mid-sprint, uncommitted work) ⇒ resume the sprint; `boundary: gated` (sprint gate green,
   awaiting the boundary) ⇒ course-correct. **If the cache corrupts, throw it away and rebuild** — losing
-  `.kata/` loses nothing durable.
+  `.kata/state.json` loses nothing durable. Never delete the `.kata/` folder for this: it can hold unfinished
+  work, such as task worktrees (*The run record* below).
 - **Single-writer still holds (L3):** only the orchestrator writes `.kata/state.json`; `kata-readiness` computes
   the rebuilt state and hands it back, it does not write (T6).
 - **Thrash counts (fix-loop-hardening, L2/L4) are NOT here.** The per-area and run-level fix-cycle counts from
@@ -59,3 +60,20 @@ separated authority — **git is authoritative; the live cache is disposable**:
   `DECISION` TYPE already exists — this is the per-fix-cycle cadence, not a new TYPE). A confirmation-pass
   regression counts against the budget; a later-invalidated PASS does **not** zero the count. *(Do not add a
   `state.json` field or a new board TYPE for these counts — that would contradict L2/L4.)*
+
+## The run record (codex-host-parity L5, L7, L19)
+`.kata/state.json` is not the only account of a run. A run whose local Git work goes through the Kata command, `krun`,
+also has a **run record**: `<common>/kata/runs/<run-id>/record.json`. `<common>` is the repository's common Git folder
+(`git rev-parse --git-common-dir`), which all worktrees share. So the record lies outside every worktree and outside `.kata/`.
+
+- **Holds** what the run created, checked and committed: host and sessions, starting point, integration branch and
+  worktree, each task's state and attempts, check results, questions with their answers, and the operator's choices.
+- **Single writer.** Only `krun` writes it (`tools/krun_record.py`), when the conductor calls it. Workers and evaluators
+  never edit it.
+- **Git wins** when Git and the record disagree. `.kata/state.json` never overrides either of them.
+- **Task states in the record** are its own set, not the vocabulary above: `not-started`, `running`, `parked`,
+  `unverified`, `verified-uncommitted`, `committed`, `merged-check-pending`, `merged-check-failed`, `merged-and-checked`.
+- **`.kata/` can hold unfinished work.** Task worktrees lie in `.kata/worktrees/<run-id>/` unless the conductor chose
+  another place, and a stopped or parked attempt can hold files that exist nowhere else. Never delete `.kata/` or a
+  worktree by hand, and never run `git worktree prune`. `krun sweep` and `krun close` remove what is merged and checked,
+  keep the rest and say why.

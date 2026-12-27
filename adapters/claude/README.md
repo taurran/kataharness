@@ -15,7 +15,8 @@ Claude Code adapter features:
    `refs/kata/trail` before context compaction, closing Gap 1 of restore-hardening;
    additively surfaces `.planning/HANDOFF.md` freshness (CA-L17).
 4. **SessionStart(compact) hook** — re-anchors a post-compaction / respawned session
-   on the newest `.planning/HANDOFF.md` (CA-L18).
+   on the newest handoff (CA-L18): the one in the newest run's integration worktree, else on that run's
+   branch, else `.planning/HANDOFF.md` (protocol/handoff.md §Where to find the handoff).
 5. **UserPromptSubmit gauge-check hook** — mechanizes the conductor's 0.70
    context-gauge check on every user turn (CG-L1/D152); kata-scope-gated, deduped,
    structurally never-exit-2. Deployed (with the other hooks) via
@@ -124,9 +125,9 @@ tool, or a timed external cron).  Surface the finding and add a note to
 `adapters/claude/hooks/kata-sessionstart.py` fires when Claude Code starts a session
 from a **compaction** or **resume** boundary (`source` is `compact` or `resume`). It
 emits `hookSpecificOutput.additionalContext` (CA-L18) — a re-anchor instruction pointing
-the fresh session at the newest `.planning/HANDOFF.md`, telling it to apply the handoff
+the fresh session at the newest handoff (the newest run's, else `.planning/HANDOFF.md`), telling it to apply the handoff
 **staleness rule** (protocol/handoff.md) and rebuild via the kata-orient 3-tier load. When
-no `HANDOFF.md` exists, the injected context says so and points at a kata-orient full
+no handoff exists, the injected context says so and points at a kata-orient full
 rebuild. It is fail-soft (any exception ⇒ silent exit 0) and never blocks.
 
 ### Hook installation

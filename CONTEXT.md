@@ -820,7 +820,7 @@ EXISTING STEERING Active-directives grammar, parsed by `kata_quota.parse_kill_sw
 `kata_steer` reader output (`kata_steer` unchanged). A malformed use surfaces loudly, never vanishes.
 _Avoid_: per-subsystem bare verbs (`ADVISOR_OFF`); a new steering file.
 
-## Codex host parity (spec `codex-host-parity`, 2026-12-27; designed, NOT BUILT)
+## Codex host parity (spec `codex-host-parity`, 2026-12-27; built, not yet verified on any Codex surface)
 **Surface**:
 Where a Codex session runs: the **Codex CLI** (interactive and `exec`) or the **Codex app**. Each is verified
 separately. _Avoid_: platform (that is `target.platform`); "Codex works" without naming the surface.
