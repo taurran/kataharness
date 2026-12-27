@@ -191,3 +191,19 @@ be told apart (AM-46).
 - Confirmed readings: a stopped install puts `current.json` back; a plain engine call for Claude says nothing about `krun`, because a golden test pins that output.
 - Not run: the `.ps1` files (compared as text only), and the scripts' fallback to `python3` or `python` without `uv`. Not tested: Kiro installed into the same
   `.agents/skills` folder after Codex, which would point the links at the checkout again.
+
+## T11, worktrees, starting, stopping, merging
+- `create_integration(run, *, worktree_root=None)` (T20). Task worktrees are made beside the integration worktree. If undoing a failed one cannot delete the
+  folder, the folder stays and is only reported.
+- **T17, after a crash.** Start: the attempt is `running` before anything is made; settle it with `stop-check`, then `--retry`, which gets a free name. Merge: at
+  `merge-started` and `merge-made` the record is unchanged; use `abort_merge(run)`, or `record_merge(run, task, commit)` and `save`. `create_integration`:
+  `integration.path` stays set and the items stay `planned`.
+- **T17, removing.** `remove(run, item) -> Removal(removed, why, size, undeclared)` hands throwaway items to `remove_throwaway`. Kept items keep their state, so
+  sweep marks them `kept`. "an earlier removal deleted only a part of it" is the case that sweep finishes (L19). `undeclared` goes to the closeout report (L20).
+- Kata's own files (`.kata/**` without `uv-cache` and `copies`, an untracked `kata.graph.json`) go to `<run>/diffs/worktree-<item id>/` before a removal.
+- **T16, T26.** `throwaway(run, name, commit)` is a context manager and saves the record. When it cannot delete the folder it does not raise; the item stays
+  `removing` and the next call is refused with `throwaway-exists`.
+- **T20.** `task-start` returns `commit: None` and `files: []`. `stop-check` exits 1 when unconfirmed. `restore-integration` exits 1 when something still differs
+  (`left`: by `integration` and `fingerprint`), and takes only a void fingerprint.
+- Confirmed readings: `codex-exec` is refused in a run begun without Codex workers; while the check is `failed`, `--retry` of a repair is allowed (L7).
+- Conductor correction: `restore-integration --fingerprint` compared a closed fingerprint, which T12 refuses. The tests now use T12's module, not a stand-in.
