@@ -556,6 +556,7 @@ def accept_inputs(run: Run, shown: str | None) -> None:
 
     Each old copy stays in ``inputs/`` as ``<name>.before-<n>``. The recorded hashes follow: ``plan.sha256``, and the inputs in
     ``main.files``. A ``kata.config`` or plan that cannot be used is refused. Tasks and checks still read the plan from its commit.
+    Before the freeze commit an accepted plan or ``kata.config`` needs ``start-checks`` again.
     """
     now = _main_now(run)
     changes = _input_changes(run, _main_changes(run, now)[0])
@@ -586,6 +587,8 @@ def accept_inputs(run: Run, shown: str | None) -> None:
             files[name] = now.files[name]
         else:
             files.pop(name, None)
+    if not plan["commit"] and fresh.keys() & {CONFIG_INPUT, PLAN_INPUT}:
+        run.record["startingCheck"]["done"] = False  # start-checks has not looked at these versions
     run.save()  # first, so that after a crash the difference is still there and can be accepted again
     for copy, data in fresh.items():
         if data is None:

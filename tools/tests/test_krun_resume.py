@@ -737,6 +737,7 @@ def test_a4_5_the_steps_of_the_run_itself(tmp_path):
     assert "krun commit --kind freeze" in status(kit).data["next"][0] and status(kit).data["tasks"] == {}
     kit.do(lambda run: run.record["startingCheck"].update(done=False))
     assert f"krun start-checks --plan {PLAN_PATH}" in status(kit).data["next"][0]
+    assert "--scan" in status(kit).data["next"][0]
     done = Kit(tmp_path / "done", ONE, landed=("T1",))
     assert "closeout" in status(done).data["next"][0]
 
