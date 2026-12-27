@@ -164,3 +164,18 @@ be told apart (AM-46).
 ## Load on the machine
 - Tests wait by themselves while the machine is busy or warm (`tools/tests/kata_limits.py`, AGENTS.md). Builders run only the tests of their files; the
   conductor runs `python tests/run_all.py` after a merge. A script with planted breaks reuses its scratch folder and runs at most two at a time.
+
+## T12, fingerprints and the safety copy
+- `settle(run, n)` closes a fingerprint: for `op_verdict` (T16) and `op_fingerprint` only. `void(run, n)` is for `resume` (T17). Nothing else sets the state.
+- `then` is `accept`, `again`, `operator`, `stop` or `park`. After `stop` the question of scope `run` is recorded already. For `park` the conductor asks with
+  `question --scope task`. `take` refuses until the `stop` question is answered; in an unattended run other tasks can still go on.
+- T11: restore the integration worktree first, then `restore_evidence(run, n)`, which confirms both and refuses with `not-restored`.
+- T17: remove the safety copy only when `changed_since_copy(run)` is empty.
+- T19: `accept_main(run, compare_main(run).sha256)` makes a new comparison point when nobody can answer. Pass on `Difference.notes`. A `contract` commit leaves
+  `<run>/inputs/PLAN.md` and `plan.sha256` alone (AM-51).
+- T20: the order in `begin` around `measure_main`, `copy_main` and the two questions is at the top of `krun_fingerprint.py`.
+- T22: the evaluator reads the plan in the integration worktree, at `plan.commit` (AM-51). Do not run `integration-check` while a researcher works: it rewrites
+  evidence and voids that result.
+- Confirmed readings: D6 decides A6.6 (a clean merge alone matches); a lockfile or plan changed in the integration worktree counts as an input too.
+- Known limits for the closeout report: ignored lockfiles are not covered; `.git` contents of nested repositories are not hashed; not run on Linux or Windows.
+- Conductor correction: `krun_env.is_rebuildable` and `source_folders` no longer fail on a folder that cannot be read.
