@@ -207,3 +207,14 @@ be told apart (AM-46).
   (`left`: by `integration` and `fingerprint`), and takes only a void fingerprint.
 - Confirmed readings: `codex-exec` is refused in a run begun without Codex workers; while the check is `failed`, `--retry` of a repair is allowed (L7).
 - Conductor correction: `restore-integration --fingerprint` compared a closed fingerprint, which T12 refuses. The tests now use T12's module, not a stand-in.
+
+## T21, protocol, validator pins and documentation
+- Status texts say "built, not yet verified". After the live acceptance runs (PLAN section 9) change them together with `STATUS` in `test_text_docs.py`. If the
+  run ends before that, "built" must still be true of every listed part.
+- T22 to T24: `protocol/state.md` §The run record and `protocol/handoff.md` §Where to find the handoff are the places to point to.
+- T23: `docs/DESIGN.md` names the new closeout places already; the closeout skill still writes to `.kata/`.
+- Confirmed: the dated history section "Multi-model layer" in `CONTEXT.md` stays as it is; claims in `AGENTS.md` and `README.md` that Kata works on Codex are gone.
+- Seen, not part of this run's plan: Claude Code's pre-compact hook looks only at `.planning/HANDOFF.md` in the current checkout, the session-start hook at the
+  newest run first. Named in the closeout report.
+- Conductor note: a merge command must stop on a failed test. One merge (T11) went through with a failing new test, because a pipe hid the exit code. Corrected
+  in the next commit, before anything was built on it.
