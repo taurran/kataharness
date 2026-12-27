@@ -465,7 +465,6 @@ def test_p68_real_an_editable_install_in_the_real_sandbox(tmp_path):
     ground = Path(os.environ.get("KATA_CODEX_LOCAL_DIR") or Path(__file__).resolve().parents[2] / ".kata").resolve()
     if krun_env.lies_in(ground, krun_env.DEFAULT_DEPS.temp_dirs):
         pytest.skip("this checkout lies in a temporary folder; KATA_CODEX_LOCAL_DIR names another place")
-    made = [folder for folder in (ground, *ground.parents) if not folder.exists()]
     ground.mkdir(parents=True, exist_ok=True)
     base = Path(tempfile.mkdtemp(prefix="codex-local-", dir=ground))
     home = tmp_path / "codex-home"
@@ -482,9 +481,7 @@ def test_p68_real_an_editable_install_in_the_real_sandbox(tmp_path):
         }
         assert not escaped.exists()  # what the environment starts with ran in the sandbox too
     finally:
-        shutil.rmtree(base)
-        for folder in made:
-            folder.rmdir()
+        shutil.rmtree(base)  # ``ground`` stays: another test may be using it
 
 
 # --------------------------------------------------------------------------- #

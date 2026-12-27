@@ -273,3 +273,4 @@ be told apart (AM-46).
   A flat Python project without `pyproject.toml` cannot pass the origins question until it has one and a `.venv`. Signing was tested with a stand-in for GnuPG. A hard kill during
   a check leaves the recorded worktree, and the next call names `sweep`. Not run on Windows or Linux.
 - Conductor corrections: AM-61; `status` and `resume` now name `--scan`.
+- Tests with the real sandbox share `<checkout>/.kata` as their ground. They must not delete that folder: in parallel another one may be using it (found in a full run, fixed in five files).
