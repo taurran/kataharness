@@ -138,3 +138,11 @@ be told apart (AM-46).
 - T22: a question is recorded with `question` and `answer`, and a choice in addition with `choice`.
 - `uv` settings files are ignored during the build, so a proxy or certificate that is set only there has no effect. Environment variables do.
 - Not run for real: Windows, Linux, and any hook in a real Codex session.
+
+## T14, part: where modules load from
+- Only `krun_packages.import_origins` is built. Installing, `base_pythons` and `lockfiles` wait for the operator's answer on package installs.
+- T26: pass `deps=run.deps` and an `env` from `check_env`. One call covers one environment, so runners with different environments need one call each.
+- Codes: `origin-outside` (module, place), `module-not-found` (module, file), `no-environment` (all modules), `origins-unknown` (a failed look-up, never a pass).
+- A flat project without `pyproject.toml` gets no environment from `check_env`, so its top-level packages give `no-environment`. T26 asks; it does not guess.
+- `tests`, `docs` and `examples` folders without `__init__.py` do not count. A package that changes its own search path when it is imported is not seen.
+- Conductor corrections after the build: AM-49 (in `krun_env.source_folders`) and AM-50.

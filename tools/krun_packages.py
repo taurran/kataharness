@@ -106,14 +106,14 @@ def import_origins(
     that the project has no Python module. The codes are:
 
     - ``no-environment``: there are modules, but no Python to run them with. ``items`` are the modules.
-    - ``origin-outside``: ``items`` are the module and the place it would be loaded from. That can also be Python
-      itself, when the module has the name of a built-in one.
+    - ``origin-outside``: ``items`` are the module and the place it would be loaded from.
     - ``module-not-found``: the module is not on the import path. ``items`` are the module and its file.
     - ``origins-unknown``: the look-up failed, so nothing is known. ``items`` are the modules.
 
-    Two cases are left out on purpose, because no wrong copy is loaded and the import fails visibly: a package at the
-    top of a checkout that is no source folder and is found nowhere, and a file in a folder without ``__init__.py``
-    whose name belongs to an installed package (``alembic/env.py`` beside an installed ``alembic``).
+    Three cases are left out on purpose, because no wrong copy of the project is loaded: a file with the name of a
+    module that is part of Python itself (``time.py``), a package at the top of a checkout that is no source folder
+    and is found nowhere, and a file in a folder without ``__init__.py`` whose name belongs to an installed package
+    (``alembic/env.py`` beside an installed ``alembic``).
     """
     modules, unlisted = _project_modules(Path(root))
     if not modules:
@@ -138,7 +138,9 @@ def import_origins(
                 if shadow is None and name not in unlisted:
                     file = modules[name]
                     problems.append(Problem("module-not-found", f"{name} ({file}) is not on the import path of {python}", (name, file)))
-            elif not os.path.isabs(origin) or not lies_in(origin, [root]):  # not absolute: "built-in" or "frozen"
+            elif origin in ("built-in", "frozen"):
+                continue  # Python's own module, the same in every checkout
+            elif not os.path.isabs(origin) or not lies_in(origin, [root]):  # not absolute: a finder that names no file
                 problems.append(Problem("origin-outside", f"{name} would be loaded from {origin}, not from {root}", (name, origin)))
     return problems
 

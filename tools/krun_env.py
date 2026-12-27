@@ -808,7 +808,9 @@ def _project_environment(main: Path, cwd: str) -> Path | None:
 def source_folders(root: str | os.PathLike[str]) -> list[str]:
     """The absolute source folders of a checkout, for ``PYTHONPATH`` (L29).
 
-    Those the code map finds, then the folder of each ``pyproject.toml``, the outermost first. Git's
+    Those the code map finds, then the folder of each ``pyproject.toml``, the outermost first. A folder inside
+    a ``src`` folder is a namespace, not a source folder of its own: ``src/acme`` on the path would let
+    ``acme.logging`` replace Python's ``logging``. A nested ``pyproject.toml`` starts a new project there. Git's
     and Kata's folders, environments and caches are not searched, and no link is followed.
     """
     from graph_gen import _discover_source_roots  # here, because it loads the parser
@@ -826,7 +828,17 @@ def source_folders(root: str | os.PathLike[str]) -> list[str]:
         if "pyproject.toml" in files:
             projects.append(rel)
     projects.sort(key=lambda rel: (len(rel.parts), rel.as_posix()))
-    found = [*_discover_source_roots(python_files), *(rel.as_posix() for rel in projects)]
+
+    def is_namespace(rel: PurePosixPath) -> bool:
+        for level in (rel, *rel.parents):
+            if level in projects:
+                return False
+            if level.parent.name == "src":
+                return True
+        return False
+
+    roots = [rel for rel in _discover_source_roots(python_files) if not is_namespace(PurePosixPath(rel))]
+    found = [*roots, *(rel.as_posix() for rel in projects)]
     return [str(top / rel) for rel in dict.fromkeys(found)]
 
 

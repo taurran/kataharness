@@ -930,9 +930,10 @@ The returned map is recorded. No link is ever staged.
 - Projects using `uv` get the variables in L23 (P64). The existing environment is the `.venv` beside the `pyproject.toml` that the
   runner's folder uses in `<main>`. Projects without `uv` use that environment's Python directly (P52).
 - Source folders come from the discovery that the code map uses (`tools/graph_gen.py:268`), plus the folder of each
-  `pyproject.toml`. They go first on `PYTHONPATH`, because an editable install points at `<main>` (P68).
+  `pyproject.toml`. A folder below a `src` folder is not one of its own, unless a nested `pyproject.toml` starts a new project there.
+  They go first on `PYTHONPATH`, because an editable install points at `<main>` (P68).
 - Before building, `import_origins(run, root, env) -> list[Problem]` finds each project module's origin, confined, without importing it.
-  An origin outside the worktree, or no environment, stops the run with the names and a question.
+  An origin outside the worktree, or no environment, stops the run with the names and a question. A module that is part of Python itself is no such origin.
 - `mutation_check.run_named_test` (`tools/mutation_check.py:112`) uses `KATA_CHECK_PYTHON -m pytest` when that variable is set.
 - Dependency changes follow `install-packages`: `uv pip install --only-binary :all: --require-hashes` from an exported lock,
   into an environment in the run's package folder (L28). The project itself
@@ -1598,4 +1599,6 @@ offline experiment before it was written.
 | AM-46 | L6, L5 | Without a session id from the host, two sessions cannot be told apart; `preflight` and `resume` say so. `INTENT.md` and `kata.config` lie at the top of `<main>`, as `protocol/config.md` and `protocol/intent.md` say | Left open in the text; the plan's live example had another place | T6 builder's report |
 | AM-47 | L4 | The hooks act only in a project that Kata uses | They run in every Codex session on the machine and would otherwise create `.kata/` in unrelated projects. A session that started before `.kata/` existed shows as "not seen" | T15 |
 | AM-48 | L30 | The installer exports the commit into the install root instead of a temporary folder | A sandboxed worker of a run on the same machine can write in temporary folders, and could change the files before they are copied and hashed | T18 |
+| AM-49 | L29 | A folder below a `src` folder is not a source folder of its own | With `src/acme/logging/` and no `src/acme/__init__.py`, `src/acme` was put on the path and replaced Python's own `logging` | T1, T14 |
+| AM-50 | L29 | A project file named like a module of Python itself does not stop the run | Python loads its own module in every checkout, so no wrong copy is tested, and the operator could not have answered the question | T14 |
 | AM-38 | Front text, sections 6 and 13 | Stale text corrected | Consistency | C-m7 |

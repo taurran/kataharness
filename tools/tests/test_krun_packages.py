@@ -243,8 +243,8 @@ def test_l29_modules_files_and_packages_of_every_source_folder(tmp_path):
         "src/space/deep/leaf/__init__.py", "src/space/loose.py", "libs/other/pyproject.toml", "libs/other/tool.py",
     ):
         put(tmp_path / name)
-    # "src.one" and "libs.other.tool" are no names. "leaf" is one because L29 also puts "src/space/deep" on the path.
-    assert names(tmp_path) == {"setup", "one", "pkg", "space.deep.leaf", "leaf", "space.loose", "tool"}
+    # "src.one" and "libs.other.tool" are no names, and neither is "leaf": "src/space/deep" is a namespace (AM-49).
+    assert names(tmp_path) == {"setup", "one", "pkg", "space.deep.leaf", "space.loose", "tool"}
 
 
 def test_l29_what_python_cannot_import_by_name_does_not_count(tmp_path):
@@ -308,7 +308,6 @@ def test_l29_a_namespace_shared_with_an_installed_package_is_no_problem(make):
     assert project.found(PYTHONPATH=None) == {
         "space.deep.pkg": ("origin-outside", str(project.main / "src/space/deep/pkg/__init__.py")),
         "space.loose": ("origin-outside", str(project.main / "src/space/loose.py")),
-        "pkg": ("module-not-found", str(project.root / "src/space/deep/pkg/__init__.py")),  # see L29's source folders
     }
 
 
@@ -366,10 +365,11 @@ def test_l29_a_module_that_shadows_a_standard_one(make):
     assert Path(found["colorsys"][1]).name == "colorsys.py" and not krun_env.lies_in(found["colorsys"][1], [project.main])
 
 
-def test_l29_a_module_with_a_built_in_name_can_never_be_loaded(make, monkeypatch):
-    project = make({"pyproject.toml": "", "src/sys.py": MARKED})
-    monkeypatch.chdir(project.root)  # "built-in" is no file in the current folder
-    assert project.found() == {"sys": ("origin-outside", "built-in")}
+def test_l29_a_module_with_a_built_in_name_is_no_problem(make):
+    """Python loads its own ``sys`` in every checkout, so no wrong copy of the project's file is ever tested."""
+    project = make({"pyproject.toml": "", "src/sys.py": MARKED, "src/fine.py": MARKED})
+    assert project.found() == {}
+    assert project.found(PYTHONPATH=None) == {"fine": ("module-not-found", str(project.root / "src" / "fine.py"))}
 
 
 def test_l29_a_module_found_nowhere_is_named_with_its_file(make):

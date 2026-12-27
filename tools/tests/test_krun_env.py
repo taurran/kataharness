@@ -810,6 +810,17 @@ def test_l29_source_folders_skip_kata_caches_and_environments(tmp_path):
     assert krun_env.source_folders(tmp_path) == [str(folder) for folder in expected]
 
 
+def test_l29_a_namespace_inside_a_src_folder_is_no_source_folder(tmp_path):
+    """``src/acme`` on the path would let ``acme.logging`` replace Python's own ``logging``."""
+    for name in ("src/acme/logging/__init__.py", "src/acme/deep/json/__init__.py", "flat/app/__init__.py",
+                 "src/plugin/pyproject.toml", "src/plugin/lib/one/__init__.py"):
+        place = tmp_path / name
+        place.parent.mkdir(parents=True, exist_ok=True)
+        place.write_text("")
+    expected = [tmp_path / "flat", tmp_path / "src", tmp_path / "src" / "plugin" / "lib", tmp_path / "src" / "plugin"]
+    assert krun_env.source_folders(tmp_path) == [str(folder) for folder in expected]
+
+
 # --------------------------------------------------------------------------- #
 # wrap (L22) and the stand-in for Codex
 # --------------------------------------------------------------------------- #
