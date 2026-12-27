@@ -1,14 +1,15 @@
 """graph_gen.py — tree-sitter floor generator for kata.graph.json.
 
-Produces a structural graph of a Python codebase per protocol/graph.md.
-Symbol types: function, class, method.
+Produces a structural graph of a Python and TypeScript codebase per protocol/graph.md.
+Symbol types: function, class, method; for TypeScript also interface, type and enum.
 Edges: def (file→symbol), import (file→file, best-effort), ref (symbol→symbol, best-effort).
 call edges are oracle-only — NOT emitted here.
 
 Public API
 ----------
 build_graph(root, files=None, prev=None) -> dict
-    Walk root for *.py files, parse with tree-sitter, return kata.graph.json dict.
+    Walk root for Python and TypeScript files, parse with tree-sitter, return kata.graph.json dict.
+    Raises ts_parse.ParserMissing when there are TypeScript files and their grammar is not installed.
 
 CLI
 ---
@@ -20,13 +21,19 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import sys
+from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import tree_sitter_python as tsp
 from tree_sitter import Language, Parser
+
+import ts_graph
+import ts_parse
+from footprint import _CODE_EXTENSIONS
 
 # ---------------------------------------------------------------------------
 # tree-sitter setup
@@ -39,7 +46,14 @@ _PARSER = Parser(_PY_LANG)
 # Directories to skip during file discovery
 # ---------------------------------------------------------------------------
 
-_SKIP_DIRS = {".venv", "__pycache__", ".git", "node_modules"}
+_SKIP_DIRS = {".venv", "__pycache__", ".git", "node_modules", ".kata"}
+
+# Source files that no grammar here reads. They are counted, never dropped silently.
+_UNMAPPED_SUFFIXES = _CODE_EXTENSIONS - {".py", *ts_parse.SUFFIXES}
+
+
+def _is_skip_dir(name: str) -> bool:
+    return name in _SKIP_DIRS or name.startswith("_kata_")
 
 
 def _is_under_skip_dir(path: Path, root: Path) -> bool:
@@ -49,9 +63,18 @@ def _is_under_skip_dir(path: Path, root: Path) -> bool:
     except ValueError:
         return False
     for part in rel.parts[:-1]:  # check directory parts, not filename
-        if part in _SKIP_DIRS or part.startswith("_kata_"):
+        if _is_skip_dir(part):
             return True
     return False
+
+
+def _all_files(root: Path) -> list[Path]:
+    """Every file under root outside the skipped folders. Links to folders are not followed."""
+    found: list[Path] = []
+    for folder, subfolders, names in os.walk(root):
+        subfolders[:] = [name for name in subfolders if not _is_skip_dir(name)]
+        found += [Path(folder, name) for name in names]
+    return found
 
 
 # ---------------------------------------------------------------------------
@@ -458,6 +481,130 @@ def _extract_refs(
 
 
 # ---------------------------------------------------------------------------
+# TypeScript (ts_graph.py reads the files; this part builds nodes and edges)
+# ---------------------------------------------------------------------------
+
+def _build_typescript(
+    root: Path,
+    files: dict[str, bytes | None],
+    hashes: dict[str, str],
+    on_disk: set[str],
+    prev: dict,
+) -> tuple[list[dict], list[dict], dict]:
+    """Return (nodes, edges, meta fields) for the TypeScript files.
+
+    ``files`` maps each path to its content, or None when it cannot be read. A file whose hash is unchanged is
+    not parsed again: its symbols, and the names behind its edges, come from ``prev``. Its edges are resolved
+    again, because the files that they point to may have changed.
+    """
+    ts_parse.require()
+    resolver = ts_graph.Resolver(on_disk | files.keys(), ts_graph.load_tsconfigs(root, files))
+    unparsed = {*resolver.malformed, *(rel for rel, data in files.items() if data is None)}
+    known = _previous_typescript(prev, hashes)
+
+    symbols: dict[str, list[dict]] = {}
+    imports: dict[str, list[str]] = {}      # module names as written
+    reached: dict[str, list[str]] = {}      # files that a reused import edge pointed to
+    references: dict[str, list[str]] = {}
+    for rel in sorted(hashes):
+        old = known.get(rel)
+        if old is not None and old["hash"] == hashes[rel]:
+            symbols[rel], imports[rel] = old["symbols"], old["unresolved"]
+            reached[rel], references[rel] = old["imports"], old["references"]
+            continue
+        data = files[rel]
+        reached[rel] = []
+        try:
+            symbols[rel] = _assign_collision_ids(ts_graph.extract_symbols(data, rel), rel)
+            imports[rel] = ts_graph.imports(data, rel)
+            references[rel] = ts_graph.references(data, rel)
+        except ts_parse.ParseFailed:
+            symbols[rel], imports[rel], references[rel] = [], [], []
+            unparsed.add(rel)
+
+    nodes: list[dict] = []
+    edges: list[dict] = []
+    ids_by_name: dict[str, list[str]] = {}
+    for rel in sorted(hashes):
+        file_node = {"id": rel, "kind": "file", "path": rel, "hash": hashes[rel], "rank": 0.0, "lang": "typescript"}
+        if ts_graph.is_declaration(rel):
+            file_node["declaration"] = True
+        nodes.append(file_node)
+        for sym in symbols[rel]:
+            node = {
+                "id": sym["id"],
+                "kind": "symbol",
+                "path": rel,
+                "name": sym["name"],
+                "symKind": sym["symKind"],
+                "span": sym["span"],
+                "hash": hashes[rel],
+                "rank": 0.0,
+            }
+            if sym.get("signature"):
+                node["signature"] = sym["signature"]
+            nodes.append(node)
+            edges.append({"src": rel, "dst": sym["id"], "kind": "def", "weight": 1.0})
+            ids_by_name.setdefault(sym["name"], []).append(sym["id"])
+    declarations = {n["id"] for n in nodes if n["kind"] == "symbol" and ts_graph.is_declaration(n["path"])}
+    for ids in ids_by_name.values():
+        ids.sort(key=lambda symbol_id: (symbol_id in declarations, symbol_id))  # a declaration only as a last resort
+
+    unresolved: set[tuple[str, str]] = set()
+    for rel in sorted(hashes):
+        found = list(reached[rel])
+        for spec in imports[rel]:
+            target = resolver.resolve(spec, rel)
+            if target in hashes:
+                found.append(target)
+            elif resolver.is_unresolved_alias(spec, rel):
+                unresolved.add((rel, spec))
+        edges += [{"src": rel, "dst": target, "kind": "import", "weight": 1.0} for target in found]
+
+    for rel in sorted(hashes):
+        own_names = {sym["name"] for sym in symbols[rel]}
+        source = min((sym["id"] for sym in symbols[rel]), default=None)
+        for name in references[rel]:
+            # A name that this file defines means its own symbol, not one of another file.
+            if source is not None and name in ids_by_name and name not in own_names:
+                edges.append({"src": source, "dst": ids_by_name[name][0], "kind": "ref", "weight": 1.0})
+
+    return nodes, edges, {
+        "unparsedFiles": sorted(unparsed),
+        "unresolvedImports": [{"path": path, "import": spec} for path, spec in sorted(unresolved)],
+    }
+
+
+def _previous_typescript(prev: dict, present: dict[str, str]) -> dict[str, dict]:
+    """What an earlier graph knows about each TypeScript file.
+
+    Left out, and so parsed again: a file that could not be parsed, and one that imported a file which is gone.
+    """
+    meta = prev.get("meta", {})
+    skip = set(meta.get("unparsedFiles", []))
+    known: dict[str, dict] = {}
+    symbols: dict[str, dict] = {}
+    for node in prev.get("nodes", []):
+        if node.get("kind") == "file" and node.get("lang") == "typescript":
+            known[node["path"]] = {"hash": node["hash"], "symbols": [], "imports": [], "references": [], "unresolved": []}
+    for node in prev.get("nodes", []):
+        if node.get("kind") == "symbol" and node["path"] in known:
+            known[node["path"]]["symbols"].append(node)
+            symbols[node["id"]] = node
+    for edge in prev.get("edges", []):
+        if edge["kind"] == "import" and edge["src"] in known:
+            known[edge["src"]]["imports"].append(edge["dst"])
+            if edge["dst"] not in present:
+                skip.add(edge["src"])
+        elif edge["kind"] == "ref" and edge["src"] in symbols and edge["dst"] in symbols:
+            known[symbols[edge["src"]]["path"]]["references"].append(symbols[edge["dst"]]["name"])
+    for entry in meta.get("unresolvedImports", []):
+        if entry["path"] in known:
+            known[entry["path"]]["unresolved"].append(entry["import"])
+    return {rel: old for rel, old in known.items() if rel not in skip}
+
+
+# ---------------------------------------------------------------------------
 # PageRank (pure-python power iteration)
 # ---------------------------------------------------------------------------
 
@@ -517,7 +664,7 @@ def build_graph(
     Parameters
     ----------
     root:  Repo root directory.
-    files: Optional explicit list of .py file paths to include (still filtered by skip dirs).
+    files: Optional explicit list of source file paths to include, in place of the walk.
     prev:  Previously-built graph dict. If provided, reuse nodes/edges for files whose
            content hash is unchanged; re-parse only changed files.
     generated_at: Optional ISO-8601 UTC stamp for ``meta.generatedAt`` (DET-14).
@@ -536,8 +683,12 @@ def build_graph(
 
     # 1. Discover files — sorted: discovery order must never leak into the artifact
     # (rglob order is filesystem-dependent; DETERMINISM-DOCTRINE law 2, DET-01).
+    on_disk = _all_files(root)
+    others = on_disk if files is None else [Path(f) for f in files]
+    ts_files = sorted(p for p in others if p.suffix.lower() in ts_parse.SUFFIXES)
+    unmapped = Counter(p.suffix.lower() for p in others if p.suffix.lower() in _UNMAPPED_SUFFIXES)
     if files is not None:
-        py_files = sorted(Path(f) for f in files)
+        py_files = sorted(p for p in others if p.suffix.lower() not in {*ts_parse.SUFFIXES, *_UNMAPPED_SUFFIXES})
     else:
         py_files = sorted(
             p for p in root.rglob("*.py")
@@ -724,6 +875,23 @@ def build_graph(
                 "weight": 1.0,
             })
 
+    # TypeScript nodes and edges follow the Python ones. No edge crosses between the languages.
+    ts_meta: dict = {}
+    ts_nodes: list[dict] = []
+    if ts_files:
+        ts_data: dict[str, bytes | None] = {}
+        for p in ts_files:
+            try:
+                ts_data[_rel(p)] = p.read_bytes()
+            except OSError:
+                ts_data[_rel(p)] = None
+        ts_hashes = {rel: _bytes_hash(data) for rel, data in ts_data.items() if data is not None}
+        ts_nodes, ts_edges, ts_meta = _build_typescript(
+            root, ts_data, ts_hashes, {_rel(p) for p in on_disk}, prev or {}
+        )
+        all_edges += ts_edges
+        file_hash_map |= ts_hashes
+
     # 9. Deduplicate edges
     seen_edges: set[tuple] = set()
     deduped_edges: list[dict] = []
@@ -737,6 +905,12 @@ def build_graph(
     # 10. PageRank
     node_ids = [n["id"] for n in all_nodes]
     ranks = _pagerank(node_ids, all_edges)
+    # Each language is ranked on its own, so TypeScript files leave every Python rank as it was. A rank starts
+    # at 1/(number of nodes): the factor puts TypeScript on the Python scale, so that the two can be compared.
+    scale = len(ts_nodes) / len(all_nodes) if all_nodes else 1.0
+    ts_ranks = _pagerank([n["id"] for n in ts_nodes], all_edges)
+    ranks |= {node_id: rank * scale for node_id, rank in ts_ranks.items()}
+    all_nodes += ts_nodes
     for n in all_nodes:
         n["rank"] = ranks.get(n["id"], 0.0)
 
@@ -751,6 +925,9 @@ def build_graph(
         if generated_at is not None
         else datetime.now(tz=UTC).isoformat(),
     }
+    # What the graph does not cover. Each field is there only when it has something to say.
+    gaps = {"unmappedFiles": dict(sorted(unmapped.items())), **ts_meta}
+    meta |= {field: value for field, value in gaps.items() if value}
 
     return {
         "nodes": all_nodes,
@@ -779,7 +956,7 @@ def _safe_path(raw: str) -> Path:
 
 def _main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Generate kata.graph.json from a Python codebase using tree-sitter."
+        description="Generate kata.graph.json from a Python and TypeScript codebase using tree-sitter."
     )
     parser.add_argument("--root", required=True, help="Repo root directory to scan.")
     parser.add_argument("--out", required=True, help="Output path for kata.graph.json.")
@@ -801,7 +978,11 @@ def _main(argv: list[str] | None = None) -> int:
         except (OSError, json.JSONDecodeError) as exc:
             print(f"Warning: could not load prev graph from {args.prev!r}: {exc}", file=sys.stderr)
 
-    graph = build_graph(root_path, prev=prev)
+    try:
+        graph = build_graph(root_path, prev=prev)
+    except ts_parse.ParserMissing as exc:
+        print(f"graph_gen: {exc}", file=sys.stderr)
+        return 1
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(graph, indent=2), encoding="utf-8")
