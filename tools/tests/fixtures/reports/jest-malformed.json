@@ -1,0 +1,57 @@
+{
+  "numFailedTestSuites": 0,
+  "numFailedTests": 0,
+  "numPassedTestSuites": 2,
+  "numPassedTests": 4,
+  "numPendingTestSuites": 0,
+  "numPendingTests": 1,
+  "numRuntimeErrorTestSuites": 0,
+  "numTodoTests": 1,
+  "numTotalTestSuites": 2,
+  "numTotalTests": 6,
+  "openHandles": [],
+  "startTime": 1000,
+  "success": true,
+  "testResults": [
+    {
+      "assertionResults": [
+        {
+          "ancestorTitles": [
+            "cart"
+          ],
+          "duration": 1,
+          "failureMessages": [],
+          "fullName": "cart adds an item",
+          "invocations": 1,
+          "location": null,
+          "numPassingAsserts": 1,
+          "retryReasons": [],
+          "status": "passed",
+          "title": "adds an item"
+        },
+        {
+          "ancestorTitles": [
+            "cart"
+          ],
+          "duration": 1,
+          "failureMessages": [],
+          "fullName": "cart adds an item twice (a+b)",
+          "invocations": 1,
+          "location": null,
+          "numPassingAsserts": 1,
+          "retryReasons": [],
+          "status": "passed",
+          "title": "adds an item twice (a+b)"
+        },
+        {
+          "ancestorTitles": [
+            "cart",
+            "totals"
+          ],
+          "duration": 1,
+          "failureMessages": [],
+          "fullName": "cart totals row 1",
+          "invocations": 1,
+          "location": null,
+          "numPassingAsserts": 1,
+          "retryReason

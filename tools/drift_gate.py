@@ -26,6 +26,7 @@ Public surfaces (cite-able by name per protocol/reuse-claims.md)
 DEFAULT_SCRUB_PATTERNS          — tunable nondeterminism-scrub pattern list
 structural_drift_verdict        — §5 v1 FAST-FOLLOW seam (NOT IMPLEMENTED)
 parse_test_outcomes             — pure parse of verbose test-runner output
+outcomes_from_report            — the same map from a report_readers report
 classify_transitions            — per-test transition classification
 validate_allowed_exceptions     — AEL integrity gate (load-bearing safety control)
 drift_verdict                   — §5 behavioral gate (composes the above)
@@ -160,6 +161,24 @@ def parse_test_outcomes(output_text: str) -> dict[str, str]:
         status = match.group(2)
         outcomes[test_id] = "green" if status == "PASSED" else "red"
     return outcomes
+
+
+def outcomes_from_report(report: dict) -> dict[str, str]:
+    """Turn a ``report_readers`` report into the outcome map of :func:`drift_verdict`.
+
+    Args:
+        report: ``{"tests": {test_id: "passed"|"failed"|"skipped"}, ...}``.
+
+    Returns:
+        ``{test_id: "green"|"red"}``. Skipped tests are left out, as in
+        :func:`parse_test_outcomes`.
+    """
+    colours = {"passed": "green", "failed": "red"}
+    return {
+        test_id: colours[status]
+        for test_id, status in report["tests"].items()
+        if status != "skipped"
+    }
 
 
 def classify_transitions(

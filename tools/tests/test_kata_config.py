@@ -243,3 +243,78 @@ class TestAvailableFromSkills:
         )
         with pytest.raises(ValueError, match=r"kata/module/debug"):
             kc.validate_core_config({"modules": ["kata/module/debug"]}, names, provided)
+
+
+# ---------------------------------------------------------------------------
+# testRunners (L43) and rebuildable (L20)
+# ---------------------------------------------------------------------------
+
+def runner(**changes) -> dict:
+    entry = {"id": "web", "kind": "vitest", "command": ["npx", "vitest", "run"], "cwd": "web", **changes}
+    return {key: value for key, value in entry.items() if value is not ...}
+
+
+class TestTestRunners:
+    def test_a11_5_the_example_of_the_design_passes_and_is_returned(self):
+        config = {
+            "testRunners": [runner(), {"id": "tools", "kind": "pytest", "command": "uv run pytest -q", "cwd": "tools"}],
+            "rebuildable": [".turbo"],
+        }
+        validate(config)
+        assert kc.validate_test_runners(config) == config["testRunners"]
+
+    def test_a11_5_absent_and_empty_mean_nothing_declared(self):
+        assert kc.validate_test_runners({}) == kc.validate_test_runners({"testRunners": []}) == []
+
+    @pytest.mark.parametrize("entry", [
+        runner(cwd=...), runner(cwd="."), runner(cwd="packages/web"), runner(cwd="..web"),
+        runner(kind="jest", id="a.b_c-1"),
+        runner(kind="pytest", command=["pytest"]), runner(kind="other", command="make test"),
+        runner(kind="other", command=["make", ""]),
+    ])
+    def test_a11_5_good_entries_pass(self, entry):
+        validate({"testRunners": [entry]})
+
+    @pytest.mark.parametrize("entry, words", [
+        ("web", "must be a dict"),
+        (runner(cmd="x"), "unknown keys"),
+        (runner(id=...), "id"), (runner(id=""), "id"), (runner(id=1), "id"),
+        (runner(id="../x"), "id"), (runner(id="a/b"), "id"), (runner(id="web~1"), "id"),
+        (runner(id=".web"), "id"), (runner(id="web\n"), "id"),
+        (runner(kind=...), "kind"), (runner(kind="mocha"), "kind"), (runner(kind=["vitest"]), "kind"),
+        (runner(command=...), "command must be a list for vitest"),
+        (runner(command="npx vitest run"), "command must be a list for vitest"),
+        (runner(kind="jest", command="npx jest"), "command must be a list for jest"),
+        (runner(command=[]), "command"), (runner(command=["npx", 1]), "command"), (runner(command=[" "]), "command"),
+        (runner(kind="pytest", command=" "), "command"), (runner(kind="other", command=None), "command"),
+        (runner(cwd=None), "cwd"), (runner(cwd=""), "cwd"), (runner(cwd="/web"), "cwd"),
+        (runner(cwd="web/../.."), "cwd"), (runner(cwd="C:/web"), "cwd"), (runner(cwd="a\\b"), "cwd"),
+    ])
+    def test_a11_5_bad_entries_raise_and_are_named(self, entry, words):
+        with pytest.raises(ValueError, match=rf"testRunners\[1\].*{words}"):
+            validate({"testRunners": [runner(id="first"), entry]})
+
+    def test_a11_5_an_id_is_used_once_whatever_its_case(self):
+        with pytest.raises(ValueError, match="used twice"):
+            validate({"testRunners": [runner(), runner(id="WEB")]})
+
+    @pytest.mark.parametrize("value", [None, {}, "vitest"])
+    def test_a11_5_a_wrong_type_raises(self, value):
+        with pytest.raises(ValueError, match="testRunners must be a list"):
+            validate({"testRunners": value})
+
+
+class TestRebuildable:
+    def test_a11_5_plain_folder_names_pass(self):
+        validate({"rebuildable": [".turbo", "out", ".svelte-kit"]})
+        validate({"rebuildable": []})
+
+    @pytest.mark.parametrize("value", [None, ".turbo", {".turbo": True}])
+    def test_a11_5_a_wrong_type_raises(self, value):
+        with pytest.raises(ValueError, match="rebuildable must be a list"):
+            validate({"rebuildable": value})
+
+    @pytest.mark.parametrize("name", ["", " ", ".", "..", "a/b", "/a", "a\\b", 1, None])
+    def test_a11_5_anything_but_a_name_raises(self, name):
+        with pytest.raises(ValueError, match="plain folder names"):
+            validate({"rebuildable": [".turbo", name]})

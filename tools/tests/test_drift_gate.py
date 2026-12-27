@@ -1258,3 +1258,23 @@ def test_parse_test_outcomes_windows_and_posix_ids_match():
     win = dg.parse_test_outcomes(r"tests\x.py::t FAILED [ 50%]")
     posix = dg.parse_test_outcomes("tests/x.py::t FAILED [ 50%]")
     assert win == posix == {"tests/x.py::t": "red"}
+
+
+# --- L43: outcomes from a report_readers report ---
+
+
+def test_a11_5_outcomes_from_report_feed_drift_verdict():
+    """Passed is green, failed is red, skipped is left out, and drift_verdict takes the map."""
+    import drift_gate as dg
+    before = dg.outcomes_from_report({"tests": {"web/a.test.ts::cart > adds (a+b)": "passed", "b::t": "failed", "c::t": "skipped"}})
+    assert before == {"web/a.test.ts::cart > adds (a+b)": "green", "b::t": "red"}
+    after = dg.outcomes_from_report({"tests": {"web/a.test.ts::cart > adds (a+b)": "failed", "b::t": "failed"}})
+    assert dg.drift_verdict(before, before, allowed_exceptions=[])["verdict"] == "PASS"
+    blocked = dg.drift_verdict(before, after, allowed_exceptions=[])
+    assert (blocked["verdict"], blocked["blocking"]) == ("BLOCK", ["web/a.test.ts::cart > adds (a+b)"])
+
+
+def test_a11_5_outcomes_from_report_refuses_an_unknown_status():
+    import drift_gate as dg
+    with pytest.raises(KeyError):
+        dg.outcomes_from_report({"tests": {"a::t": "exploded"}})
