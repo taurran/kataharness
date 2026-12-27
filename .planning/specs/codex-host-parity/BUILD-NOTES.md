@@ -218,3 +218,14 @@ be told apart (AM-46).
   newest run first. Named in the closeout report.
 - Conductor note: a merge command must stop on a failed test. One merge (T11) went through with a failing new test, because a pipe hid the exit code. Corrected
   in the next commit, before anything was built on it.
+
+## T14 and T4 step 6, package installs
+- `op_install_packages(run, args)`: `args.task`, `args.approved` (None or text). Exit 3 with code `install-packages` or `package-scripts`; exit 1 with `failed`
+  and `output`; success gives `task, set, python, links, files, commit`.
+- The words of the answer are not interpreted. T22: the conductor passes `--approved` only for a yes, and repeats the call after each question.
+- T16: worktrees link from `packages.set`, or `<main>` when it is None. T17 (`close`): items of type `packages`, one per numbered folder; older sets stay until
+  `close`, because other worktrees may link to them. T20: `base_pythons(main, deps)`. T26: `packages.python` is the environment folder.
+- Known limits for the closeout report: no install with a real download was run; nothing on Windows (`npm.cmd`) or Linux; extras and other groups of `uv` are left
+  out; private indexes with a login are not supported; with several `uv` indexes an install can fail, because `uv` takes the first index that has a package, and
+  the weaker setting is not used on purpose. A worker without network cannot refresh a lockfile itself; the operator does that, or approves network for it.
+- Conductor addition: refused while a fingerprint is open (AM-55).
