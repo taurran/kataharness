@@ -1,6 +1,6 @@
 ---
 title: "Codex host parity: PLAN"
-status: draft (awaiting the plan review and the conductor's gate)
+status: FROZEN (2026-12-27; two independent reviewers, final verdict SHIP; gated by the conductor)
 spec: codex-host-parity
 design: .planning/specs/codex-host-parity/DESIGN.md
 tier: advanced
@@ -349,7 +349,7 @@ baseline skips remain. Then a fresh evaluator, the red-team review, and section 
   - B-B1: with a planted `reference-transaction` hook, `kata_trail.snapshot_board` inside `own_environment` does not start it; outside, it does (that proves the test). The process environment is the old one afterwards.
   - B-B7: with `pages/[id].tsx` and `pages/d.tsx` both changed, adding the first stages only the first.
   - B-B8: with a linked `.kata`, `read_in`, `write_in` and `remove_in` refuse and the link's target is untouched.
-  - R-N1: inside `own_environment`, `check_env` and `operator_environ` hold no `GIT_*` and the operator's own `PATH`. `outside_folder` refuses an install root in `<main>`, `<common>`, a worktree or a temporary folder (the list of temporary folders comes from `Deps`, so that tests can run in `tmp_path`), and accepts one in a home folder that is itself a repository.
+  - R-N1: inside `own_environment`, `check_env` and `operator_environ` hold no `GIT_*` and the operator's own `PATH`. `outside_folder` refuses an install root in `<main>`, `<common>`, a worktree or a temporary folder (the list comes from `Deps.temp_dirs`, so that tests can run in `tmp_path`; its default holds, with links resolved, every temporary folder a sandboxed worker can write in, at least `/tmp`, `$TMPDIR` and `tempfile.gettempdir()`), and accepts one in a home folder that is itself a repository.
   - `check_env` uses `packages.python` when it is set, otherwise the project's own environment.
   - A3.14: a custom filter, a merge driver, an fsmonitor program, a settings hook and a project signing program are each refused by name; the standard LFS
     commands are accepted.

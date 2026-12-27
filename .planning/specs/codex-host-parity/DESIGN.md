@@ -936,7 +936,7 @@ The returned map is recorded. No link is ever staged.
   into an environment in the run's package folder (L28). The project itself
   is never installed, because its build script could run. Only `uv export --frozen --no-python-downloads --no-emit-project --no-emit-workspace` reads the project. `uv venv` and
   `uv pip install` start in the run's folder with `--no-config --no-python-downloads`, because the project's `[tool.uv]` could make `uv` run a downloaded Python or choose
-  the index. `--python` names the base interpreter that `begin` stored in `basePythons`, before any worker could edit the environment. `begin` finds it by reading `pyvenv.cfg` and resolving links, and never starts the environment's own Python. A path in `<main>`, `<common>`, a worktree or a temporary folder is refused. The index is the one that
+  the index. `--python` names the base interpreter that `begin` stored in `basePythons`, before any worker could edit the environment. `begin` finds it by reading `pyvenv.cfg` and resolving links, and never starts the environment's own Python. A path in `<main>`, `<common>`, a worktree or a temporary folder is refused. The refusal comes at `install-packages`; a run that installs nothing goes on. The index is the one that
   `uv.lock` names, given with `--default-index` (further ones with `--index`), `https` only. Any exported line that is a local path, a URL or a version-control address, or that has no
   hash, is refused and named. The environment's path is stored in `packages.python`, and every later check uses it (L23). An environment inside a
   worktree is never created silently.

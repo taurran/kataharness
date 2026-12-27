@@ -750,3 +750,8 @@ Vitest 5.1.2, TypeScript 7.1.2 and what they need, 38 packages.
   Windows, it asks the operator, uses the quoted answer and records it as not verified (L6).
 - **D6, leftover files (conductor reading).** D6 says such files must be "ignored or declared". Declaring one means a line in the
   repository's local exclude file, because a file that Git still lists would block commits and the removal of worktrees (AM-36).
+- **D40, condition met.** The plan review checked D5, D6, D27, D34, D35, D38 and D39 by name. After three rounds of corrections
+  (DESIGN section 13, AM-1 to AM-42) all seven pass. Kata's normal rule for ending a design review was not used.
+- **D34, open question to the operator.** Package installs had a finding in each round, and pnpm and yarn cannot be tested here. The
+  operator was asked whether Kata should install with npm and uv only, never install, or keep all four. Until the answer, the
+  install code (T4 step 6 and T14) is not started.
