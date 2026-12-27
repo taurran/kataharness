@@ -123,3 +123,18 @@ be told apart (AM-46).
 - Live tests: the field names `turn_context`, `approval_policy`, `approvals_reviewer` and `sandbox_policy`, and the reviewer value for automatic approval, come
   from the program's text and not from a real record. A wrong name gives `unknown` and `operator-stated`, never `matches`.
 - Not run for real: Linux and Windows.
+
+## T15, installed set and Codex adapter
+- `install_set.build(..., program_dirs=None)`: `None` keeps the recorded folders. It writes `current.json` last: `{platform: {commit, path, manifestSha256,
+  python, programDirs}}`. `commit` is the full id. An intact set of the same commit is used again, a damaged one is replaced as a whole.
+- T18: uninstall also removes `sets/.building-*`, `sets/.replaced-*`, `.source-*` and the platform's entry in `current.json`. Only `altered` and `foreign`
+  findings need the operator; an install puts `missing` and `stale` right. It must remove `stale` names that the new set no longer has, otherwise they
+  drop out of the record and stay behind. The adapter README names `sh install.sh --platform codex` and `kata_install.py --install-hooks --platform codex`.
+- T20, the check in `krun.py` before anything else is imported: `kata-set.json` lists every file and link except itself, also in `venv/`, with forward
+  slashes. A file's value is the SHA-256 of its bytes, a link's value that of `link:<target>`; no link is followed. Compare the manifest with
+  `manifestSha256` too. The host folder comes from `hostDir` in `host-codex.json`. `test_codex_bindings.py` checks BINDINGS.md against the real parser.
+- T17: a hooks-seen file is `{at, event, session}` and is named by the `session_id` of the hook's input. Whether that equals `CODEX_THREAD_ID` was not
+  observed. If it differs, `status` says "not seen", which is the safe direction. Live test.
+- T22: a question is recorded with `question` and `answer`, and a choice in addition with `choice`.
+- `uv` settings files are ignored during the build, so a proxy or certificate that is set only there has no effect. Environment variables do.
+- Not run for real: Windows, Linux, and any hook in a real Codex session.

@@ -253,7 +253,7 @@ adds Kata's entries to `$CODEX_HOME/hooks.json` (default `~/.codex/hooks.json`) 
 foreign entry, and points at scripts inside `<set>`. The session-start hook prints
 `{"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "..."}}`, as the Claude one does
 (`adapters/claude/hooks/kata-sessionstart.py:94-103`). The compaction hook takes the board snapshot and prints nothing,
-because Codex rejects unknown output fields. Each hook writes `<main>/.kata/hooks-seen/<session-id>.json`. `krun status`
+because Codex rejects unknown output fields. Each hook acts only in a project that Kata uses (`kata_scope`: `.kata/` or `kata.config` in `<main>`) and writes `<main>/.kata/hooks-seen/<session-id>.json` there. `krun status`
 reports hooks as active only if that file exists for this session, otherwise "not seen". *Trade-off:* hooks may never fire;
 the resume flow (L9) runs at every session start and after compaction regardless.
 
@@ -950,7 +950,7 @@ The returned map is recorded. No link is ever staged.
 changes the parent). It holds `tools/` without tests, `adapters/`, `protocol/`, `AGENTS.md`, `docs/`, and on Codex also `skills/`
 and `modules/`, plus `venv/` with only Kata's runtime dependencies.
 
-- The bootstrap resolves the commit and exports that commit's files with `git archive` into a new temporary folder. It passes
+- The bootstrap resolves the commit and exports that commit's files with `git archive` into a new folder `.source-*` in the install root, not in a temporary folder. It passes
   `--git-sha <commit> --set-source <folder>`. The engine copies from that folder, never from the working checkout. So uncommitted
   edits never enter the set.
 - `install_set.build(source, commit, platform, tools_python, install_root) -> Path` creates `venv/` with
@@ -1596,4 +1596,6 @@ offline experiment before it was written.
 | AM-44 | L22 | A read-only file system (`EROFS`) counts as a refused write, after Kata showed that it can write there itself | A sandbox on Linux can refuse a write that way; without this the proof could never pass there | T7 builder's report |
 | AM-45 | L7 | A refused commit takes a task from `verified-uncommitted` back to `unverified` | `--continue` starts only from `unverified`, so a task whose commit was refused could never go on | T6 builder's report |
 | AM-46 | L6, L5 | Without a session id from the host, two sessions cannot be told apart; `preflight` and `resume` say so. `INTENT.md` and `kata.config` lie at the top of `<main>`, as `protocol/config.md` and `protocol/intent.md` say | Left open in the text; the plan's live example had another place | T6 builder's report |
+| AM-47 | L4 | The hooks act only in a project that Kata uses | They run in every Codex session on the machine and would otherwise create `.kata/` in unrelated projects. A session that started before `.kata/` existed shows as "not seen" | T15 |
+| AM-48 | L30 | The installer exports the commit into the install root instead of a temporary folder | A sandboxed worker of a run on the same machine can write in temporary folders, and could change the files before they are copied and hashed | T18 |
 | AM-38 | Front text, sections 6 and 13 | Stale text corrected | Consistency | C-m7 |

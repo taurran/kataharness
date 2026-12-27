@@ -885,7 +885,7 @@ baseline skips remain. Then a fresh evaluator, the red-team review, and section 
      > skills are linked as today, the result says that worktrees cannot be created until the reinstall command is run
   4. `--install-hooks --platform codex` through `kata_host_settings.apply_hooks_change`, with the same consent flow.
   5. The Codex banner names the replacement for each `/kata-*` command (L3).
-  6. Bootstraps (section 2.3): resolve the commit, export its files with `git archive` into a new temporary folder, pass `--git-sha <commit> --set-source <folder>`, and remove the folder afterwards. Same for `.ps1`. Remove the `--host-dir ~/.codex` example at `install.sh:7`. Git stays in the shell.
+  6. Bootstraps (section 2.3): resolve the commit, export its files with `git archive` into a new folder `.source-*` in the install root (AM-48), pass `--git-sha <commit> --set-source <folder>`, and remove the folder afterwards. Same for `.ps1`. Remove the `--host-dir ~/.codex` example at `install.sh:7`. Git stays in the shell.
 - **verify:** `env -C tools PYTHONDONTWRITEBYTECODE=1 UV_NO_SYNC=1 UV_OFFLINE=1 UV_PROJECT_ENVIRONMENT="$KATA_VENV" uv run pytest -q -p no:cacheprovider "tests/test_kata_install.py::test_a8_1_codex_default_folder_shared_folders_and_bindings" tests/test_kata_install.py tests/test_install_cli_headless.py tests/test_install_update.py tests/test_install_banner_commands.py tests/test_install_commands.py tests/test_next_steps_banner.py tests/test_update_scripts.py tests/test_kata_install_vault_note.py`
 - **acceptance_criteria:**
   - A8.1: with a temporary home, skills and the four shared folders are in `.agents/skills` and `BINDINGS.md` is in the set. A8.2: nothing linked gives `ok: false` and a non-zero exit.
