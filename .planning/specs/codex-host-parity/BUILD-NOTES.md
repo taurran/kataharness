@@ -58,3 +58,16 @@ Facts from finished tasks that later tasks need. The conductor keeps this file. 
 - A program left behind by a worker that succeeded is not stopped (L38). `stop-check` (T11) has to find it.
 - T21: the `roles` row of `protocol/config.md` should name `modelNote`, the refusals and the Claude model error. The `_subprocess_runner` row of
   `protocol/exec-safety.md` is still true; closed input, group stop and approval policy `never` can be added.
+
+## T7, the sandbox
+- Pass `deps=run.deps` to `confined` and `prove`; their default is the real runner. `ensure_proved` uses `run.deps` by itself.
+- `confined` proves by itself when that is due, so no caller can skip it. Each call first runs `codex --version`; a proof adds two sandbox calls.
+- The root must be absolute, without links, with a `.git` entry, and must not contain `<main>` or `<common>`. Nothing runs when a project place lies
+  in `deps.temp_dirs`.
+- `notes=[]` collects the sentence about the fallback to strict. T16 passes it on in its result.
+- `record["sandbox"]` is `{profile, codexVersion, codexFilesDigest}` and serves hooks and checks.
+- T17: a crash during a proof can leave `.kata-probe-<16 hex>/` beside the root, with at most one empty file. It is not a run item. `sweep` removes
+  it when it holds nothing else, and names it otherwise.
+- Tests with a fake `codex` put only the fake's folder on `PATH`. Otherwise the real program can start with the user's real settings.
+- T21 states these limits: Linux and Windows are unverified. On Linux, `codex` may look for its sandbox helper on the project's `PATH`. On Windows a
+  `codex.cmd` is refused, because it needs a shell outside the sandbox.
