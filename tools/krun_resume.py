@@ -611,12 +611,20 @@ def _adopt_task_commit(run: Run, gap: Gap) -> str:
     return "It is recorded now."
 
 
+def freeze_hash(run: Run) -> str | None:
+    """The hash of the only plan that a ``freeze`` commit may bring: the checked one, and later the committed one.
+
+    After the first freeze no ``start-checks`` runs any more, so another plan could only get in unchecked.
+    """
+    return kw._plan(run).sha256 if run.record["plan"]["commit"] else run.record["plan"]["sha256"]
+
+
 def _adopt_kind_commit(run: Run, gap: Gap) -> str:
     """Record a ``freeze``, ``contract`` or ``closeout`` commit as ``commit`` would have."""
     known, trailers = run.record["plan"], _commit(run, gap.commit).trailers
     kind = trailers["Kata-Kind"][0]
     if kind == "freeze":
-        if not known["path"] or krun_plan.load_plan(run.repo, gap.commit, known["path"], codex_builds=True).sha256 != known["sha256"]:
+        if not known["path"] or krun_plan.load_plan(run.repo, gap.commit, known["path"], codex_builds=True).sha256 != freeze_hash(run):
             raise Refusal("other-plan", "the plan in this freeze commit is not the one that start-checks checked", (gap.commit,))
         known["commit"] = gap.commit
     elif kind == "contract":
