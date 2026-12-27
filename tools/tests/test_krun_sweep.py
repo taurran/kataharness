@@ -294,6 +294,20 @@ def test_a12_9_one_file_that_exists_nowhere_else_keeps_the_whole_rest(tmp_path, 
     assert not path.exists()
 
 
+def test_a12_9_katas_own_files_in_the_rest_go_only_with_an_equal_copy_in_the_record(tmp_path):
+    kit = Kit(tmp_path, ONE, landed=("T1",), files=IGNORE)
+    path = half_remove(kit)
+    saved = kit.dir / "diffs" / f"worktree-{kit.item(path)['id']}"
+    write(path / ".kata" / "uv-cache" / "x", "a cache\n")
+    write(path / ".kata" / "reports" / "r.json", "one\n")
+    assert ".kata/reports/r.json" in why(call(kit, "sweep").data["kept"], path)
+    write(saved / ".kata" / "reports" / "r.json", "another\n")
+    assert ".kata/reports/r.json" in why(call(kit, "sweep").data["kept"], path)
+    write(saved / ".kata" / "reports" / "r.json", "one\n")
+    call(kit, "sweep")
+    assert not path.exists() and (saved / ".kata" / "reports" / "r.json").read_text() == "one\n"
+
+
 def test_a12_9_the_rest_is_kept_while_a_program_uses_it_or_holds_another_repository(tmp_path, monkeypatch):
     kit = Kit(tmp_path, ONE, landed=("T1",))
     path = half_remove(kit)

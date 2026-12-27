@@ -278,8 +278,8 @@ def _is_half_removed(item: Mapping, listed: Mapping[str, Mapping]) -> bool:
 def _finish(run: Run, item: dict) -> kw.Removal:
     """Delete the rest of a worktree that Git no longer knows, if all of it can be had again.
 
-    That holds for a file whose content equals the recorded commit, and for L20's rebuildable files. One other file keeps
-    all of them. Each file is deleted by its name, so one that appears in the meantime keeps its folder.
+    That holds for a file whose content equals the recorded commit, for L20's rebuildable files, and for Kata's own files with
+    an equal copy in the record (AM-56). One other file keeps all of them. Each file is deleted by its name, so one that appears in the meantime keeps its folder.
     """
     path = Path(item["name"])
     size = kw._size(path)
@@ -299,7 +299,7 @@ def _finish(run: Run, item: dict) -> kw.Removal:
         tree = _blobs(run, commit)
         scan_nested(path, [name for name, (mode, _) in tree.items() if mode == "160000"])
         names = [name.removeprefix(f"{path.name}/") for name in kw._files_below(path.parent, path.name)]
-        lost, undeclared = _only_copies(run, path, tree, names)
+        lost, undeclared = _only_copies(run, path, tree, [name for name in names if name in tree or not _is_saved(run, item, path, name)])
         if lost:
             return kept(f"These are not in its commit and cannot be made again: {kw._listed(lost)}")
         if krun_process.can_inspect():
@@ -325,6 +325,19 @@ def _blobs(run: Run, commit: str) -> dict[str, tuple[str, str]]:
         mode, _, blob = facts.split(" ")
         found[name] = (mode, blob)
     return found
+
+
+def _is_saved(run: Run, item: Mapping, path: Path, name: str) -> bool:
+    """True for a cache of Kata, and for a file of Kata that lies unchanged in the record, where ``kw.remove`` copied it."""
+    parts = PurePosixPath(name).parts
+    if parts[0] != kw._OWN_FOLDER and name != kw._OWN_GRAPH:
+        return False
+    if len(parts) > 2 and parts[1] in kw._NOT_SAVED:
+        return True
+    try:
+        return read_in(run.dir, f"diffs/worktree-{item['id']}/{name}") == read_in(path, name)
+    except (Refusal, OSError):
+        return False
 
 
 def _only_copies(run: Run, path: Path, tree: Mapping[str, tuple[str, str]], names: Iterable[str]) -> tuple[list[str], tuple[str, ...]]:
