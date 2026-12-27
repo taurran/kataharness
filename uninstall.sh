@@ -18,6 +18,14 @@
 #   projects' AGENTS.md files are not crawled.  For each additional project:
 #     sh uninstall.sh --platform claude --target-dir /path/to/other-project
 #
+#   With --platform codex the skills in ~/.agents/skills go, and Kata's installed
+#   copy in ~/.kata-install (another folder: --install-root).  Kata's Codex hooks
+#   start files of that copy, so remove them first:
+#     "<home>/tools/.venv/bin/python" "<home>/tools/kata_install.py" \
+#       --uninstall-hooks --platform codex
+#   With --platform claude the copy goes too, unless --host-dir names another host
+#   folder and --install-root is not given.
+#
 # Re-running on an already-uninstalled target exits 0 (no-op).
 
 set -eu
