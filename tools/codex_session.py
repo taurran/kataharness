@@ -1,0 +1,143 @@
+"""codex_session.py - four settings from the record of the current Codex session, and nothing else.
+
+A session record holds a private conversation. This module keeps only the originator, the approval policy, the
+approval reviewer and the sandbox mode. Lines are read one at a time, a line of another type is not even parsed,
+and no error carries text from the file. A value that does not look like a setting becomes ``unknown``.
+
+The format is Codex's own and has no promise of stability: one JSON object per line with ``type`` and ``payload``.
+The first ``session_meta`` line describes the session, and the last ``turn_context`` line holds its current settings.
+Anything else is ``unknown``, and the run goes on with what the operator says.
+
+Contract: DESIGN L35.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+
+from krun_env import Problem
+
+UNKNOWN = "unknown"
+
+#: The originators of the interactive program in the terminal.
+_CLI = ("codex_cli_rs", "codex-tui", "codex-cli")
+_APP = "Codex Desktop"
+
+#: One word. A sentence is never a setting, so conversation text in the wrong place is not passed on.
+_WORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}")
+_SESSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{7,63}")
+_KINDS = (b'"session_meta"', b'"turn_context"')
+
+#: The names under which Codex records its automatic reviewer.
+_AUTOMATIC_REVIEWERS = ("auto_review", "guardian_subagent")
+
+
+@dataclass(frozen=True)
+class SessionInfo:
+    """What the record says, as read. It is never proof: a record can be edited by hand."""
+
+    originator: str = UNKNOWN
+    approval_policy: str = UNKNOWN
+    approval_reviewer: str = UNKNOWN
+    sandbox_mode: str = UNKNOWN
+    surface: str = UNKNOWN  # "app" | "cli" | "exec" | "unknown"
+
+
+def read_session(session_id: str | None, codex_home: str | os.PathLike[str]) -> SessionInfo:
+    """The settings of one session. Every field that cannot be read is ``unknown``; nothing is raised."""
+    if not session_id or not _SESSION_ID.fullmatch(session_id):
+        return SessionInfo()
+    originator, settings = None, {}
+    try:
+        records = list(Path(codex_home, "sessions").rglob(f"rollout-*{session_id}*.jsonl"))
+        if len(records) != 1:  # none, or no way to tell which one is meant
+            return SessionInfo()
+        for kind, payload in _entries(records[0]):
+            if kind == "turn_context":
+                settings = payload  # the last one is in force, also for a field that it leaves out
+            elif originator is None:  # a forked session repeats the entry of its parent further down
+                originator = _word(payload.get("originator"), _APP)
+    except OSError:
+        return SessionInfo()
+    originator = originator or UNKNOWN
+    return SessionInfo(
+        originator=originator,
+        approval_policy=_word(_variant(settings.get("approval_policy"))),
+        approval_reviewer=_word(settings.get("approvals_reviewer")),
+        sandbox_mode=_word(_tag(settings.get("sandbox_policy"))),
+        surface=_surface(originator),
+    )
+
+
+def _entries(record: Path) -> Iterator[tuple[str, dict]]:
+    """The two kinds of settings entries, as (type, payload). A line that is not whole JSON is left out."""
+    with open(record, "rb") as lines:
+        for line in lines:
+            if not any(kind in line for kind in _KINDS):
+                continue
+            try:
+                entry = json.loads(line)
+            except (ValueError, RecursionError):  # not passed on: the error holds the line
+                continue
+            if not isinstance(entry, dict) or entry.get("type") not in ("session_meta", "turn_context"):
+                continue
+            if isinstance(entry.get("payload"), dict):
+                yield entry["type"], entry["payload"]
+
+
+def _word(value: object, *also: str) -> str:
+    return value if isinstance(value, str) and (value in also or _WORD.fullmatch(value)) else UNKNOWN
+
+
+def _variant(value: object) -> object:
+    """A policy is a word, or an object whose only key is the word (``{"granular": {...}}``)."""
+    return next(iter(value)) if isinstance(value, dict) and len(value) == 1 else value
+
+
+def _tag(value: object) -> object:
+    """A sandbox policy is an object with the mode as its ``type``, or the mode itself."""
+    return value.get("type") if isinstance(value, dict) else value
+
+
+def _surface(originator: str) -> str:
+    if originator == _APP:
+        return "app"
+    if "exec" in originator:
+        return "exec"
+    return "cli" if originator in _CLI else UNKNOWN
+
+
+def approval_status(chosen: str, attended: bool, info: SessionInfo) -> tuple[str, list[Problem]]:
+    """Compare the operator's choice, ``automatic`` or ``on-the-spot``, with the session's record.
+
+    ``matches`` needs both settings read and right. Otherwise the status is ``operator-stated``; each problem
+    names a setting that differs. No problem then means that the record could not be read.
+    """
+    if chosen not in ("automatic", "on-the-spot"):
+        raise ValueError(f"not a way to approve: {chosen!r}")
+    problems = []
+    if not attended and chosen != "automatic":
+        problems.append(Problem(
+            "unattended-needs-automatic",
+            "An unattended run needs automatic approval. With on-the-spot approval it would wait for the operator.",
+            ("approval",),
+        ))
+    if info.approval_policy not in ("on-request", UNKNOWN):
+        problems.append(Problem(
+            "approval-policy-differs",
+            f"The session's approval policy is {info.approval_policy}. Kata needs on-request, so that Codex can ask to leave its sandbox.",
+            ("approval_policy",),
+        ))
+    reviewers = _AUTOMATIC_REVIEWERS if chosen == "automatic" else ("user",)
+    if info.approval_reviewer not in (*reviewers, UNKNOWN):
+        problems.append(Problem(
+            "approval-reviewer-differs",
+            f"The session's approval reviewer is {info.approval_reviewer}. For {chosen} approval it must be {reviewers[0]}.",
+            ("approvals_reviewer",),
+        ))
+    read = UNKNOWN not in (info.approval_policy, info.approval_reviewer)
+    return "matches" if read and not problems else "operator-stated", problems
