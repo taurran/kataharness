@@ -1,0 +1,214 @@
+[
+  {
+    "files": {
+      "__init__.py": "@functools.cache\ndef foo():\n    ...\n"
+    },
+    "hash": "ac91ba374104b121ca29987952c539b882b17235cae5a9bd915d457e5d0e4f35"
+  },
+  {
+    "files": {
+      "__init__.py": "MAX = 10\ndef foo(x):\n    ...\n"
+    },
+    "hash": "01d767042750e7a24d87947a94dcad4696d6d10c4b4baffe3c4ca1ebb0f06d82"
+  },
+  {
+    "files": {
+      "__init__.py": "MAX = 5\ndef foo(x):\n    ...\n"
+    },
+    "hash": "01d767042750e7a24d87947a94dcad4696d6d10c4b4baffe3c4ca1ebb0f06d82"
+  },
+  {
+    "files": {
+      "__init__.py": "async def foo(x):\n    ...\n"
+    },
+    "hash": "e99115f7b66d0846eba7991aecd2fd9e23d70f979cf692869be6ae5e84adf69e"
+  },
+  {
+    "files": {
+      "__init__.py": "class C(Base):\n    ...\n"
+    },
+    "hash": "7953364e83f96464d20566d998830479a2a820f4eac11fc846d5c345ceb725dc"
+  },
+  {
+    "files": {
+      "__init__.py": "class C:\n    ...\n"
+    },
+    "hash": "eb144710df4d1f015c0617a8addca5bfd39f4e60666dffa5fd591256856157c0"
+  },
+  {
+    "files": {
+      "__init__.py": "class C:\n    @property\n    def m(self):\n        ...\n"
+    },
+    "hash": "314b3780020d1f7f941dd02c2a4a8916201cc593bc20d2aadfed707b64fa82d6"
+  },
+  {
+    "files": {
+      "__init__.py": "class C:\n    def m(self):\n        ...\n"
+    },
+    "hash": "1ed6dda91aaff167d3874464ae0a7fbfd7dc7524617dcf9b0a53057c65708220"
+  },
+  {
+    "files": {
+      "__init__.py": "def bar(\n    x: int,  # the x\n    y: str,\n) -> int:\n    ...\n"
+    },
+    "hash": "e2c962a08d709171ed1240972e12111e03d73637ff679a2d48260eb4d3b50438"
+  },
+  {
+    "files": {
+      "__init__.py": "def bar(x):\n    ...\n"
+    },
+    "hash": "f2de2dec54b41d1571967d79f1789bcc12c3d58b307b84395b79b345c2e456ea"
+  },
+  {
+    "files": {
+      "__init__.py": "def bar(x: int, y: str) -> int:\n    ...\n"
+    },
+    "hash": "e2c962a08d709171ed1240972e12111e03d73637ff679a2d48260eb4d3b50438"
+  },
+  {
+    "files": {
+      "__init__.py": "def bar(x=(1)):\n    ...\n"
+    },
+    "hash": "f72bdc5de95eed0e03a1fb25711c968dc3bbc93dad2358cfa38405f973c73411"
+  },
+  {
+    "files": {
+      "__init__.py": "def bar(x=(1,)):\n    ...\n"
+    },
+    "hash": "5af8bfa57c1380a2663543686916f52076903f07b4af7910f83c98edc6bc5a29"
+  },
+  {
+    "files": {
+      "__init__.py": "def foo( x , y ):\n    ...\n"
+    },
+    "hash": "5ce2dded208fce8906409dfac069e276e2a65b6f14244aad998df285c06cfd76"
+  },
+  {
+    "files": {
+      "__init__.py": "def foo():\n    ...\n"
+    },
+    "hash": "62048a78e2f03cdc55002db5bef367c894df32dfa5307dfee057551eb633f032"
+  },
+  {
+    "files": {
+      "__init__.py": "def foo(\n    x,\n    y,\n):\n    ...\n"
+    },
+    "hash": "5ce2dded208fce8906409dfac069e276e2a65b6f14244aad998df285c06cfd76"
+  },
+  {
+    "files": {
+      "__init__.py": "def foo(x) -> int:\n    ...\n"
+    },
+    "hash": "c679eb9a42c87d45282160d2ef1c06c90a9112b8846c7e11d840ce700cd103db"
+  },
+  {
+    "files": {
+      "__init__.py": "def foo(x):\n    ...\n"
+    },
+    "hash": "01d767042750e7a24d87947a94dcad4696d6d10c4b4baffe3c4ca1ebb0f06d82"
+  },
+  {
+    "files": {
+      "__init__.py": "def foo(x):\n    def helper():\n        return 1\n    class Inner:\n        pass\n    return helper\n"
+    },
+    "hash": "01d767042750e7a24d87947a94dcad4696d6d10c4b4baffe3c4ca1ebb0f06d82"
+  },
+  {
+    "files": {
+      "__init__.py": "def foo(x,  # note\n        y):\n    ...\n"
+    },
+    "hash": "5ce2dded208fce8906409dfac069e276e2a65b6f14244aad998df285c06cfd76"
+  },
+  {
+    "files": {
+      "__init__.py": "def foo(x,  y):\n    ...\n"
+    },
+    "hash": "5ce2dded208fce8906409dfac069e276e2a65b6f14244aad998df285c06cfd76"
+  },
+  {
+    "files": {
+      "__init__.py": "def foo(x, *, y):\n    ...\n"
+    },
+    "hash": "1063f01a2dd9fdcb057990f7e1bb65a239948d4d16921e87a735ea568815d4ac"
+  },
+  {
+    "files": {
+      "__init__.py": "def foo(x, y):\n    ...\n"
+    },
+    "hash": "5ce2dded208fce8906409dfac069e276e2a65b6f14244aad998df285c06cfd76"
+  },
+  {
+    "files": {
+      "__init__.py": "def foo(x,y):\n    ...\n"
+    },
+    "hash": "5ce2dded208fce8906409dfac069e276e2a65b6f14244aad998df285c06cfd76"
+  },
+  {
+    "files": {
+      "__init__.py": "def foo(x: int) -> str:\n    ...  # KATA-CONTRACT-STUB\n"
+    },
+    "hash": "ed911014874d253a19641844a24a58eb87dde1cb3996d1272df58c9cb5cd5370"
+  },
+  {
+    "files": {
+      "__init__.py": "def foo(x: int) -> str:\n    return str(x)\n"
+    },
+    "hash": "ed911014874d253a19641844a24a58eb87dde1cb3996d1272df58c9cb5cd5370"
+  },
+  {
+    "files": {
+      "__init__.py": "def foo(x: int, y: int) -> str:\n    return str(x)\n"
+    },
+    "hash": "effaea4f3297336a186e6242c69418ad9c4cdb20cf091f8cd2a39cf78286f04c"
+  },
+  {
+    "files": {
+      "__init__.py": "def foo(x: int, y: int, z: int) -> str:\n    return str(x)\n"
+    },
+    "hash": "a936db559dd69ae7318db634bcb545cba70bb873ec7639e3a0f3d46aa1fa9f42"
+  },
+  {
+    "files": {
+      "__init__.py": "def foo(x=1):\n    ...\n"
+    },
+    "hash": "f7c5193eeb79d928337021a9de01b54759c249603ea7d8b8828a1360f8cc8a7a"
+  },
+  {
+    "files": {
+      "__init__.py": "def foo(x=2):\n    ...\n"
+    },
+    "hash": "62a3e33c6779e506871f23bbd5ab507cb3fd766ab8fd7ab9d07d4cfbfe762c93"
+  },
+  {
+    "files": {
+      "__init__.py": "def foo(x=\"#\", y=2):\n    ...\n"
+    },
+    "hash": "cd341b6a83a2ccffda83495fba28550fee091768d19a68c9bcc20cdc47579b14"
+  },
+  {
+    "files": {
+      "__init__.py": "def foo(x=\"#\", y=3):\n    ...\n"
+    },
+    "hash": "e62cc55746da4b99de0aeb61ab45e52f8353c983201aa7f0bee05478fb71e1ea"
+  },
+  {
+    "files": {
+      "__init__.py": "def foo(x=\"#\", z=9, *, q=None):\n    ...\n"
+    },
+    "hash": "7c1e6263187cba7f74dcd3f6d439a68b6d6d41ebb47f9022b275a1fd2eb7d4a8"
+  },
+  {
+    "files": {
+      "a.py": "def f():\n    ...\n",
+      "b.py": "def g():\n    ...\n"
+    },
+    "hash": "39152da8e90e0f69d4c92b546bcdde8e18cda02c15ae960924e017fa937afded"
+  },
+  {
+    "files": {
+      "a.py": "def g():\n    ...\n",
+      "b.py": "def f():\n    ...\n"
+    },
+    "hash": "dd633b0769695e5c84e443048b8e2fd3b5a42efe675b2a20bde9cc6f20a92bc6"
+  }
+]

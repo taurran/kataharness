@@ -1,0 +1,5 @@
+{
+  "compact": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"additionalContext\": \"KataHarness re-anchor (post-compaction / resumed session): before doing anything else, re-anchor on the newest `.planning/HANDOFF.md` \\u2014 read it in the Read-in order it prescribes and confirm the green numbers. Then apply the handoff staleness rule (protocol/handoff.md): if any board DONE/DECISION line is newer than the HANDOFF.md git commit, the handoff is demoted from sole-anchor to context-input and the kata-orient 3-tier rebuild is authoritative. Rebuild full context via kata-orient (3-tier). Orientation tiers consume it 1:1.\"}}\n",
+  "no-handoff": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"additionalContext\": \"KataHarness re-anchor (post-compaction / resumed session): no `.planning/HANDOFF.md` was found in this repo \\u2014 there is no durable handoff to anchor on. Before doing anything else, rebuild full context via a kata-orient full 3-tier rebuild.\"}}\n",
+  "startup": ""
+}

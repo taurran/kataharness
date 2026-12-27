@@ -8,8 +8,8 @@ Implements the five-step restore flow from DESIGN §2 B3:
 3. compute_redispatch_set — re-dispatch set = frozen PLAN tasks MINUS tasks with an
    integration commit (mapped via the Kata-Task: trailer in each integration commit).
    The folded board CORROBORATES in-flight ownership but NEVER gates the set.
-4. cleanup_stale_task   — git worktree prune + SALVAGE-RENAME the stale
-   task/<id> branch (never force-delete) so a fresh re-dispatch cannot collide
+4. cleanup_stale_task   — clear the stale record of this task's own worktree +
+   SALVAGE-RENAME the stale task/<id> branch (never force-delete) so a fresh re-dispatch cannot collide
    while the dead worker's commits stay recoverable under kata-salvage/<id>-<sha>.
 5. restore (top-level)  — orchestrates steps 1–4 and writes the board back to
    .kata/board.md WITHOUT rotation (no archive file).
@@ -20,8 +20,12 @@ Invariants (DESIGN §2 B3 / §0 C2 / §0 L1):
 - Re-dispatch set = PLAN-derived, never board-derived.
 - Board corroborates, never gates.
 - Tier-2 (integration history) is AUTHORITATIVE for DONE.
-- Cleanup discards a dead worker's WORKTREE path (worktree prune) but NEVER
-  destroys the task branch itself — it is salvage-renamed, never re-attached.
+- Cleanup clears the record of a dead worker's WORKTREE only when its folder is gone,
+  and only for the task being cleaned: ``git worktree prune`` is never run, because it
+  also drops the records of other tasks, runs and unplugged drives.  It NEVER destroys
+  the task branch itself — it is salvage-renamed, never re-attached.
+- With a ``run_id`` the branches are ``kata/<run-id>/task/<task>`` and
+  ``kata/<run-id>/integration``; without one, ``task/<task>`` and ``integration``.
 - A DEGRADED scan (integration history unreadable / board unreadable / etc.)
   performs NO cleanup at all — the fail-SAFE direction for re-dispatch
   (assume nothing is done ⇒ redispatch everything) is the fail-DANGEROUS
@@ -778,12 +782,14 @@ def compute_redispatch_set(
 # ---------------------------------------------------------------------------
 
 
-def cleanup_stale_task(repo_root: str, task_id: str) -> None:
+def cleanup_stale_task(repo_root: str, task_id: str, run_id: str | None = None) -> None:
     """Clean up a dead worker's stale worktree registration and SALVAGE its branch.
 
     Steps (DESIGN §2 B3 step 4 / §0 C2):
-    1. ``git worktree prune`` — removes stale ``.git/worktrees/<name>`` metadata
-       for any worktree whose path no longer exists.
+    1. ``git worktree remove <path>`` for the worktree that has this task's branch
+       checked out, and only when its folder no longer exists.  A folder that is still
+       there may hold unfinished work and is left alone.  Records of other worktrees
+       are never touched, so ``git worktree prune`` is not used.
     2. Salvage-rename the dead worker's branch — ``git branch -m -- task/<task_id>
        kata-salvage/<task_id>-<short-sha>`` — so a fresh ``worktree add -b
        task/<task_id>`` never collides on the name, WITHOUT destroying the dead
@@ -800,8 +806,7 @@ def cleanup_stale_task(repo_root: str, task_id: str) -> None:
        degraded-scan skip, which additionally refuses to even call this function
        when the re-dispatch set is not verified-safe).
 
-    Half-written worktree artifacts are discarded from their PATH (worktree
-    prune); the task branch itself is preserved, never destroyed.  Both steps are
+    The task branch itself is preserved, never destroyed.  Both steps are
     best-effort: failures are silently swallowed so restore can continue.  If the
     ``task/<task_id>`` branch does not exist, or the salvage name already exists
     (idempotent re-run on the same tip SHA — already salvaged), this is a no-op.
@@ -813,28 +818,45 @@ def cleanup_stale_task(repo_root: str, task_id: str) -> None:
     task_id:
         The task identifier (e.g. ``"T1"``).  The branch ``task/<task_id>``
         is salvage-renamed if it exists.
+    run_id:
+        The run the task belongs to.  When given, the branch is
+        ``kata/<run_id>/task/<task_id>`` instead of ``task/<task_id>``.
     """
     root = Path(repo_root).resolve()
+    branch = f"task/{task_id}" if run_id is None else f"kata/{run_id}/task/{task_id}"
 
-    # 1. Prune stale worktree metadata (.git/worktrees/<name>/ for missing paths)
+    # 1. Clear the stale record of this task's own worktree, and no other.
     try:
-        subprocess.run(
-            ["git", "worktree", "prune"],
+        listing = subprocess.run(
+            ["git", "worktree", "list", "--porcelain"],
             cwd=str(root),
             capture_output=True,
+            encoding="utf-8",
+            errors="replace",
             check=True,
-            timeout=_GIT_TIMEOUT_S,  # Q-16: a hung prune ⇒ best-effort skip (non-fatal)
-        )
+            timeout=_GIT_TIMEOUT_S,  # Q-16: a hung listing ⇒ best-effort skip (non-fatal)
+        ).stdout
+        path = ""
+        for line in listing.splitlines():
+            if line.startswith("worktree "):
+                path = line[len("worktree "):]
+            elif line == f"branch refs/heads/{branch}" and not Path(path).exists():
+                subprocess.run(
+                    ["git", "worktree", "remove", "--", path],
+                    cwd=str(root),
+                    capture_output=True,
+                    check=True,
+                    timeout=_GIT_TIMEOUT_S,  # Q-16: a hung remove ⇒ best-effort skip (non-fatal)
+                )
     except (subprocess.CalledProcessError, OSError, subprocess.TimeoutExpired):
-        pass  # prune failure is non-fatal
+        pass  # clearing the record is best-effort, e.g. Git keeps a locked one
 
     # 2. Salvage-rename the dead worker's task branch — never force-delete.
-    branch = f"task/{task_id}"
     try:
         # No `--` guard here: `git rev-parse --short -- <rev>` treats the rev as a
         # pathspec after `--` and fails ("Needed a single revision") — verified
-        # empirically. Safe without it: `branch` always carries the `task/` prefix,
-        # so it can never be misparsed as a flag.
+        # empirically. Safe without it: `branch` always carries the `task/` or `kata/`
+        # prefix, so it can never be misparsed as a flag.
         sha_result = subprocess.run(
             ["git", "rev-parse", "--short", branch],
             cwd=str(root),
@@ -878,6 +900,7 @@ def restore(
     repo_root: str = ".",
     plan_path: str | None = None,
     integration_branch: str = "integration",
+    run_id: str | None = None,
 ) -> dict[str, Any]:
     """Full restore flow (DESIGN §2 B3, the five steps).
 
@@ -888,8 +911,8 @@ def restore(
        concurrency reduce (``fold_board``).
     3. Re-dispatch set = frozen PLAN tasks MINUS tasks with integration
        commits.  The folded board CORROBORATES, never gates.
-    4. C2 cleanup for each re-dispatch task: ``git worktree prune`` +
-       salvage-rename the stale ``task/<id>`` branch (never delete).  Skipped
+    4. C2 cleanup for each re-dispatch task: clear the stale record of its own
+       worktree + salvage-rename the stale task branch (never delete).  Skipped
        ENTIRELY when the scan is degraded — see ``degraded`` below.
     5. Write the board back to ``.kata/board.md`` WITHOUT rotation
        (no ``.kata/board.<utc>.archive.md`` created).
@@ -906,7 +929,11 @@ def restore(
         If ``None``, plan_tasks is empty and re-dispatch set = empty.
     integration_branch:
         The branch holding durable integration commits (kata-orchestrate step 5).
-        Defaults to ``"integration"``.
+        Defaults to ``"integration"``.  Not used when ``run_id`` is given.
+    run_id:
+        The id of the run to restore.  When given, the integration branch is
+        ``kata/<run_id>/integration`` and task branches are
+        ``kata/<run_id>/task/<task>``.  ``None`` keeps the names without a run id.
 
     Returns
     -------
@@ -959,6 +986,9 @@ def restore(
     detection = detect_lost_run(repo_root)
     if not detection["lost"]:
         return _empty
+
+    if run_id is not None:
+        integration_branch = f"kata/{run_id}/integration"
 
     # Step 2 — read board from the orphan ref; fold to frontier
     # Q-14: the orphan-trail board read is fail-soft (board "corroborates, never gates",
@@ -1017,7 +1047,7 @@ def restore(
         )
     else:
         for task_id in redispatch:
-            cleanup_stale_task(repo_root, task_id)
+            cleanup_stale_task(repo_root, task_id, run_id)
 
     # Step 5 — restore board to .kata/board.md WITHOUT rotation
     # (no .kata/board.<utc>.archive.md created — see DESIGN §2 B3 step 5)

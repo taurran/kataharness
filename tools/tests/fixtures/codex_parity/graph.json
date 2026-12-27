@@ -1,0 +1,13 @@
+{
+  "commit": "b09dd90",
+  "edges": 6459,
+  "edgesDigest": "ff822e72600efc1842dece75adfd630d1762a88267aff79e63761523c0f00fd0",
+  "graph": "f7bbc295b0fcbe659747ef16119c9b421c44ef9c849c4ee71fda8b4a544bc19f",
+  "metaKeys": [
+    "backend",
+    "generatedAt",
+    "repoHash"
+  ],
+  "nodeIds": "243ff600ca3ebad84b02f019807436851b2b1d7c91d534d510b7d927e925d760",
+  "nodes": 5572
+}

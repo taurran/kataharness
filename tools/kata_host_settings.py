@@ -1,15 +1,18 @@
-"""kata_host_settings.py — render + merge kata's Claude Code host-settings snippet (CG-L2).
+"""kata_host_settings.py — render + merge kata's host-settings snippet (CG-L2; Codex: L4).
 
 The conductor-gauge chain (DESIGN ``.planning/specs/conductor-gauge-wiring/DESIGN.md``,
 freeze-gate F-7) is deployed by merging ``adapters/claude/settings.snippet.json`` into the
-operator's GLOBAL ``~/.claude/settings.json``.  This module owns that merge:
+operator's GLOBAL ``~/.claude/settings.json``.  With ``platform="codex"`` the same steps
+merge ``<set>/adapters/codex/hooks.snippet.json`` into ``$CODEX_HOME/hooks.json``, where
+``<set>`` is Kata's installed copy.  This module owns that merge:
 
 Pure core (no I/O — independently testable)
 -------------------------------------------
-``render_snippet(snippet, repo, venv_exists=None) -> dict``
-    Resolve every ``<repo>`` placeholder to the absolute repo path and pick the python
-    executable (the repo venv's ``python.exe`` when present, else bare ``python``).  The
-    snippet is treated as GENERIC data — statusLine plus every hooks event present in the
+``render_snippet(snippet, repo, venv_exists=None, os_name=os.name) -> dict``
+    Resolve every ``<repo>`` placeholder to the absolute repo path and point every command
+    at the repo venv's python for this operating system (L44).  A missing python raises
+    :class:`HostSettingsError` with the command that creates it.  The snippet is treated as
+    GENERIC data — statusLine plus every hooks event present in the
     file is rendered; no event list is hard-coded here.
 ``merge_host_settings(existing, rendered) -> (merged, report)``
     Hook entries APPEND (never remove/reorder the user's own entries); idempotent (kata
@@ -65,12 +68,12 @@ import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
-#: Repo-relative path of the venv python the snippet commands prefer when it exists.
+#: Repo-relative venv python as the Claude snippet writes it (the Windows path).  Rendering
+#: replaces it with :func:`venv_python_rel`.
 VENV_PYTHON_REL = "tools/.venv/Scripts/python.exe"
 
-#: The snippet's quoted-venv-python placeholder token (replaced as ONE unit so the
-#: quotes collapse correctly when falling back to bare ``python``).
-_VENV_TOKEN = f'"<repo>/{VENV_PYTHON_REL}"'
+#: Set-relative python as the Codex snippet writes it (the POSIX path).
+_SET_PYTHON_REL = "venv/bin/python"
 
 #: Marker suffix used to identify kata-owned entries structurally: every command in the
 #: snippet references a script under ``<repo>/adapters/claude/``.
@@ -132,16 +135,34 @@ def is_chain_eligible(command_str: str) -> bool:
 # --------------------------------------------------------------------------- #
 
 
+def venv_python_rel(os_name: str = os.name) -> str:
+    """Repo-relative path of the tool environment's python on *os_name* (L44)."""
+    return VENV_PYTHON_REL if os_name == "nt" else "tools/.venv/bin/python"
+
+
+def _check_platform(platform: str) -> None:
+    if platform not in ("claude", "codex"):
+        raise ValueError(f"kata_host_settings: unsupported platform {platform!r}")
+
+
 def render_snippet(
     snippet: dict,
     repo: Path,
     venv_exists: bool | None = None,
+    os_name: str = os.name,
+    platform: str = "claude",
 ) -> dict:
     """Resolve every ``<repo>`` placeholder in *snippet* against the absolute *repo* path.
 
-    Python-executable rule (CG-L2): commands use ``<repo>/tools/.venv/Scripts/python.exe``
-    when it is present, else bare ``python``.  ``venv_exists`` parameterizes the existence
-    check for testability; ``None`` (the default) probes the real filesystem once.
+    Python-executable rule (L44): commands use the python of the tool environment, at its
+    path on *os_name* (:func:`venv_python_rel`).  There is no fallback to a bare ``python``:
+    when that file does not exist, :class:`HostSettingsError` names the command that creates
+    it.  ``venv_exists`` parameterizes the existence check (testability, and uninstall, which
+    needs no python); ``None`` (the default) probes the real filesystem once.
+
+    With ``platform="codex"``, *repo* is the installed set: the placeholder is ``<set>``, the
+    python is ``<set>/venv/bin/python`` (``venv/Scripts/python.exe`` on Windows), and only the
+    snippet's ``hooks`` are rendered, because Codex has no status line.
 
     Paths are emitted with forward slashes (the snippet convention — valid on Windows and
     chain-eligibility-safe: backslash is a rejected metacharacter).  The snippet structure
@@ -150,19 +171,38 @@ def render_snippet(
     """
     if not isinstance(snippet, dict):
         raise ValueError("kata_host_settings: snippet must be a JSON object")
+    _check_platform(platform)
     repo_posix = _safe_abs(repo).as_posix()
+    if platform == "claude":
+        placeholder, snippet_python = "<repo>", VENV_PYTHON_REL
+        python_rel = venv_python_rel(os_name)
+        remedy = f'create it with: uv sync --frozen --project "{repo_posix}/tools"'
+    else:
+        placeholder, snippet_python = "<set>", _SET_PYTHON_REL
+        python_rel = "venv/Scripts/python.exe" if os_name == "nt" else _SET_PYTHON_REL
+        remedy = "the installed copy is incomplete; run Kata's installer again with --platform codex"
+        snippet = {"hooks": snippet.get("hooks") or {}}
+    python = f"{repo_posix}/{python_rel}"
     if venv_exists is None:
-        venv_exists = (Path(repo_posix) / VENV_PYTHON_REL).exists()
-    py_token = f'"{repo_posix}/{VENV_PYTHON_REL}"' if venv_exists else "python"
+        venv_exists = Path(python).exists()
+    if not venv_exists:
+        raise HostSettingsError(
+            f"kata_host_settings: the hooks need the Python at {python}, which does not exist — {remedy}"
+        )
 
     def render_str(s: str) -> str:
-        # 1. The quoted venv-python token collapses to the chosen interpreter.
-        s = s.replace(_VENV_TOKEN, py_token)
-        # 2. A bare leading `python ` interpreter upgrades to the venv when present.
-        if venv_exists and s.startswith("python "):
-            s = py_token + s[len("python"):]
-        # 3. Every remaining `<repo>` placeholder resolves to the absolute repo path.
-        return s.replace("<repo>", repo_posix)
+        # 1. The python path as the snippet writes it becomes this system's path.
+        s = s.replace(f"{placeholder}/{snippet_python}", python)
+        # 2. A bare leading `python ` interpreter becomes the same python.
+        if s.startswith("python "):
+            s = f'"{python}"' + s[len("python"):]
+        # 3. Every remaining placeholder resolves to the absolute path.
+        s = s.replace(placeholder, repo_posix)
+        if platform == "codex" and "<repo>" in s:
+            raise HostSettingsError(
+                f"kata_host_settings: the Codex snippet may only use <set>, found <repo> in {s!r}"
+            )
+        return s
 
     def walk(node):
         if isinstance(node, str):
@@ -203,26 +243,39 @@ def _iter_strings(node):
             yield from _iter_strings(v)
 
 
-def _kata_marker(rendered: dict) -> str:
+#: A Codex script inside an installed set, as rendered: the folder of all sets, then the set.
+_CODEX_MARKER_RE = re.compile(r'"([^"]+/)[^"/]+/adapters/codex/')
+
+
+def _kata_marker(rendered: dict) -> str | re.Pattern[str]:
     """The rendered repo's ``…/adapters/claude/`` path — kata's structural identity.
 
     Extracted from the rendered snippet itself (every command references a script under
-    that directory).  Fail-closed: a rendered snippet with no such command cannot support
+    that directory).  For Codex it is a pattern that matches the adapter of *every* set in
+    the same folder: each commit is installed as a new set, so an update must find the
+    entries of the set before it.  Fail-closed: a rendered snippet with no such command cannot support
     idempotent merge/unmerge, so raise rather than guess.
     """
     for s in _iter_strings(rendered):
         m = _MARKER_RE.search(s)
         if m:
             return m.group(1) + _ADAPTER_SEGMENT
+        m = _CODEX_MARKER_RE.search(s)
+        if m:
+            return re.compile(re.escape(m.group(1)) + r'[^"/]+/adapters/codex/')
     raise ValueError(
-        "kata_host_settings: rendered snippet contains no <repo>/adapters/claude/ command — "
-        "cannot identify kata entries structurally"
+        "kata_host_settings: rendered snippet contains no <repo>/adapters/claude/ or "
+        '"<set>/adapters/codex/ command — cannot identify kata entries structurally'
     )
 
 
-def _is_kata_entry(entry, marker: str) -> bool:
+def _has_marker(text: str, marker: str | re.Pattern[str]) -> bool:
+    return marker in text if isinstance(marker, str) else marker.search(text) is not None
+
+
+def _is_kata_entry(entry, marker: str | re.Pattern[str]) -> bool:
     """A hook entry is kata's iff any string inside it contains the kata adapter path."""
-    return any(marker in s for s in _iter_strings(entry))
+    return any(_has_marker(s, marker) for s in _iter_strings(entry))
 
 
 # --------------------------------------------------------------------------- #
@@ -325,7 +378,7 @@ def merge_host_settings(
             report["statusline"] = "set"
         else:
             cmd = existing_sl.get("command", "") if isinstance(existing_sl, dict) else ""
-            if marker in cmd:
+            if _has_marker(cmd, marker):
                 # already kata's (plain or chain-wrapped) — idempotent no-op.
                 report["statusline"] = "noop"
             elif is_chain_eligible(cmd):
@@ -412,7 +465,7 @@ def unmerge_host_settings(existing: dict, rendered: dict) -> tuple[dict, dict]:
     sl = cleaned.get("statusLine")
     if isinstance(sl, dict):
         cmd = sl.get("command", "")
-        if marker in cmd:
+        if _has_marker(cmd, marker):
             idx = cmd.find(_CHAIN_SEP)
             if idx != -1:
                 # chain-wrapped user command — restore the verbatim original tail.
@@ -440,8 +493,15 @@ def unmerge_host_settings(existing: dict, rendered: dict) -> tuple[dict, dict]:
 # --------------------------------------------------------------------------- #
 
 
-def host_settings_path(host_dir: str | Path | None = None) -> Path:
-    """``<host_dir>/settings.json`` (default host_dir: ``~/.claude``)."""
+def host_settings_path(host_dir: str | Path | None = None, platform: str = "claude") -> Path:
+    """``<host_dir>/settings.json`` (default host_dir: ``~/.claude``).
+
+    For Codex: ``<host_dir>/hooks.json`` (default host_dir: ``$CODEX_HOME``, else ``~/.codex``).
+    """
+    _check_platform(platform)
+    if platform == "codex":
+        codex_home = host_dir or os.environ.get("CODEX_HOME") or Path.home() / ".codex"
+        return _safe_abs(codex_home) / "hooks.json"
     base = _safe_abs(host_dir) if host_dir is not None else (Path.home() / ".claude")
     return base / "settings.json"
 
@@ -524,9 +584,14 @@ def settings_diff(before: dict, after: dict, path: Path) -> str:
     )
 
 
-def default_snippet_path(repo: str | Path) -> Path:
-    """``<repo>/adapters/claude/settings.snippet.json`` — the adapter's snippet."""
-    return _safe_abs(repo) / "adapters" / "claude" / "settings.snippet.json"
+def default_snippet_path(repo: str | Path, platform: str = "claude") -> Path:
+    """``<repo>/adapters/claude/settings.snippet.json`` — the adapter's snippet.
+
+    For Codex: ``<set>/adapters/codex/hooks.snippet.json``.
+    """
+    _check_platform(platform)
+    name = "hooks.snippet.json" if platform == "codex" else "settings.snippet.json"
+    return _safe_abs(repo) / "adapters" / platform / name
 
 
 def apply_hooks_change(
@@ -537,6 +602,8 @@ def apply_hooks_change(
     venv_exists: bool | None = None,
     snippet_path: str | Path | None = None,
     auto_compact_window: int | None = None,
+    os_name: str = os.name,
+    platform: str = "claude",
 ) -> dict:
     """Render + merge (or unmerge) kata's snippet into the host settings file.
 
@@ -550,15 +617,30 @@ def apply_hooks_change(
     removes the key), so the key change appears in the consent diff and lands in
     the same backup-first atomic write.
 
-    Returns ``{ok, changed, dryRun, uninstall, path, backup, report, diff}``.
-    Raises :class:`HostSettingsError` (fail-closed, D136) on an unparseable host file.
-    """
-    repo_abs = _safe_abs(repo)
-    sp = _safe_abs(snippet_path) if snippet_path is not None else default_snippet_path(repo_abs)
-    snippet = json.loads(sp.read_text(encoding="utf-8-sig"))
-    rendered = render_snippet(snippet, repo_abs, venv_exists=venv_exists)
+    L44: an install without the hook python fails before anything is written.  An uninstall
+    needs no python, so it still works when that python is gone.
 
-    path = host_settings_path(host_dir)
+    L4: with ``platform="codex"``, *repo* is the installed set and *host_dir* is the folder
+    that holds ``hooks.json`` (default ``$CODEX_HOME``, else ``~/.codex``).
+
+    Returns ``{ok, changed, dryRun, uninstall, path, backup, report, diff}``.
+    Raises :class:`HostSettingsError` (fail-closed, D136) on an unparseable host file or a
+    missing hook python.
+    """
+    if platform != "claude" and auto_compact_window is not None:
+        raise HostSettingsError("kata_host_settings: autoCompactWindow is a Claude Code setting only")
+    repo_abs = _safe_abs(repo)
+    sp = _safe_abs(snippet_path) if snippet_path is not None else default_snippet_path(repo_abs, platform)
+    snippet = json.loads(sp.read_text(encoding="utf-8-sig"))
+    rendered = render_snippet(
+        snippet,
+        repo_abs,
+        venv_exists=True if uninstall else venv_exists,
+        os_name=os_name,
+        platform=platform,
+    )
+
+    path = host_settings_path(host_dir, platform)
     existing = read_host_settings(path)  # fail-closed on corruption
     if uninstall:
         new, report = unmerge_host_settings(existing, rendered)

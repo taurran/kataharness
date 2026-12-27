@@ -1,0 +1,52 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "compact|resume",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"<home>/tools/.venv/Scripts/python.exe\" \"<home>/adapters/claude/hooks/kata-sessionstart.py\""
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"<home>/tools/.venv/Scripts/python.exe\" \"<home>/adapters/claude/hooks/kata-precompact.py\""
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"<home>/tools/.venv/Scripts/python.exe\" \"<home>/adapters/claude/hooks/kata-git-guard.py\""
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"<home>/tools/.venv/Scripts/python.exe\" \"<home>/adapters/claude/hooks/kata-gauge-check.py\""
+          }
+        ]
+      }
+    ]
+  },
+  "statusLine": {
+    "type": "command",
+    "command": "\"<home>/tools/.venv/Scripts/python.exe\" \"<home>/adapters/claude/statusline.py\"",
+    "padding": 1,
+    "refreshInterval": 1
+  }
+}
