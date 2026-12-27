@@ -182,3 +182,12 @@ App tool availability in the default mode, from the session's own tool declarati
 ## Not established
 Hooks firing or being trusted in the app · approval stops, resume, compaction and disconnect on either surface ·
 a real Kata run conducted by Codex · Windows behaviour · the contents of unpublished A2A work.
+
+## Checks made while gating the design (2026-12-27)
+
+- **P69:** Vitest 5.1.2 matches `-t` against names joined with ` > `, while its JSON `fullName` joins with a space. A pattern built
+  from `fullName` skipped nothing inside a `describe` block. `^(?! ?cart(?: > | )adds an item$)` skipped exactly that test and ran
+  the other four. `--exclude <file>` left out exactly that file.
+- **P70:** inside `codex sandbox`, a TCP connect to a public address failed at once with `EPERM` in both `:workspace` and the
+  local-only profile; the same connect worked outside. A connect to this machine was refused with `EPERM` in `:workspace` and
+  reached the local network in the local-only profile. Tested on macOS only.
