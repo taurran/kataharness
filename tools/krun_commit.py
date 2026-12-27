@@ -686,8 +686,10 @@ def _judge_freeze(run: Run, parent: str, tree: str, changed: list[str], trailers
         old, new = ((_blob(run, one, ".gitignore") or b"").decode("utf-8", "surrogateescape").splitlines() for one in (parent, tree))
         if [line for line in new if line not in _KATA_LINES or line in old] != old:
             raise Refusal("gitignore-line", "a freeze commit may add the line for .kata to .gitignore, and change nothing else in it", (".gitignore",))
-    if krun_plan.load_plan(run.repo, tree, known["path"], codex_builds=run.record["codexBuilds"]).sha256 != known["sha256"]:
-        raise Refusal("other-plan", "the plan in this freeze commit is not the one that start-checks checked. Run start-checks again", (known["path"],))
+    if krun_plan.load_plan(run.repo, tree, known["path"], codex_builds=run.record["codexBuilds"]).sha256 != krun_resume.freeze_hash(run):
+        why = ("the committed one, and after the first freeze only a contract commit changes it" if known["commit"] else
+               "the one that start-checks checked. Run start-checks again")
+        raise Refusal("other-plan", f"the plan in this freeze commit is not {why}", (known["path"],))
     return _Follows(plan=True)
 
 
@@ -703,8 +705,7 @@ def _judge_contract(run: Run, parent: str, tree: str, changed: list[str], traile
     texts = [re.sub(rf"(?<![A-Za-z0-9._-]){re.escape(contract)}@[0-9a-f]{{8,64}}(?![0-9A-Za-z])", f"{contract}@", (_blob(run, one, known["path"])
              or b"").decode("utf-8", "surrogateescape")) for one in (old.commit, tree)]
     if texts[0] != texts[1]:
-        raise Refusal("other-plan", f"a contract commit may change only the hash of {contract} in the plan. Any other change needs start-checks and a "
-                      "freeze", (known["path"],))
+        raise Refusal("other-plan", f"a contract commit may change only the hash of {contract} in the plan. Any other change needs a new run", (known["path"],))
     edges = [(task, *edge.split("@")) for task, entries in new.builds_against.items() for edge in entries]
     if stale := sorted({task for task, name, value in edges if name == contract and not surface.startswith(value)}):
         raise Refusal("stale-pin", f"in the plan these tasks still build on another version of {contract}: {', '.join(stale)}", stale)

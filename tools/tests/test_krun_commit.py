@@ -898,6 +898,38 @@ def test_a_freeze_commit_with_another_plan_is_refused(tmp_path):
     assert kit.record == before and plain_git(kit.integration, "diff", "--cached", "--name-only") == ""
 
 
+def test_a_later_freeze_takes_documents_and_never_another_plan(tmp_path):
+    """No start-checks runs any more, so a plan that the operator edited and accepted would get in unchecked."""
+    kit = Kit(tmp_path, start={})
+    after_start_checks(kit, NEW_PLAN)
+    kit.commit("freeze", from_main=(PLAN_PATH,))
+    later = NEW_PLAN.replace("c.txt", "d.txt")
+    after_start_checks(kit, later)
+    kit.edit(lambda record: record["plan"].update(commit=kit.tip()))
+    write(kit.integration / PLAN_PATH, later)
+    refused(kit, "other-plan", lambda: kit.commit("freeze", PLAN_PATH))
+    write(kit.integration / PLAN_PATH, NEW_PLAN)
+    write(kit.integration / "CONTEXT.md", "words\n")
+    assert kit.commit("freeze", "CONTEXT.md").data["files"] == ["CONTEXT.md"]
+    assert kit.record["plan"]["commit"] == kit.tip()
+
+
+def test_a_killed_later_freeze_is_taken_over_too(tmp_path):
+    kit = Kit(tmp_path, start={})
+    after_start_checks(kit, NEW_PLAN)
+    kit.commit("freeze", from_main=(PLAN_PATH,))
+    kit.edit(lambda record: record["plan"].update(sha256="0" * 64))  # as after a contract commit: the operator's copy is another one
+    write(kit.integration / "CONTEXT.md", "words\n")
+
+    def stop(point: str) -> None:
+        if point == "commit-made":
+            raise KeyboardInterrupt
+    with pytest.raises(KeyboardInterrupt):
+        kit.commit("freeze", "CONTEXT.md", deps=kit.with_deps(fault=stop))
+    assert kit.resume().data["problems"] == []
+    assert kit.record["integration"]["commit"] == kit.record["plan"]["commit"] == kit.tip()
+
+
 def test_a_freeze_before_the_starting_check_is_done_is_refused(tmp_path):
     kit = Kit(tmp_path, start={}, startingCheck={"done": False})
     write(kit.integration / "CONTEXT.md", "words\n")
@@ -1606,6 +1638,7 @@ def test_a3_17_a_commit_that_was_announced_and_never_made_is_dropped(tmp_path):
     write(other.path() / "a.txt", "better\n")
     fired(kit, act, fired(other, act).index("commit-made") - 1)
     assert len(kit.record["choices"][0]["commits"]) == 1 and kit.state() == "verified-uncommitted"
+    write(kit.path() / "a.txt", "best\n")  # the same commit made twice within one second has the same id
     assert kit.record["choices"][0]["commits"] != [kit.task_commit("a.txt").data["commit"]] == kit.record["choices"][0]["commits"]
 
 
