@@ -738,3 +738,9 @@ Operator, 2026-12-27: "Freeze with Vitest. Freeze, download Vitest and TypeScrip
 This covers the goals, decisions, run settings and local commits on this branch. It does not cover pushing or a pull request.
 The packages went into a throwaway project outside this repository, with checksums enforced and package scripts off:
 Vitest 5.1.2, TypeScript 7.1.2 and what they need, 38 packages.
+
+## Notes after the freeze
+- **D34, place of approved package sets (conductor correction, not an operator decision).** The edge notes of D34 name
+  `.kata/packages/<run-id>/`. The plan review showed that files inside the project can take over an install that runs below it.
+  The sets now go to a folder of the run outside every repository, and closeout still removes them (DESIGN section 13, AM-22).
+  The decision itself is unchanged: links instead of installs, approval first, frozen lockfile, scripts off.
