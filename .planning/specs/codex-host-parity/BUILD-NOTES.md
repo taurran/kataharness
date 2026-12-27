@@ -82,3 +82,30 @@ Facts from finished tasks that later tasks need. The conductor keeps this file. 
 - Not seen by the import checks: names only in `vi.mock` or `jest.mock`, computed names, workspace packages imported by package name, and imports in
   `.vue` and `.svelte` files. The review looks at those (T21 states it).
 - Fixtures below `tests/fixtures/ts/contracts/` must not hold the stub marker: the final stub scan would find it when Kata runs on itself.
+
+## T6, record, states and plan
+All operations:
+- `move` and `ask` change memory only. `plan_item` and `set_item` save and fire `item-planned`, `item-created` and `remove-started`; do not fire those
+  again. `add_result` fires nothing: T16 fires `check-recorded`. An exception that leaves `open_run` saves nothing, so an operation that parks a
+  task and then refuses calls `run.save()` first.
+- Hosts are `"codex"` and `"claude"`. A task that the record lacks is `not-started` (`task_state`).
+- `INTENT.md` and `kata.config` lie at the top of `<main>` (AM-46). Use `INTENT_INPUT`, `CONFIG_INPUT` and `PLAN_INPUT` for the copies.
+
+Moves (T11, T17, T19):
+- A new attempt needs `branch`, `path`, `base` and `worker`; from `unverified` the old stop must be in `SETTLED`; the retry of a repair carries `repair`.
+- `move(..., "running")` without `attempt` resets `stop` and is refused in another session. Park with `ask(run, "task", ...)`.
+- After a refused commit T19 moves the task to `unverified` (AM-45) and clears the attempt's `tree` and `result`, which no longer hold.
+- A contract commit leaves out tasks that never started, also ones parked from `not-started`.
+- `resume` calls `move_lock` last. `open_run` does not check the host: T17 does, in `resume`, and T20, for every other operation.
+
+Plans (T11, T16, T26): pass `codex_builds=run.record["codexBuilds"]`. Whether a `runner` is declared in `kata.config` is checked by T26.
+`record["plan"]["sha256"]` is the hash of `<run>/inputs/PLAN.md`; change both together (T12, T19, T26).
+
+Choices (T13, T26): save `startingCheck.failed` and `hooksAtStart.states` before asking. `accept_inputs` and `accept_main` (T12) may get `shown=None`;
+they then refuse and return the difference and its hash.
+
+`begin` (T20): `create_run` undoes nothing after an error; undo the items, then call `discard(run)`. To log a refused call, open with `write=False` and
+call `log_action`. Exit 4 for an unwritable `<common>` can already come from `open_run`. Without a session id, `preflight` says that two sessions cannot
+be told apart (AM-46).
+
+`krun_runkit.make_run(...)` returns `Made(repo, commit, run)`; `worktree=True` also makes the integration worktree.

@@ -365,6 +365,7 @@ duration, so two calls cannot interleave and a crash releases it.
 | `unverified` | `running`, new attempt | `task-start --retry`, when the earlier worker's stop is settled (L36) |
 | `unverified` | `verified-uncommitted`, `committed` | `task-commit`; `record-check` and `record-commit` when Claude Code conducts Claude workers |
 | `verified-uncommitted` | `committed` | `task-commit`, which always checks again first; `record-commit` as above |
+| `verified-uncommitted` | `unverified` | `task-commit`, when the repeated check fails or the commit is refused, for example by a hook (AM-45) |
 | `committed` | `merged-check-pending` | `integrate` |
 | `merged-check-pending`, `merged-check-failed` | `merged-and-checked` or `merged-check-failed` | `integration-check`, or `record-check --level integration` when Claude Code conducts. One result moves every task that is in these two states |
 | `merged-check-failed`, `merged-and-checked` | `running`, new attempt | `task-start --repair "<reason>"` |
@@ -1593,4 +1594,6 @@ offline experiment before it was written.
 | AM-42 | L26, L20 | Hooks are started with the absolute `git`; excluded leftovers keep a worktree unless named in `rebuildable` | Left open in the text | third round, C and R |
 | AM-43 | L31, L12 | Entries of `PATH` in a temporary folder are left out of the command's own environment, and `--program-dir` refuses one | A sandboxed worker can write in temporary folders and could plant a `git` there; AM-41 closed the same gap for two other places | T1 builder's report |
 | AM-44 | L22 | A read-only file system (`EROFS`) counts as a refused write, after Kata showed that it can write there itself | A sandbox on Linux can refuse a write that way; without this the proof could never pass there | T7 builder's report |
+| AM-45 | L7 | A refused commit takes a task from `verified-uncommitted` back to `unverified` | `--continue` starts only from `unverified`, so a task whose commit was refused could never go on | T6 builder's report |
+| AM-46 | L6, L5 | Without a session id from the host, two sessions cannot be told apart; `preflight` and `resume` say so. `INTENT.md` and `kata.config` lie at the top of `<main>`, as `protocol/config.md` and `protocol/intent.md` say | Left open in the text; the plan's live example had another place | T6 builder's report |
 | AM-38 | Front text, sections 6 and 13 | Stale text corrected | Consistency | C-m7 |

@@ -908,7 +908,7 @@ baseline skips remain. Then a fresh evaluator, the red-team review, and section 
      > `git --literal-pathspecs add -f --pathspec-from-file=- --pathspec-file-nul`. Refuse unless the staged names equal the list.
      > message from the file in `<run>/messages/`, `--cleanup=verbatim`. Confirm that `HEAD^{tree}` equals the recorded tree.
      > `node_modules`, virtual environments, `__pycache__`, tool caches and `.kata`
-     States: `verified-uncommitted` after the check, `committed` after the commit, with a fault point at each write.
+     States: `verified-uncommitted` after the check, `committed` after the commit, back to `unverified` when a later step refuses (AM-45), with a fault point at each write.
   2. The refusals listed after step 8, each with its own code. Unattended, a refusal that needs an answer parks the task (L15, L16, L27).
      > a default or protected branch (`tools/git_guard.py:101`), a branch that is not this run's, an empty file list, project hooks that differ from the starting version (L26), a result that does not match the staged tree
   3. `op_commit` with the L17 table as data. `--from-main` copies a file from `<main>` first. A `freeze` commit refuses a plan whose hash differs from the one in `start-checks`, and any freeze before `start-checks` has exited 0 (`startingCheck.done`). `freeze` sets `plan.commit`. `contract` checks `Kata-Invalidated` against `invalidation_set`, moves those tasks to `not-started` and updates `plan.commit`. Trailers are plain
@@ -1319,13 +1319,13 @@ mkdir P1 && cd P1 && git init -b main && git config user.name probe && git confi
 mkdir -p app tests .kata .planning/specs/probe && touch app/__init__.py
 printf 'def base():\n    return 1\n' > app/base.py
 printf 'from app.base import base\n\n\ndef test_base():\n    assert base() == 1\n' > tests/test_base.py
-printf '.venv/\n.kata/\n__pycache__/\n.pytest_cache/\n' > .gitignore
+printf '.venv/\n.kata/\n__pycache__/\n.pytest_cache/\n/INTENT.md\n/kata.config\n' > .gitignore
 printf '[project]\nname = "probe"\nversion = "0"\nrequires-python = ">=3.12"\n' > pyproject.toml
 uv venv .venv && uv pip install --offline --python .venv/bin/python pytest==9.0.3
 git add -A && git commit -m base
 ```
 
-Add a frozen `.planning/specs/probe/PLAN.md` and `.kata/INTENT.md`, `.kata/kata.config` (mode `essential`, runner `{"id": "py", "kind": "pytest", "command": "python -m pytest -q", "cwd": "."}`; put `.venv/bin` first on `PATH`). The plan:
+Add a frozen `.planning/specs/probe/PLAN.md` and `INTENT.md`, `kata.config` at the top (mode `essential`, runner `{"id": "py", "kind": "pytest", "command": "python -m pytest -q", "cwd": "."}`; put `.venv/bin` first on `PATH`). The plan:
 
 | Task | Owns | Builds | Depends on | `verify` |
 |---|---|---|---|---|
