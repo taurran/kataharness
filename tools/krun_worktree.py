@@ -1035,10 +1035,10 @@ def _require_fingerprint(run: Run, number: int, commit: str) -> None:
         known = json.loads(read_in(run.dir / "fingerprints", f"{number}.json"))
     except FileNotFoundError:
         raise Refusal("no-fingerprint", f"this run has no fingerprint {number}", (str(number),)) from None
-    if known["state"] != "void":  # asked before anything is restored
-        raise Refusal("not-void", f"fingerprint {number} is {known['state']}. Compare it first. Only a void one is restored", (str(number),))
     if known["commit"] != commit:
         raise Refusal("other-commit", f"fingerprint {number} was taken at {known['commit']}, not at {commit}", (str(number),))
+    if known["state"] != "void":  # asked before anything is restored
+        raise Refusal("not-void", f"fingerprint {number} is {known['state']}. Compare it first. Only a void one is restored", (str(number),))
 
 
 def _save_difference(run: Run, path: Path, commit: str, submodules: list[str]) -> tuple[list[str], str | None]:
