@@ -41,14 +41,17 @@ def main() -> int:
     parser.add_argument("files", nargs="*")
     args = parser.parse_args()
 
+    signals = [getattr(signal, name) for name in ("SIGINT", "SIGTERM", "SIGHUP") if hasattr(signal, name)]
+
     def stop(number: int, _frame: object) -> None:
+        for each in signals:
+            signal.signal(each, signal.SIG_IGN)  # a second one must not interrupt the cleanup
         kata_limits.stop_children(os.getpid())
         print(f"stopped by signal {number}", flush=True)
         sys.exit(128 + number)  # raised in ``main``, so that the temporary folder is removed too
 
-    for name in ("SIGINT", "SIGTERM", "SIGHUP"):
-        if hasattr(signal, name):
-            signal.signal(getattr(signal, name), stop)
+    for each in signals:
+        signal.signal(each, stop)
 
     _only = kata_limits.wait_for(["full-run"], "the full test run of another session")  # held until this process ends
     began = time.monotonic()
