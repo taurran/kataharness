@@ -244,3 +244,16 @@ be told apart (AM-46).
 - Known limits: not run on Windows or Linux. Where the host gives no session id, `--continue` after a resume is not refused, because two missing ids are equal;
   both hosts give one. `test_krun_sweep.py` and `test_krun_resume.py` import the kit of `test_krun_worktree.py`.
 - Conductor correction: AM-56.
+
+## T16, running and judging checks
+- `prepared(run, name, commit, *, notes=None)` is a context manager that gives the folder. `run_check(run, level, *, task, fingerprint, root, select, notes)` stores and
+  judges a result; it moves no task and writes no evidence. It does not look at the state of the task: `task-commit` (T19) does.
+- `tree_of(run, worktree, extra=()) -> str` is the tree id of the present files, without touching the worktree's index. `extra` adds ignored files. The `tree` of a task
+  check is taken **before** the check runs, so T19 compares it again before the commit.
+- Operations take a `Namespace`: `op_integration_check` (nothing), `op_check` (`level, fingerprint, select`: list or None), `op_verdict` (`fingerprint, evaluator, unverified`: list
+  or None), `op_record_check` (`level, result, task, fingerprint`). Exit 0 only for `PASS`; `void`, `NEEDS_WORK` and `UNVERIFIED` give 1.
+- `record-check --level task` for a Codex worker in a run that Claude Code conducts keeps the result, and the task stays `unverified` until `task-commit`.
+- An evaluation check also takes a red-team fingerprint; `verdict` takes only the evaluator's.
+- **T22, T23:** a criterion that only a skipped test covers must be given with `--unverified`; Kata cannot know which test covers what. See AM-58 for the exit code in `RESULT.json`.
+- Known limits: not run on Windows. Jest was not run. Vitest ran with a stand-in for the sandbox. If two pytest runners list the same id, a skip applies to both.
+- Conductor correction: AM-59, second part (test first; it failed with `PASS` before the fix).
