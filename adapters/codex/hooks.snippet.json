@@ -1,0 +1,24 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"<set>/venv/bin/python\" -B \"<set>/adapters/codex/hooks/kata-sessionstart.py\""
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"<set>/venv/bin/python\" -B \"<set>/adapters/codex/hooks/kata-precompact.py\""
+          }
+        ]
+      }
+    ]
+  }
+}
