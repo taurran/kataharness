@@ -14,6 +14,7 @@ import sys
 import tempfile
 from argparse import Namespace
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -1120,6 +1121,14 @@ def test_verdict_void_comes_before_everything_else(ready, kind):
     done = ready.verdict(ready.number, "NEEDS_WORK", "A1")
     assert done.data["verdict"] == "void" and done.exit == 1 and "stray.txt" in " ".join(done.data["reasons"])
     assert ready.fingerprint(ready.number)["state"] == "void"
+
+
+@posix
+def test_no_pass_without_an_evaluation_when_a_change_is_gone_at_the_second_look(ready, monkeypatch):
+    real = krun_fingerprint.compare
+    monkeypatch.setattr(krun_fingerprint, "compare", lambda run, number: replace(real(run, number), matched=False))
+    done = ready.verdict(ready.number)
+    assert done.data["verdict"] == "NEEDS_WORK" and done.exit == 1 and "no full evaluation check" in " ".join(done.data["reasons"])
 
 
 @posix

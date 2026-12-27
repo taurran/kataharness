@@ -1086,6 +1086,8 @@ def op_verdict(run: Run, args: Namespace) -> OpResult:
                       (str(number),))
     found = krun_fingerprint.settle(run, number)
     reasons = _reasons_for_work(run, args.evaluator, full)
+    if not any(result["commit"] == commit for result in full):  # a change that was gone at the second look hid this from the refusal
+        reasons.append(f"no full evaluation check of {commit} is stored")
     unverified = list(args.unverified or ())
     if not found.matched:
         verdict = "void"
