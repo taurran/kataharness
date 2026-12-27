@@ -1,0 +1,1108 @@
+"""krun_worktree.py - the run's worktrees: making, starting, stopping, merging, restoring and removing them.
+
+Two kinds of worktree exist. A *kept* one belongs to a task or to the integration branch and can hold the only
+copy of someone's work, so every doubt keeps it and names the reason. A *throwaway* one is made for a check,
+holds nobody's work and is always deleted. Nothing is ever forced and no branch is ever deleted.
+
+Each thing is recorded as ``planned`` before it is made, ``created`` afterwards and ``removing`` before it goes.
+``task-start`` also records the new attempt as ``running`` first. So a crash leaves a ``running`` attempt whose
+items say how far it got, and its retry gets a name that is free. An ordinary error undoes all of it.
+
+For ``resume`` and ``sweep`` (krun_sweep, krun_resume): ``remove``, ``remove_throwaway``, ``is_throwaway``,
+``abort_merge`` and ``record_merge`` work from the record and from Git alone, also after a crash.
+
+Contract: DESIGN L7, L8, L10, L13, L14, L19, L20, L28, L33, L36.
+"""
+from __future__ import annotations
+
+import copy
+import json
+import os
+import re
+import stat
+from argparse import Namespace
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager, suppress
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+
+import krun_env
+import krun_plan
+import krun_process
+import krun_record
+import package_links
+from kata_trail import snapshot_board
+from krun_env import OpResult, Refusal, read_in, remove_in, write_in
+from krun_git import git, match_worktree, refs, scan_nested, submodule_files, worktrees
+from krun_plan import Plan
+from krun_record import BadMove, Run, move, plan_item, set_item
+
+#: So many Codex workers run at once (L10).
+CODEX_SLOTS = 3
+#: An ``unconfirmed`` stop check is repeated so often, with so many seconds in between.
+STOP_REPEATS, STOP_PAUSE = 2, 2.0
+#: While one of these judges, nothing is merged (L14, L18).
+JUDGES = ("evaluator", "red-team")
+
+#: A task that owns one of these runs alone (L8).
+_PACKAGE_FILES = frozenset({
+    "package.json", "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb",
+    "uv.lock", "poetry.lock", "pdm.lock", "pipfile.lock",
+})
+#: What Kata itself writes in a worktree. It is saved to the record before the worktree goes.
+_OWN_FOLDER, _OWN_GRAPH = ".kata", "kata.graph.json"
+#: Parts of ``.kata`` that are copies or caches and are not saved (L23).
+_NOT_SAVED = frozenset({"uv-cache", "copies"})
+
+_COMMIT = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+
+
+@dataclass(frozen=True)
+class Removal:
+    """What came of removing one worktree.
+
+    ``removed`` is true only when both the folder and Git's record of it are gone. ``why`` is one text for the
+    operator: with ``removed`` false every reason that was found, otherwise what allowed it. ``size`` is the
+    folder's size in bytes before the call, 0 when it was gone. ``undeclared`` names the ``dist``, ``build``,
+    ``coverage`` and ``.next`` folders that went with it although no plan declared them; closeout lists them (L20).
+    """
+
+    removed: bool
+    why: str
+    size: int
+    undeclared: tuple[str, ...] = ()
+
+
+# --------------------------------------------------------------------------- #
+# Small helpers
+# --------------------------------------------------------------------------- #
+
+
+def _names(listing: str) -> list[str]:
+    return [name for name in listing.split("\0") if name]
+
+
+def _tree(repo: Path, commit: str) -> dict[str, str]:
+    """Every path of a commit with its mode. Mode ``160000`` is a submodule."""
+    if not isinstance(commit, str) or not _COMMIT.fullmatch(commit):
+        raise Refusal("bad-commit", f"{commit!r} is not a full commit id", (str(commit),))
+    found = {}
+    for line in _names(git(repo, "ls-tree", "-r", "-z", "--full-tree", commit).out):
+        facts, _, path = line.partition("\t")
+        found[path] = facts.split(" ")[0]
+    return found
+
+
+def _submodules(tree: Mapping[str, str]) -> list[str]:
+    return [path for path, mode in tree.items() if mode == "160000"]
+
+
+def _tip(repo: Path, branch: str) -> str | None:
+    return refs(repo).get(f"refs/heads/{branch}")
+
+
+def _is_ancestor(repo: Path, old: str, new: str) -> bool:
+    """True only when Git says so. A commit that it does not know contains nothing."""
+    return git(repo, "merge-base", "--is-ancestor", old, new, check=False).exit == 0
+
+
+def _integration(run: Run) -> tuple[Path, str]:
+    """The integration worktree and its recorded commit. Refused when the branch is not at that commit."""
+    known = run.record["integration"]
+    if not known["path"]:
+        raise Refusal("no-integration", "this run has no integration worktree")
+    tip = _tip(run.repo, known["branch"])
+    if tip != known["commit"]:
+        raise Refusal("integration-moved", f"{known['branch']} is at {tip}, but the record says {known['commit']}",
+                      (str(tip), str(known["commit"])))
+    return Path(known["path"]), known["commit"]
+
+
+def _plan(run: Run) -> Plan:
+    known = run.record["plan"]
+    if not known["commit"]:
+        raise Refusal("plan-not-committed", "the frozen plan is not committed yet. Make the freeze commit first")
+    return krun_plan.load_plan(run.repo, known["commit"], known["path"], codex_builds=run.record["codexBuilds"])
+
+
+def _entry(run: Run, task: str) -> dict:
+    return run.record["tasks"].get(task) or {"state": "not-started", "attempts": []}
+
+
+def _overlap(one: str, other: str) -> bool:
+    """True when two paths are the same or one is a folder above the other. Letter case does not count."""
+    first, second = (tuple(path.strip("/").casefold().split("/")) for path in (one, other))
+    shorter = min(len(first), len(second))
+    return first[:shorter] == second[:shorter]
+
+
+def _is_real_folder(path: Path) -> bool:
+    try:
+        return stat.S_ISDIR(os.lstat(path).st_mode) and not path.is_junction()
+    except OSError:
+        return False
+
+
+def _files_below(top: Path, rel: str, skip: Iterable[str] = ()) -> Iterator[str]:
+    """Every entry below ``top/rel`` that is not a folder, relative to ``top``. A link is given, never followed."""
+    for entry in sorted(os.scandir(top / rel), key=lambda entry: entry.name):
+        name = f"{rel}/{entry.name}"
+        if entry.name in skip:
+            continue
+        if _is_real_folder(Path(entry.path)):
+            yield from _files_below(top, name)
+        else:
+            yield name
+
+
+def _size(path: Path) -> int:
+    """Bytes in a folder, without following a link. What cannot be read counts as nothing."""
+    try:
+        info = os.lstat(path)
+        if not _is_real_folder(path):
+            return info.st_size
+        return sum(_size(Path(entry.path)) for entry in os.scandir(path))
+    except OSError:
+        return 0
+
+
+# --------------------------------------------------------------------------- #
+# Making a worktree (L10, L28)
+# --------------------------------------------------------------------------- #
+
+
+def _taken(run: Run, path: Path, branch: str | None) -> str | None:
+    """The name that is already in use, or None."""
+    if branch is not None and _tip(run.repo, branch) is not None:
+        return branch
+    return str(path) if os.path.lexists(path) or str(path) in worktrees(run.repo) else None
+
+
+def _make_worktree(run: Run, path: Path, commit: str, why: str, branch: str | None = None) -> None:
+    """Make one worktree of ``commit`` with package links, on a new branch or on none, and record it.
+
+    The branch comes last, because Kata deletes no branch: an error before that leaves nothing behind, so the
+    same name can be used again.
+    """
+    if taken := _taken(run, path, branch):
+        raise Refusal("name-exists", f"{taken} already exists", (taken,))
+    if os.path.realpath(path) != str(path):
+        raise Refusal("link-in-path", f"the path of the new worktree contains a link: {path}", (str(path),))
+    tree = _tree(run.repo, commit)
+    branch_item = plan_item(run, "branch", branch, why) if branch else None
+    item = plan_item(run, "worktree", str(path), why)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        git(run.repo, "worktree", "add", "--detach", str(path), commit)
+        if any(PurePosixPath(name).name == "package.json" for name in tree):
+            _link_packages(run, path)
+        scan_nested(path, _submodules(tree))
+        if branch:
+            git(run.repo, "switch", "-q", "-c", branch, worktree=path)
+    except Exception:
+        _undo(run, path, item, branch, branch_item)
+        raise
+    set_item(run, item, "created")
+    if branch_item is not None:
+        set_item(run, branch_item, "created")
+
+
+def _undo(run: Run, path: Path, item: int, branch: str | None, branch_item: int | None) -> None:
+    """Take back a worktree that this very call could not finish. No worker has seen it.
+
+    A folder that Git does not list was made by someone else in the meantime, and stays.
+    """
+    why = "it could not be finished"
+    if str(path) in worktrees(run.repo):
+        set_item(run, item, "created", why)
+        _delete_worktree(run, _item(run, item))
+    else:
+        set_item(run, item, "removed", why)
+    if branch_item is not None:
+        set_item(run, branch_item, "removed" if _tip(run.repo, branch) is None else "created", why)
+
+
+def _item(run: Run, number: int) -> dict:
+    return next(item for item in run.record["items"] if item["id"] == number)
+
+
+def _recorded(run: Run, item: Mapping) -> dict | None:
+    """The record's own entry for ``item``, which may be an older copy. None when the record does not name it."""
+    same = ("id", "type", "name")
+    return next((known for known in run.record["items"] if all(known[key] == item[key] for key in same)), None)
+
+
+def _link_packages(run: Run, path: Path) -> None:
+    """Link the installed packages into a worktree: those of the run's own set, otherwise those of ``<main>``."""
+    item = plan_item(run, "links", str(path), "package links")
+    try:
+        links = package_links.link_tree(run.record["packages"]["set"] or run.repo, path)
+    except package_links.LinkError as error:  # it has made nothing, or taken it back
+        set_item(run, item, "removed", "they could not be made")
+        raise Refusal("packages-not-linked", str(error), error.items) from error
+    if links:
+        run.record["packages"]["links"][str(path)] = links
+        set_item(run, item, "created")
+    else:
+        set_item(run, item, "removed", "there was nothing to link")
+
+
+def _unlink_packages(run: Run, path: Path) -> None:
+    """Take the package links away one by one. Their targets are not touched.
+
+    A recorded name that now holds something else stays here. What follows decides about it: it lies in a
+    ``node_modules`` folder, which is rebuildable when Git ignores it, and otherwise Git refuses the removal.
+    """
+    items = [item["id"] for item in run.record["items"]
+             if item["type"] == "links" and item["name"] == str(path) and item["state"] != "removed"]
+    for number in items:
+        if _item(run, number)["state"] == "planned":  # a crash while they were made
+            set_item(run, number, "created")
+        set_item(run, number, "removing")
+    links = run.record["packages"]["links"].get(str(path))
+    if links and os.path.lexists(path):
+        try:
+            package_links.unlink_tree(path, links)
+        except package_links.LinkError:
+            pass
+    run.record["packages"]["links"].pop(str(path), None)
+    for number in items:
+        set_item(run, number, "removed")
+
+
+def create_integration(run: Run, *, worktree_root: str | os.PathLike[str] | None = None) -> Path:
+    """Make the integration branch at the run's starting commit, and its worktree. Returns the worktree's path.
+
+    ``worktree_root`` is the folder for all worktrees of this run, with its links resolved. Without it, it is
+    ``<main>/.kata/worktrees/<run-id>``. Task worktrees are made beside this one.
+    """
+    root = Path(worktree_root) if worktree_root else run.repo / ".kata" / "worktrees" / run.dir.name
+    if not root.is_absolute():
+        raise Refusal("bad-path", f"the folder for worktrees must be an absolute path: {root}", (str(root),))
+    known, commit, path = run.record["integration"], run.record["start"]["commit"], root / "integration"
+    before, items = dict(known), len(run.record["items"])
+    known.update(path=str(path), commit=commit, check="none", checkResult=None)
+    try:
+        _make_worktree(run, path, commit, "integration", known["branch"])
+    except Exception:
+        run.record["integration"] = before
+        if len(run.record["items"]) > items:  # the new values were saved with them
+            run.save()
+        raise
+    return path
+
+
+# --------------------------------------------------------------------------- #
+# Throwaway worktrees (L19)
+# --------------------------------------------------------------------------- #
+
+
+def is_throwaway(run: Run, item: Mapping) -> bool:
+    """True for a worktree at ``<install-root>/checks/<repo-key>/<run-id>/<n>`` of this run."""
+    path = Path(item["name"])
+    try:
+        folder = krun_env.outside_folder(run.repo, run.dir.name, "checks", run.deps)
+    except Refusal:
+        return False
+    return item["type"] == "worktree" and path.parent == folder and path.name.isdecimal()
+
+
+def leftover_throwaway(run: Run) -> dict | None:
+    """The item of a throwaway worktree that is not gone, or None. Right after a check it is None."""
+    return next((item for item in run.record["items"] if item["state"] != "removed" and is_throwaway(run, item)), None)
+
+
+@contextmanager
+def throwaway(run: Run, name: str, commit: str) -> Iterator[Path]:
+    """A new worktree of ``commit`` outside the project, on no branch, with package links. For one check.
+
+    ``name`` says in the record what it is for. Refused with ``throwaway-exists`` while another one of this run is
+    recorded, in whatever state; ``sweep`` and ``resume`` remove a leftover.
+
+    At the end it is removed with everything in it, whatever happened in the block, so read results before. The
+    block's own exception is never replaced. If something cannot be deleted, nothing is raised: the item stays
+    ``removing`` with the reason, ``leftover_throwaway`` gives it, and the next call here is refused.
+    Making and removing it save the record, with whatever the caller has changed in it by then.
+    """
+    if left := leftover_throwaway(run):
+        raise Refusal("throwaway-exists", f"an earlier check left {left['name']} behind. Use sweep to remove it", (left["name"],))
+    folder = krun_env.outside_folder(run.repo, run.dir.name, "checks", run.deps)
+    used = [int(Path(item["name"]).name) for item in run.record["items"] if is_throwaway(run, item)]
+    path = folder / str(max(used, default=0) + 1)
+    _make_worktree(run, path, commit, f"throwaway: {name}")
+    item = next(item for item in reversed(run.record["items"]) if item["type"] == "worktree" and item["name"] == str(path))
+    try:
+        yield path
+    except BaseException:
+        with suppress(Exception):
+            remove_throwaway(run, item)
+        raise
+    remove_throwaway(run, item)
+
+
+def remove_throwaway(run: Run, item: Mapping) -> Removal:
+    """Remove a throwaway worktree and everything in it, in whatever state a crash left it.
+
+    ``item`` is its entry in ``record["items"]``. It holds nobody's work, so changed, new and ignored files, a
+    nested repository and unreadable folders do not keep it. No link in it is followed and package links lose no
+    target. Anything that is not a throwaway worktree of this run is kept. Never raises for a file that cannot be
+    deleted: ``removed`` is then false, the item stays ``removing``, and another call goes on from there.
+    """
+    known = _recorded(run, item)
+    if known is None or not is_throwaway(run, known):
+        return Removal(False, f"{item['name']} is not a recorded throwaway worktree of this run", 0)
+    item, path = known, Path(known["name"])
+    if item["state"] == "removed":
+        return Removal(True, "it was removed before", 0)
+    if item["state"] == "planned":
+        if not os.path.lexists(path) and str(path) not in worktrees(run.repo):
+            set_item(run, item["id"], "removed", "it was never made")
+            return Removal(True, "it was never made", 0)
+        set_item(run, item["id"], "created")
+    return _delete_worktree(run, item)
+
+
+def _delete_worktree(run: Run, item: Mapping) -> Removal:
+    """Delete a worktree that holds nobody's work, then Git's record of it. The folder goes first, so nothing is forced."""
+    path = Path(item["name"])
+    size = _size(path)
+    set_item(run, item["id"], "removing")
+    _unlink_packages(run, path)
+    left = _delete_all(path.parent, path.name) if os.path.lexists(path) else []
+    if left:
+        return _still_there(run, item, f"still in use: {left[0]} could not be deleted", size)
+    if str(path) in worktrees(run.repo) and git(run.repo, "worktree", "remove", str(path), check=False).exit != 0:
+        git(run.repo, "worktree", "unlock", str(path), check=False)  # Git locks a worktree while it makes it
+        done = git(run.repo, "worktree", "remove", str(path), check=False)
+        if done.exit != 0:
+            return _still_there(run, item, _reason(done), size)
+    why = "a throwaway worktree holds nobody's work"
+    set_item(run, item["id"], "removed")
+    return Removal(True, why, size)
+
+
+def _still_there(run: Run, item: Mapping, why: str, size: int) -> Removal:
+    set_item(run, item["id"], "removing", why)
+    return Removal(False, why, size)
+
+
+def _reason(done: krun_env.Completed) -> str:
+    """Git's own reason, without other output."""
+    lines = [line.split(": ", 1)[1] for line in done.err.splitlines() if line.startswith(("fatal: ", "error: "))]
+    return f"Git refused: {'; '.join(lines[:3]) or f'exit code {done.exit}'}"
+
+
+def _delete_all(root: Path, rel: str) -> list[str]:
+    """Delete ``root/rel`` with everything in it, following no link. Returns what could not be deleted."""
+    path, left = root / rel, []
+    try:
+        if _is_real_folder(path):
+            if os.lstat(path).st_mode & 0o700 != 0o700:  # a test may have closed one of its folders
+                os.chmod(path, 0o700)
+            for name in sorted(os.listdir(path)):
+                left += _delete_all(root, f"{rel}/{name}")
+        if not left:
+            remove_in(root, rel)
+    except (OSError, Refusal):
+        left.append(rel)
+    return left
+
+
+# --------------------------------------------------------------------------- #
+# Removing a worktree that can hold work (L19, L20)
+# --------------------------------------------------------------------------- #
+
+
+def remove(run: Run, item: Mapping) -> Removal:
+    """Remove one worktree of the run if every condition of L19 holds. Otherwise keep it and say why.
+
+    ``item`` is its entry in ``record["items"]``, of type ``worktree`` (a throwaway one goes to
+    ``remove_throwaway``). A task's worktree goes only when its attempt was merged, its branch is where the record
+    says, the integration branch contains it, an integration check passed after the merge, nothing in it is
+    changed, untracked, hidden, in a submodule folder or unknown among the ignored files, and no program uses it.
+    The integration worktree goes when it is at its recorded commit and the same holds for its files.
+
+    A kept worktree is untouched and its item keeps its state, so the caller decides whether to mark it ``kept``.
+    Kata's own files go to ``<run>/diffs/worktree-<item id>/`` first. When the deletion fails partway the item
+    stays ``removing``, and another call goes on while Git still knows the worktree. When Git has
+    already dropped its record, only ``sweep`` can finish the folder. A folder that is gone only loses Git's record.
+    """
+    if item["type"] != "worktree":
+        raise ValueError(f"not a worktree: {item['type']} {item['name']}")
+    if is_throwaway(run, item):
+        return remove_throwaway(run, item)
+    known = _recorded(run, item)
+    if known is None:
+        return Removal(False, "the record does not name it", 0)
+    item, path = known, Path(known["name"])
+    if item["state"] == "removed":
+        return Removal(True, "it was removed before", 0)
+    size = _size(path) if os.path.lexists(path) else 0
+    try:
+        if item["state"] == "planned":
+            return Removal(False, "the record does not say that it was made. Use resume", size)
+        known = str(path) in worktrees(run.repo)
+        if not known and not os.path.lexists(path):
+            _finish(run, item)
+            return Removal(True, "it was already gone", 0)
+        if not known and item["state"] == "removing":
+            return Removal(False, "still in use: an earlier removal deleted only a part of it", size)
+        reasons, undeclared = _reasons_to_keep(run, item, path)
+        if reasons:
+            return Removal(False, "; ".join(reasons), size)
+        graph = os.path.lexists(path / _OWN_GRAPH) and _OWN_GRAPH not in _tree(run.repo, _head(run, path))
+        if os.path.lexists(path):
+            _save_own_files(run, item, path)
+    except (Refusal, OSError) as error:  # what cannot be looked at is kept
+        return Removal(False, error.message if isinstance(error, Refusal) else str(error), size)
+    set_item(run, item["id"], "removing")
+    _unlink_packages(run, path)
+    if graph:  # it is saved, and Git would refuse because of it
+        remove_in(path, _OWN_GRAPH)
+    done = git(run.repo, "worktree", "remove", str(path), check=False)
+    if os.path.lexists(path) or str(path) in worktrees(run.repo):
+        return _still_there(run, item, f"still in use. {_reason(done)}", size)
+    _finish(run, item)
+    return Removal(True, "its work is merged and checked" if _attempt_at(run, path) else "it is clean and at its recorded commit",
+                   size, undeclared)
+
+
+def _finish(run: Run, item: Mapping) -> None:
+    if item["state"] != "removing":
+        set_item(run, item["id"], "removing")
+    _unlink_packages(run, Path(item["name"]))
+    set_item(run, item["id"], "removed")
+
+
+def _attempt_at(run: Run, path: Path) -> tuple[str, dict] | None:
+    """The task and attempt whose worktree this is."""
+    return next(((task, attempt) for task, entry in run.record["tasks"].items() for attempt in entry["attempts"]
+                 if attempt["path"] == str(path)), None)
+
+
+def _head(run: Run, path: Path) -> str:
+    """The recorded commit of a worktree that belongs to a task or to the integration branch."""
+    owner = _attempt_at(run, path)
+    return owner[1]["tip"] if owner else run.record["integration"]["commit"]
+
+
+def _reasons_to_keep(run: Run, item: Mapping, path: Path) -> tuple[list[str], tuple[str, ...]]:
+    """Every reason that speaks against removing a worktree, and the build output that no plan declared."""
+    owner = _attempt_at(run, path)
+    if owner:
+        task, attempt = owner
+        branch, reasons = attempt["branch"], _unmerged(run, attempt)
+    elif str(path) == run.record["integration"]["path"]:
+        task, branch = None, run.record["integration"]["branch"]
+        tip = _tip(run.repo, branch)
+        reasons = [] if tip == run.record["integration"]["commit"] else [f"{branch} is not at its recorded commit"]
+    else:
+        return ["the record names no task for it"], ()
+    if reasons or not os.path.lexists(path):
+        return reasons, ()
+    tree = _tree(run.repo, _head(run, path))
+    if item["state"] == "removing":
+        _complete(run, path)
+    match_worktree(run.repo, path, branch)
+    scan_nested(path, _submodules(tree))
+    links = _right_links(run, path)
+    changed = [name for code, name in _status(run.repo, path) if name not in links and (code, name) != ("??", _OWN_GRAPH)]
+    if changed:
+        reasons.append(f"uncommitted or untracked files: {_listed(changed)}")
+    if hidden := _hidden(run.repo, path):
+        reasons.append(f"Git was told not to look at: {_listed(hidden)}")
+    if inside := submodule_files(path, _submodules(tree)):
+        reasons.append(f"files in a submodule folder: {_listed(inside)}")
+    unknown, undeclared = _ignored(run, task, path)
+    if unknown:
+        reasons.append(f"ignored files that may be the only copy: {_listed(unknown)}")
+    if not reasons and krun_process.can_inspect():
+        since = run.record["sessions"][0]["from"] if run.record["sessions"] else None
+        users = krun_process.find_users(path, krun_process.read_launched(path), since=since)
+        reasons += [f"in use by {user.command or 'a program'} ({user.pid}): {user.why}" for user in users]
+    return reasons, undeclared
+
+
+def _listed(names: list[str]) -> str:
+    return ", ".join(names[:20]) + (f" and {len(names) - 20} more" if len(names) > 20 else "")
+
+
+def _unmerged(run: Run, attempt: Mapping) -> list[str]:
+    """Why an attempt does not count as merged and checked. Git's own list of merged branches is not used."""
+    if not attempt["mergedAs"]:
+        return ["its work is not merged"]
+    known = refs(run.repo)
+    tip, top = known.get(f"refs/heads/{attempt['branch']}"), known.get(f"refs/heads/{run.record['integration']['branch']}")
+    if tip is None or tip != attempt["tip"]:
+        return [f"{attempt['branch']} is at {tip}, but the record says {attempt['tip']}"]
+    if top is None or not all(_is_ancestor(run.repo, commit, top) for commit in (tip, attempt["mergedAs"])):
+        return ["the integration branch does not contain its work"]
+    return [] if _checked(run, attempt) else ["no integration check has passed since its merge"]
+
+
+def _checked(run: Run, attempt: Mapping) -> bool:
+    """True when an integration check passed for a commit that contains the attempt's merge."""
+    passed = {result["commit"] for result in krun_record.results(run)
+              if result.get("level") == "integration" and result.get("verdict") == "PASS" and not result.get("partial")
+              and result.get("commit")}
+    return bool(attempt["mergedAs"]) and any(_is_ancestor(run.repo, attempt["mergedAs"], commit) for commit in passed)
+
+
+def _complete(run: Run, path: Path) -> None:
+    """Put back the tracked files that a stopped removal had already deleted, so that it can start over.
+
+    Only what is missing is written; ``checkout-index`` without its option to overwrite keeps every file there.
+    """
+    if not os.path.lexists(path / ".git"):
+        common = run.common / "worktrees"
+        entry = next(name for name, place in krun_env.worktree_entries(run.common).items() if place == path)
+        write_in(path, ".git", f"gitdir: {common / entry}\n".encode("utf-8", "surrogateescape"), new=True)
+    git(run.repo, "checkout-index", "-q", "--all", worktree=path, check=False)
+
+
+def _status(repo: Path, path: Path) -> list[tuple[str, str]]:
+    listing = git(repo, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", worktree=path).out
+    return [(line[:2], line[3:]) for line in _names(listing)]
+
+
+def _hidden(repo: Path, path: Path) -> list[str]:
+    """Files whose changes ``git status`` does not show, because the index says not to look."""
+    marked = (line.partition(" ") for line in _names(git(repo, "ls-files", "-v", "-z", worktree=path).out))
+    return [name for tag, _, name in marked if tag != "H" and os.path.lexists(path / name)]
+
+
+def _right_links(run: Run, path: Path) -> set[str]:
+    """Kata's own package links in a worktree that still lead where the record says."""
+    links = run.record["packages"]["links"].get(str(path)) or {}
+    return {name for name, target in links.items() if _leads_to(path / name, target)}
+
+
+def _leads_to(link: Path, target: str) -> bool:
+    return (link.is_symlink() or link.is_junction()) and os.path.realpath(link) == os.path.realpath(target)
+
+
+def _ignored(run: Run, task: str | None, path: Path) -> tuple[list[str], tuple[str, ...]]:
+    """The ignored files that keep a worktree, and the build output that would go without being declared (L20)."""
+    listing = git(run.repo, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z", worktree=path).out
+    ignored = _names(listing)
+    # Git also names a folder that holds only ignored files, together with each of them. Those are judged one by one.
+    above = {f"{parent}/" for name in ignored for parent in PurePosixPath(name).parents}
+    single = [name for name in ignored if name not in above]
+    extra = krun_record.config(run).get("rebuildable", [])
+    plan = _plan(run) if run.record["plan"]["commit"] else None
+    owned = plan.ownership.get(task, []) if plan else []
+    outputs = plan.build_outputs.get(task, []) if plan else []
+    everywhere = [output for entries in plan.build_outputs.values() for output in entries] if plan else []
+    known_task = task is None or (plan is not None and task in plan.tasks)
+    links = _right_links(run, path)
+    unknown, undeclared = [], []
+    for name in single:
+        if name.split("/")[0] == _OWN_FOLDER or name == _OWN_GRAPH or name in links:
+            continue
+        # Without its plan entry nobody knows what a task owned, so everything counts as owned and undeclared.
+        inside = not known_task or any(_overlap(name, entry) for entry in owned)
+        if not krun_env.is_rebuildable(name, path, ignored=ignored, declared=outputs if inside else None, extra=extra):
+            unknown.append(name)
+        elif (folder := _build_folder(name)) and not any(_overlap(folder, output) for output in everywhere):
+            undeclared.append(folder)
+    return unknown, tuple(dict.fromkeys(undeclared))
+
+
+def _build_folder(name: str) -> str | None:
+    """The ``dist``, ``build``, ``coverage`` or ``.next`` folder that ``name`` is or lies in, outside installed packages."""
+    parts = PurePosixPath(name).parts
+    for count, part in enumerate(parts, start=1):
+        if part in krun_env.REBUILDABLE_DIRS:
+            return None
+        if part in krun_env.REBUILDABLE_IF_IGNORED:
+            return "/".join(parts[:count])
+    return None
+
+
+def _save_own_files(run: Run, item: Mapping, path: Path) -> None:
+    """Copy Kata's own files from a worktree to the record. A link among them is refused, never followed."""
+    names = []
+    if os.path.lexists(path / _OWN_FOLDER):
+        if not _is_real_folder(path / _OWN_FOLDER):
+            raise Refusal("link-in-path", f"{_OWN_FOLDER} in this worktree is not a folder", (_OWN_FOLDER,))
+        names += _files_below(path, _OWN_FOLDER, _NOT_SAVED)
+    if os.path.lexists(path / _OWN_GRAPH):
+        names.append(_OWN_GRAPH)
+    for name in names:
+        write_in(run.dir, f"diffs/worktree-{item['id']}/{name}", read_in(path, name))
+
+
+def _remove_finished(run: Run) -> dict:
+    """Remove the worktree of each attempt that is merged and checked (``--also-remove-finished``)."""
+    removed, kept = [], []
+    for item in list(run.record["items"]):
+        owner = _attempt_at(run, Path(item["name"])) if item["type"] == "worktree" else None
+        if owner is None or item["state"] in ("planned", "removed") or not _checked(run, owner[1]):
+            continue
+        outcome = remove(run, item)
+        facts = {"path": item["name"], "why": outcome.why, "size": outcome.size}
+        if outcome.removed:
+            removed.append({**facts, "undeclared": list(outcome.undeclared)})
+        else:
+            kept.append(facts)
+    return {"removed": removed, "kept": kept}
+
+
+# --------------------------------------------------------------------------- #
+# Starting a task (L7, L8, L10)
+# --------------------------------------------------------------------------- #
+
+_WORKERS = ("codex-native", "codex-exec", "claude-native")
+#: From which states each way of starting goes on.
+_FROM = {
+    "start": ("not-started",), "retry": ("unverified",), "continue": ("unverified",),
+    "repair": ("merged-check-failed", "merged-and-checked"),
+}
+
+
+def op_task_start(run: Run, args: Namespace) -> OpResult:
+    """``--task [--retry | --continue | --repair REASON] [--worker] [--also-remove-finished]``.
+
+    ``data`` holds the brief: ``task``, ``attempt``, ``mode``, ``state``, ``worker``, the absolute ``path``,
+    ``branch``, ``base``, ``repair``, ``ownedFiles``, ``verify``, ``buildOutputs``, ``fixesTests``, ``buildsAgainst``,
+    ``dependsOn``, ``installs``, ``planPath``, ``planCommit``; and ``removed`` and ``kept``, each a list of ``{path, why, size}``.
+    A start refused with ``no-free-slot`` or ``runs-alone`` is not a failure: it can be made when another task ends.
+    """
+    krun_record.require_open_for_work(run)
+    task, mode = args.task, _mode(args)
+    plan = _plan(run)
+    if task not in plan.tasks:
+        raise Refusal("unknown-task", f"the plan has no task {task}", (str(task),))
+    entry = _entry(run, task)
+    if entry["state"] not in _FROM[mode]:
+        raise BadMove(task, entry["state"], "running", f"{mode} is only for {' or '.join(_FROM[mode])}")
+    last = entry["attempts"][-1] if entry["attempts"] else None
+    worker = _worker(run, args.worker, last if mode == "continue" else None)
+    failed = run.record["integration"]["check"] == "failed"
+    reason = args.repair if mode == "repair" else last["repair"]["reason"] if mode == "retry" and last["repair"] else None
+    if failed and mode != "continue" and reason is None:
+        raise Refusal("integration-failed", "the integration check failed, so only a repair or a task that goes on may start")
+    folder, commit = _integration(run)
+    if mode != "continue" and reason is None:  # the dependencies of a repair are merged already
+        _refuse_unmet(run, plan, task, folder)
+    _refuse_together(run, plan, task, commit)
+    if worker.startswith("codex-"):
+        _refuse_no_slot(run, task)
+    if mode == "continue":
+        if not os.path.lexists(last["path"]):
+            raise Refusal("worktree-missing", f"the worktree of {task} is gone: {last['path']}", (last["path"],))
+        match_worktree(run.repo, last["path"], last["branch"])
+        move(run, task, "running")
+    else:
+        repair = None if reason is None else {"reason": reason, "whileFailed": failed}
+        _new_attempt(run, task, folder.parent, commit, worker, repair)
+    attempt = _entry(run, task)["attempts"][-1]
+    finished = _remove_finished(run) if args.also_remove_finished else {"removed": [], "kept": []}
+    return OpResult({**_brief(plan, task, attempt), "mode": mode, "state": "running", "commit": None, "files": [], **finished})
+
+
+def _mode(args: Namespace) -> str:
+    given = [name for name, on in (("retry", args.retry), ("continue", getattr(args, "continue")), ("repair", args.repair is not None)) if on]
+    if len(given) > 1:
+        raise Refusal("bad-arguments", f"only one of these can be given: {', '.join(given)}", given)
+    if given == ["repair"] and not args.repair.strip():
+        raise Refusal("no-reason", "a repair needs its reason")
+    return given[0] if given else "start"
+
+
+def _worker(run: Run, given: str | None, same: Mapping | None) -> str:
+    """The kind of worker. Without ``--worker`` it is the host's own. Who goes on (``same``) cannot change."""
+    host = run.record["host"]
+    worker = given or (same["worker"] if same else f"{host}-native")
+    if same and worker != same["worker"]:
+        raise Refusal("other-worker", f"the task goes on with its {same['worker']} worker. Another one needs a new attempt", (worker,))
+    if worker not in _WORKERS or (worker.endswith("-native") and worker != f"{host}-native"):
+        raise Refusal("bad-worker", f"{worker!r} cannot be started from {host}", (worker,))
+    if worker.startswith("codex-") and not run.record["codexBuilds"]:
+        raise Refusal("bad-worker", "this run was begun without Codex workers, so its protections for them are missing", (worker,))
+    return worker
+
+
+def _refuse_unmet(run: Run, plan: Plan, task: str, integration: Path) -> None:
+    """Refuse while a dependency is not merged and checked, or a contract is not in the integration branch.
+
+    A plan that names both for one task gets both: work never starts before a task that it depends on.
+    """
+    from contract_edges import surface_hash  # here, because it loads the parsers
+
+    waiting = [other for other in plan.depends_on[task] if krun_record.task_state(run, other) != "merged-and-checked"]
+    if waiting:
+        states = ", ".join(f"{other} is {krun_record.task_state(run, other)}" for other in waiting)
+        raise Refusal("dependency-not-done", f"{task} waits for merged and checked work: {states}", waiting)
+    for edge in plan.builds_against[task]:
+        contract, _, pinned = edge.partition("@")
+        place = f"contracts/{contract}"
+        try:
+            changed = git(run.repo, "status", "--porcelain", "-z", "--untracked-files=all", "--", place, worktree=integration).out
+            found = "" if changed else surface_hash(integration / place)
+        except (ValueError, RuntimeError, OSError) as error:
+            raise Refusal("contract-missing", f"the contract {contract} cannot be read in the integration branch: {error}", (edge,)) from error
+        if not found.startswith(pinned) or not found:
+            raise Refusal("contract-missing", f"the integration branch does not hold the contract {edge}", (edge,))
+
+
+def _refuse_together(run: Run, plan: Plan, task: str, commit: str) -> None:
+    """Refuse next to a running task that shares a file, or when one of the two must run alone."""
+    running = _running(run, task)
+    if not running:
+        return
+    if gone := [other for other in running if other not in plan.tasks]:
+        raise Refusal("files-overlap", f"nobody can tell which files these running tasks own: {', '.join(gone)}", gone)
+    shared = [mine for mine in plan.ownership[task] for other in running if any(_overlap(mine, theirs) for theirs in plan.ownership[other])]
+    if shared:
+        raise Refusal("files-overlap", f"a running task owns the same files: {', '.join(shared)}", shared)
+    tree = _tree(run.repo, commit)
+    alone = [name for name in (task, *running) if _runs_alone(plan, name, tree)]
+    if alone:
+        raise Refusal("runs-alone", f"{', '.join(alone)} changes installed packages and runs alone. Running now: {', '.join(running)}", alone)
+
+
+def _runs_alone(plan: Plan, task: str, tree: Iterable[str]) -> bool:
+    """True for a task that installs packages or owns a ``package.json`` or a lockfile, also inside a folder it owns."""
+    owned = plan.ownership[task]
+    inside = [name for name in tree if PurePosixPath(name).name.casefold() in _PACKAGE_FILES and any(_overlap(name, entry) for entry in owned)]
+    return task in plan.installs or bool(inside) or any(PurePosixPath(entry).name.casefold() in _PACKAGE_FILES for entry in owned)
+
+
+def _running(run: Run, task: str) -> list[str]:
+    return [other for other, entry in run.record["tasks"].items() if entry["state"] == "running" and other != task]
+
+
+def _refuse_no_slot(run: Run, task: str) -> None:
+    busy = [other for other in _running(run, task) if run.record["tasks"][other]["attempts"][-1]["worker"].startswith("codex-")]
+    if len(busy) >= CODEX_SLOTS:
+        raise Refusal("no-free-slot", f"{CODEX_SLOTS} Codex workers are running: {', '.join(busy)}", busy)
+
+
+def _new_attempt(run: Run, task: str, root: Path, commit: str, worker: str, repair: dict | None) -> None:
+    """Record a new attempt as running, then make its branch and worktree. An error takes both back."""
+    before = copy.deepcopy(run.record["tasks"].get(task))
+    number = len(_entry(run, task)["attempts"]) + 1
+    name = task if number == 1 else f"{task}-attempt{number}"
+    path, branch = root / name, f"kata/{run.dir.name}/task/{name}"
+    move(run, task, "running", attempt={"branch": branch, "path": str(path), "base": commit, "worker": worker, "repair": repair})
+    try:
+        _make_worktree(run, path, commit, f"task {task}, attempt {number}", branch)
+    except Exception as error:
+        items = [item["name"] for item in run.record["items"] if item["name"] in (branch, str(path)) and item["state"] != "removed"]
+        if items:  # it could not be taken back, so the attempt stays and its retry gets a free name
+            run.save()
+            raise Refusal("half-made", f"the start of {task} failed and left {', '.join(items)}. Check that it has stopped, then use --retry", items) from error
+        if before is None:
+            del run.record["tasks"][task]
+        else:
+            run.record["tasks"][task] = before
+        run.save()
+        raise
+
+
+def _brief(plan: Plan, task: str, attempt: Mapping) -> dict:
+    return {
+        "task": task, "attempt": attempt["n"], "worker": attempt["worker"], "path": attempt["path"], "branch": attempt["branch"],
+        "base": attempt["base"], "repair": attempt["repair"], "ownedFiles": plan.ownership[task], "verify": plan.verify[task],
+        "buildOutputs": plan.build_outputs[task], "fixesTests": plan.fixes_tests[task], "buildsAgainst": plan.builds_against[task],
+        "dependsOn": plan.depends_on[task], "installs": task in plan.installs, "planPath": plan.path, "planCommit": plan.commit,
+    }
+
+
+# --------------------------------------------------------------------------- #
+# Stopping a worker (L36)
+# --------------------------------------------------------------------------- #
+
+
+def _stoppable(run: Run, task: str) -> tuple[dict, dict]:
+    """The entry and the newest attempt of a task that has, or had, a worker whose work is not verified."""
+    entry = _entry(run, task)
+    if entry["state"] not in ("running", "unverified", "parked") or not entry["attempts"]:
+        raise Refusal("no-worker", f"task {task} is {entry['state']}, so there is no worker to stop", (str(task),))
+    return entry, entry["attempts"][-1]
+
+
+def op_task_stopped(run: Run, args: Namespace) -> OpResult:
+    """``--task [--host-confirmed]``. The worker reported and ended its turn, or Claude Code confirmed that it stopped.
+
+    A running task becomes ``unverified``. For an ``unverified`` or parked one only ``stop`` changes, and a plain
+    report never replaces a settled stop. ``data``: ``task``, ``attempt``, ``state``, ``stop`` and ``settled``.
+    """
+    entry, attempt = _stoppable(run, args.task)
+    if args.host_confirmed and attempt["worker"] != "claude-native":
+        raise Refusal("not-host-worker", f"only stop-check can confirm that a {attempt['worker']} worker stopped", (args.task,))
+    if entry["state"] == "running":
+        move(run, args.task, "unverified")
+    if args.host_confirmed:
+        attempt["stop"] = "host-confirmed"
+    elif attempt["stop"] not in krun_record.SETTLED:
+        attempt["stop"] = "reported"
+    return OpResult(_stop_facts(run, args.task, attempt))
+
+
+def _stop_facts(run: Run, task: str, attempt: Mapping) -> dict:
+    return {"task": task, "attempt": attempt["n"], "state": krun_record.task_state(run, task), "stop": attempt["stop"],
+            "settled": attempt["stop"] in krun_record.SETTLED}
+
+
+def op_stop_check(run: Run, args: Namespace) -> OpResult:
+    """``--task [--worker-replied yes|no]``. Looks for programs that still use the task's worktree.
+
+    ``confirmed`` (exit 0) needs the worker's reply and an empty search, and makes a running task ``unverified``.
+    ``unconfirmed`` exits 1 and leaves the state. For a ``codex-exec`` worker the end of its process stands for the
+    reply, so only ``no`` speaks against it. ``data``: as for ``task-stopped``, with ``status`` and ``found`` and, for
+    information only, ``elsewhere``: programs in the rest of ``<main>``. Each program is ``{pid, startedAt, command, why}``.
+    """
+    entry, attempt = _stoppable(run, args.task)
+    ended = args.worker_replied == "yes" or (attempt["worker"] == "codex-exec" and args.worker_replied is None)
+    since = run.record["sessions"][0]["from"]
+    status, found = _stop_status(attempt["path"], ended, since)
+    for _ in range(STOP_REPEATS if ended and krun_process.can_inspect() else 0):
+        if status == "confirmed":
+            break
+        run.deps.sleep(STOP_PAUSE)
+        status, found = _stop_status(attempt["path"], ended, since)
+    # Where nothing can be looked up, "unconfirmed" is no news and takes back no earlier answer.
+    if krun_process.can_inspect() or attempt["stop"] not in krun_record.SETTLED:
+        attempt["stop"] = status
+    if status == "confirmed" and entry["state"] == "running":
+        move(run, args.task, "unverified")
+    notes = []
+    try:
+        elsewhere = krun_process.find_elsewhere(run.repo, attempt["path"])
+    except Refusal as refusal:
+        elsewhere = []
+        notes.append(f"Programs elsewhere in the project could not be listed: {refusal.message}")
+    if status != "confirmed":
+        notes.append("Nothing shows that the worker has stopped, so no replacement may start. Ending the host's session stops its programs.")
+    facts = {**_stop_facts(run, args.task, attempt), "status": status, "found": _programs(found), "elsewhere": _programs(elsewhere)}
+    return OpResult(facts, exit=0 if status == "confirmed" else 1, notes=tuple(notes))
+
+
+def _stop_status(path: str, ended: bool, since: str) -> tuple[str, list[krun_process.Process]]:
+    return krun_process.stop_status(path, turn_ended=ended, launched=krun_process.read_launched(path), since=since)
+
+
+def _programs(found: Iterable[krun_process.Process]) -> list[dict]:
+    return [{"pid": one.pid, "startedAt": one.started_at, "command": one.command, "why": one.why} for one in found]
+
+
+# --------------------------------------------------------------------------- #
+# Merging (L14)
+# --------------------------------------------------------------------------- #
+
+
+def op_integrate(run: Run, args: Namespace) -> OpResult:
+    """``--task [--also-remove-finished]``. Merges a ``committed`` task into the integration branch.
+
+    ``data``: ``task``, ``attempt``, ``state``, ``commit`` (the merge), ``files`` (what it changed), ``snapshot`` (what
+    ``kata_trail.snapshot_board`` returned), ``removed`` and ``kept`` as for ``task-start``.
+    """
+    krun_record.require_open_for_work(run)
+    task = args.task
+    entry = _entry(run, task)
+    if entry["state"] != "committed":
+        raise BadMove(task, entry["state"], "merged-check-pending", "only committed work is merged")
+    attempt = entry["attempts"][-1]
+    judging = [str(one["id"]) for one in krun_record.open_fingerprints(run) if one["role"].replace("_", "-") in JUDGES]
+    if judging:
+        raise Refusal("fingerprint-open", f"an evaluation is open, so nothing is merged. Fingerprint {', '.join(judging)}", judging)
+    check = run.record["integration"]["check"]
+    if check == "pending":
+        raise Refusal("integration-pending", "the last merge is not checked yet. Run integration-check first")
+    if check == "failed" and not (attempt["repair"] or {}).get("whileFailed"):
+        raise Refusal("integration-failed", "the integration check failed, so only a repair that was started for it is merged")
+    path, old = _integration(run)
+    tip = _tip(run.repo, attempt["branch"])
+    if tip is None or tip != attempt["tip"]:
+        raise Refusal("task-moved", f"{attempt['branch']} is at {tip}, but the record says {attempt['tip']}", (str(tip), str(attempt["tip"])))
+    match_worktree(run.repo, path, run.record["integration"]["branch"])
+    submodules = _submodules(_tree(run.repo, old))
+    scan_nested(path, submodules)
+    if added := sorted(set(_submodules(_tree(run.repo, tip))) - set(submodules)):
+        raise Refusal("new-submodule", f"the work of {task} adds a submodule: {', '.join(added)}", added)
+    if _merging(run, path):
+        raise Refusal("merge-unfinished", "an earlier merge was stopped halfway. Use resume")
+    new = _merge(run, path, old, tip, task, attempt["n"])
+    record_merge(run, task, new)
+    run.save()
+    snapshot = snapshot_board(str(run.repo))
+    notes = [] if "committed" in snapshot or snapshot.get("skipped") == "no-board" else [f"No snapshot of the board: {snapshot['skipped']}"]
+    finished = _remove_finished(run) if args.also_remove_finished else {"removed": [], "kept": []}
+    files = _names(git(run.repo, "diff", "--name-only", "-z", old, new).out)
+    return OpResult({"task": task, "attempt": attempt["n"], "state": krun_record.task_state(run, task), "commit": new, "files": files,
+                     "snapshot": snapshot, **finished}, notes=tuple(notes))
+
+
+def _merge(run: Run, path: Path, old: str, tip: str, task: str, number: int) -> str:
+    """Make the merge commit and return it. A conflict is taken back and refused, never resolved."""
+    message = f"Merge task {task}, attempt {number}\n\nKata-Run: {run.dir.name}\nKata-Kind: merge\nKata-Task: {task}\n"
+    options = ["--no-ff", "--no-verify", "--no-edit", "--no-autostash", "--no-log", "--cleanup=verbatim", "-m", message]
+    if run.record["startingCheck"]["signing"] == "unsigned":  # the operator's choice of L25
+        options.append("--no-gpg-sign")
+    run.deps.fault("merge-started")
+    done = git(run.repo, "merge", *options, tip, worktree=path, check=False)
+    if done.exit != 0:
+        files = _names(git(run.repo, "diff", "--name-only", "--diff-filter=U", "-z", worktree=path).out)
+        if abort_merge(run) and files:
+            raise Refusal("merge-conflict", f"{task} changed files that others changed too, so ownership was broken: {', '.join(files)}. "
+                          "The merge was taken back", files)
+        raise Refusal("merge-failed", f"{task} was not merged. {_reason(done)}", (task,))
+    new = _tip(run.repo, run.record["integration"]["branch"])
+    if git(run.repo, "show", "-s", "--format=%P", new).out.split() != [old, tip]:
+        raise Refusal("nothing-to-merge", f"the integration branch already contains {tip}", (tip,))
+    run.deps.fault("merge-made")
+    return new
+
+
+def _merging(run: Run, path: Path) -> bool:
+    return git(run.repo, "rev-parse", "-q", "--verify", "MERGE_HEAD", worktree=path, check=False).exit == 0
+
+
+def abort_merge(run: Run) -> bool:
+    """Take back a merge that is unfinished in the integration worktree. False when there is none. No branch moves."""
+    path = Path(run.record["integration"]["path"])
+    if not _merging(run, path):
+        return False
+    git(run.repo, "merge", "--abort", worktree=path)
+    return True
+
+
+def record_merge(run: Run, task: str, commit: str) -> None:
+    """Record that ``commit`` merged the newest attempt of ``task``. Not saved.
+
+    ``resume`` calls it too, for a merge commit that was made just before a crash.
+    """
+    attempt = run.record["tasks"][task]["attempts"][-1]
+    move(run, task, "merged-check-pending")
+    attempt["mergedAs"] = commit
+    run.record["integration"].update(commit=commit, check="pending", checkResult=None)
+
+
+# --------------------------------------------------------------------------- #
+# Restoring the integration worktree (L14, L18)
+# --------------------------------------------------------------------------- #
+
+
+def op_restore_integration(run: Run, args: Namespace) -> OpResult:
+    """``[--fingerprint N]``. Saves every difference, then makes the integration worktree equal its recorded commit.
+
+    Saved in ``<run>/diffs/``: ``restore-<k>.patch`` (the files against the commit), ``restore-<k>.staged.patch`` (the
+    index, when it says something else), ``restore-<k>/`` (untracked files) and ``restore-<k>.links.json`` (untracked or
+    changed links and where they led). Ignored files stay. No branch moves. With a fingerprint the evidence comes back from its copy
+    too, and ``krun_fingerprint.compare`` must then find no change in ``integration`` and ``evidence``.
+
+    ``data``: ``restoredTo``, ``files`` (every name that differed), ``saved`` (``diffs/restore-<k>`` or null), ``left`` (names
+    that still differ, by part). Exit 1 when ``left`` is not empty.
+    """
+    path, commit = _integration(run)
+    number = getattr(args, "fingerprint", None)
+    if number is not None:
+        _require_fingerprint(run, int(number), commit)
+    match_worktree(run.repo, path, run.record["integration"]["branch"])
+    submodules = _submodules(_tree(run.repo, commit))
+    scan_nested(path, submodules)
+    files, saved = _save_difference(run, path, commit, submodules)
+    left: dict[str, list[str]] = {}
+    git(run.repo, "read-tree", commit, worktree=path)  # a fresh index, also without marks that hide a file
+    git(run.repo, "update-index", "-q", "--refresh", worktree=path, check=False)
+    git(run.repo, "checkout-index", "-q", "--force", "--index", "--all", worktree=path)
+    if _merging(run, path):
+        git(run.repo, "merge", "--quit", worktree=path)
+    broken = _restore_links(run, path)
+    links = _right_links(run, path)
+    if different := sorted({*broken, *(name for _, name in _status(run.repo, path) if name not in links)}):
+        left["integration"] = different
+    if number is not None:
+        import krun_fingerprint  # a later module, which may import this one
+
+        krun_fingerprint.restore_evidence(run, int(number))
+        changed = krun_fingerprint.compare(run, int(number)).changed
+        left.update({part: sorted({*left.get(part, []), *changed[part]}) for part in ("integration", "evidence") if changed.get(part)})
+    notes = [f"The difference was saved in {saved} of the run record."] if saved else []
+    if left:
+        notes.append("The integration worktree is not back to its earlier state. Nothing may be judged or merged there.")
+    return OpResult({"commit": None, "restoredTo": commit, "files": files, "saved": saved, "left": left},
+                    exit=1 if left else 0, notes=tuple(notes))
+
+
+def _require_fingerprint(run: Run, number: int, commit: str) -> None:
+    try:
+        known = json.loads(read_in(run.dir / "fingerprints", f"{number}.json"))
+    except FileNotFoundError:
+        raise Refusal("no-fingerprint", f"this run has no fingerprint {number}", (str(number),)) from None
+    if known["commit"] != commit:
+        raise Refusal("other-commit", f"fingerprint {number} was taken at {known['commit']}, not at {commit}", (str(number),))
+
+
+def _save_difference(run: Run, path: Path, commit: str, submodules: list[str]) -> tuple[list[str], str | None]:
+    """Copy everything that differs from the commit to the record, then move the untracked files out.
+
+    The files are compared through an index of their own, so no mark in the real one can hide a change.
+    """
+    folder = run.dir / "diffs"
+    folder.mkdir(exist_ok=True)
+    used = [int(found[1]) for name in os.listdir(folder) if (found := re.match(r"restore-(\d+)(?:\.|\Z)", name))]
+    name = f"restore-{max(used, default=0) + 1}"
+    index = folder / f"{name}.index"
+    fresh = {"GIT_INDEX_FILE": str(index)}
+    try:
+        git(run.repo, "read-tree", commit, worktree=path, env=fresh)
+        patch = git(run.repo, "diff", "--binary", worktree=path, env=fresh).out
+        changed = _names(git(run.repo, "diff", "--name-only", "-z", worktree=path, env=fresh).out)
+        untracked = _names(git(run.repo, "ls-files", "--others", "--exclude-standard", "-z", worktree=path, env=fresh).out)
+    finally:
+        index.unlink(missing_ok=True)
+    staged = git(run.repo, "diff", "--binary", "--cached", commit, worktree=path).out
+    changed += _names(git(run.repo, "diff", "--name-only", "--cached", "-z", commit, worktree=path).out)
+    right = _right_links(run, path)
+    moved = [rel for rel in untracked if rel not in right] + submodule_files(path, submodules)
+    links = {rel: os.readlink(path / rel) for rel in moved if (path / rel).is_symlink()}
+    recorded = run.record["packages"]["links"].get(str(path)) or {}
+    links.update({rel: os.readlink(path / rel) for rel in recorded if rel not in right and (path / rel).is_symlink()})
+    if not (patch or staged or moved or links):
+        return sorted(set(changed)), None
+    for rel in moved:
+        if rel not in links and not _is_real_folder(path / rel):  # an empty folder in a submodule needs no copy
+            write_in(run.dir, f"diffs/{name}/{rel}", _content(path, rel))
+    for ending, text in ((".patch", patch), (".staged.patch", staged if staged != patch else "")):
+        if text:
+            write_in(run.dir, f"diffs/{name}{ending}", text.encode("utf-8", "surrogateescape"))
+    if links:
+        write_in(run.dir, f"diffs/{name}.links.json", (json.dumps(links, sort_keys=True, indent=2) + "\n").encode())
+    for rel in moved:
+        remove_in(path, rel)
+        _remove_empty_parents(path, rel)
+    return sorted({*changed, *moved, *links}), f"diffs/{name}"
+
+
+def _content(path: Path, rel: str) -> bytes:
+    try:
+        return read_in(path, rel)
+    except OSError as error:
+        raise Refusal("file-unreadable", f"{rel} cannot be saved, so nothing was restored: {error.strerror}", (rel,)) from error
+
+
+def _remove_empty_parents(path: Path, rel: str) -> None:
+    """Remove the folders that are empty now. The folder of a submodule comes back with the tracked files."""
+    for parent in PurePosixPath(rel).parents:
+        if str(parent) == "." or os.listdir(path / parent):
+            return
+        remove_in(path, str(parent))
+
+
+def _restore_links(run: Run, path: Path) -> list[str]:
+    """Make the recorded package links again where they are missing or lead elsewhere. Returns what is still wrong."""
+    recorded = run.record["packages"]["links"].get(str(path)) or {}
+    wrong = [rel for rel in recorded if rel not in _right_links(run, path)]
+    if not wrong:
+        return []
+    for rel in wrong:
+        if (path / rel).is_symlink():
+            remove_in(path, rel)
+    try:
+        package_links.link_tree(run.record["packages"]["set"] or run.repo, path)
+    except package_links.LinkError:
+        pass  # something else is in the way, and is named below
+    return [rel for rel in recorded if rel not in _right_links(run, path)]
