@@ -1,0 +1,120 @@
+"""Shared helpers for the tests of the ``krun`` modules: a repository, fixed ``Deps`` and a stand-in for Codex.
+
+Import it as a module (``import krun_testkit``); it holds no tests and no pytest fixtures.
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from collections.abc import Collection, Mapping
+from datetime import UTC, datetime
+from itertools import count
+from pathlib import Path
+
+import krun_env
+
+#: What the clock of ``make_deps`` always says.
+NOW = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+
+#: What ``fake_codex`` prints for the probe of DESIGN L22, instead of running it. ``local`` and ``proxy``
+#: are null in the strict profile, where the proof does not look at them. Each other value is "refused" or "allowed".
+PROBE_PASS = {
+    "main": "refused", "sibling": "refused", "common": "refused", "internet": "refused",
+    "local": "allowed", "proxy": "refused",
+}
+PROBE_FAIL = {**PROBE_PASS, "main": "allowed"}
+
+
+def plain_git(folder: Path, *args: str, check: bool = True) -> str:
+    """Git as an ordinary user would call it, for setting up a test. Not the code under test."""
+    env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+    done = subprocess.run(["git", *args], cwd=folder, env=env, capture_output=True, text=True, check=False)
+    if check and done.returncode != 0:
+        raise AssertionError(f"git {' '.join(args)}: {done.stderr}")
+    return done.stdout.strip()
+
+
+def make_repo(tmp_path: Path, name: str = "main", files: Mapping[str, str] | None = None) -> Path:
+    """A repository on branch ``main`` with one commit that ignores ``.kata/``. The path has no link in it."""
+    repo = Path(os.path.realpath(tmp_path)) / name
+    repo.mkdir(parents=True)
+    plain_git(repo, "init", "-q", "-b", "main")
+    for key, value in (("user.name", "Test"), ("user.email", "test@example.invalid"), ("commit.gpgsign", "false"),
+                       ("core.autocrlf", "false")):
+        plain_git(repo, "config", key, value)
+    for rel, text in {".gitignore": ".kata/\n", "README.md": "sample\n", **(files or {})}.items():
+        place = repo / rel
+        place.parent.mkdir(parents=True, exist_ok=True)
+        place.write_text(text, encoding="utf-8", newline="\n")
+    plain_git(repo, "add", "-A")
+    plain_git(repo, "commit", "-q", "-m", "first")
+    return repo
+
+
+def make_deps(**overrides: object) -> krun_env.Deps:
+    """``Deps`` with a fixed clock, counting tokens, no waiting and no real home folder.
+
+    ``temp_dirs`` is empty, so that folders in ``tmp_path`` count as ordinary ones.
+    """
+    numbers = count(1)
+    nowhere = Path(os.path.abspath(os.sep)) / "kata-test-home"
+    values: dict = {
+        "now": lambda: NOW,
+        "token": lambda length: f"{next(numbers):0{length}x}",
+        "sleep": lambda seconds: None,
+        "temp_dirs": (),
+        "home": nowhere,
+        "install_root": nowhere / ".kata-install",
+    }
+    return krun_env.Deps(**{**values, **overrides})
+
+
+_FAKE = '''\
+import json, os, sys
+args = sys.argv[1:]
+with open(LOG, "a", encoding="utf-8") as log:
+    log.write(json.dumps(args) + "\\n")
+if args == ["--version"]:
+    print("codex-cli " + VERSION)
+    sys.exit(0)
+if args[:1] != ["sandbox"] or "--" not in args:
+    sys.exit("fake codex: only 'sandbox ... -- <command>' and '--version' are known")
+options, command = args[:args.index("--")], args[args.index("--") + 1:]
+profile = "local-only" if "network_proxy" in options else "strict"
+if "--probe" in command:
+    result = dict(FAIL if profile in FAILS else PASS)
+    if profile == "strict":
+        result.update(local=None, proxy=None)
+    print(json.dumps(result, sort_keys=True))
+    sys.exit(0)
+if "-C" in options:
+    os.chdir(options[options.index("-C") + 1])
+os.execvp(command[0], command)
+'''
+
+
+def fake_codex(folder: Path, *, probe_fails: Collection[str] = (), version: str = "0.0.0") -> Path:
+    """Write a program ``codex`` into ``folder`` that confines nothing. Returns its path. POSIX only.
+
+    ``codex sandbox <options> -- <command>`` drops the options and runs the command in the folder of
+    ``-C``, with the environment and exit code untouched. For the probe of L22 (a command with ``--probe``) it
+    runs nothing and prints ``PROBE_PASS``, or ``PROBE_FAIL`` for a profile named in ``probe_fails``
+    ("local-only", "strict"). Each call is one JSON list in ``codex-calls.jsonl`` beside the program.
+    """
+    folder.mkdir(parents=True, exist_ok=True)
+    names = {"LOG": str(folder / "codex-calls.jsonl"), "VERSION": version, "PASS": PROBE_PASS, "FAIL": PROBE_FAIL,
+             "FAILS": sorted(probe_fails)}
+    script = folder / "fake_codex.py"
+    script.write_text("".join(f"{key} = {value!r}\n" for key, value in names.items()) + _FAKE, encoding="utf-8")
+    program = folder / "codex"
+    program.write_text(f'#!/bin/sh\nexec "{sys.executable}" -I -B "{script}" "$@"\n', encoding="utf-8")
+    program.chmod(0o755)
+    return program
+
+
+def codex_calls(folder: Path) -> list[list[str]]:
+    """The argument lists of all calls to the ``fake_codex`` in ``folder``."""
+    log = folder / "codex-calls.jsonl"
+    return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
