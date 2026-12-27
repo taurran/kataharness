@@ -65,6 +65,8 @@ def run_named_test(
 ) -> bool:
     """Run a single named pytest test via ``uv run pytest`` and return True if it passed.
 
+    When ``KATA_CHECK_PYTHON`` is set, ``<that Python> -m pytest`` runs it instead.
+
     This is a thin shell around subprocess — not required by the test suite but
     provided for orchestrator use when automating the mutation-proof loop.
 
@@ -107,9 +109,12 @@ def run_named_test(
         existing_pp = run_env.get("PYTHONPATH", "")
         run_env["PYTHONPATH"] = cwd + (os.pathsep + existing_pp if existing_pp else "")
 
+    # A prepared check names the Python of the project's environment (codex-host-parity L29).
+    check_python = os.environ.get("KATA_CHECK_PYTHON")
+    pytest_cmd = [check_python, "-m", "pytest"] if check_python else ["uv", "run", "pytest"]
     try:
         result = subprocess.run(
-            ["uv", "run", "pytest", "-p", "no:randomly", f"{test_path}::{test_name}", "-q"],
+            [*pytest_cmd, "-p", "no:randomly", f"{test_path}::{test_name}", "-q"],
             capture_output=True,
             cwd=cwd,
             env=run_env,
