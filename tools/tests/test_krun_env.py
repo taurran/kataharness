@@ -810,6 +810,20 @@ def test_l29_source_folders_skip_kata_caches_and_environments(tmp_path):
     assert krun_env.source_folders(tmp_path) == [str(folder) for folder in expected]
 
 
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="needs a folder that this user cannot read")
+def test_l20_a_folder_that_cannot_be_read_is_not_rebuildable_and_stops_nothing(tmp_path):
+    (tmp_path / "src" / "pkg").mkdir(parents=True)
+    (tmp_path / "src" / "pkg" / "__init__.py").touch()
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    locked.chmod(0)
+    try:
+        assert not krun_env.is_rebuildable("locked", tmp_path, ignored=())
+        assert krun_env.source_folders(tmp_path) == [str(tmp_path / "src")]
+    finally:
+        locked.chmod(0o700)
+
+
 def test_l29_a_namespace_inside_a_src_folder_is_no_source_folder(tmp_path):
     """``src/acme`` on the path would let ``acme.logging`` replace Python's own ``logging``."""
     for name in ("src/acme/logging/__init__.py", "src/acme/deep/json/__init__.py", "flat/app/__init__.py",

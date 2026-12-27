@@ -527,7 +527,7 @@ def is_rebuildable(
             return False
         if _is_link(info) or not stat.S_ISDIR(info.st_mode):
             return False
-        if name in REBUILDABLE_DIRS or name in extra or (folder / "pyvenv.cfg").is_file():
+        if name in REBUILDABLE_DIRS or name in extra or os.path.isfile(folder / "pyvenv.cfg"):
             return True
         if name in REBUILDABLE_IF_IGNORED:
             above = {"/".join(parts[:n]) for n in range(1, count + 1)}
@@ -821,7 +821,7 @@ def source_folders(root: str | os.PathLike[str]) -> list[str]:
     for folder, names, files in os.walk(top):
         names[:] = sorted(
             name for name in names
-            if name not in (".git", ".kata", *REBUILDABLE_DIRS) and not Path(folder, name, "pyvenv.cfg").is_file()
+            if name not in (".git", ".kata", *REBUILDABLE_DIRS) and not os.path.isfile(os.path.join(folder, name, "pyvenv.cfg"))
         )
         rel = PurePosixPath(Path(folder).relative_to(top).as_posix())
         python_files.update((rel / name).as_posix() for name in files if name.endswith(".py"))

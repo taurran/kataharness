@@ -146,3 +146,48 @@ be told apart (AM-46).
 - A flat project without `pyproject.toml` gets no environment from `check_env`, so its top-level packages give `no-environment`. T26 asks; it does not guess.
 - `tests`, `docs` and `examples` folders without `__init__.py` do not count. A package that changes its own search path when it is imported is not seen.
 - Conductor corrections after the build: AM-49 (in `krun_env.source_folders`) and AM-50.
+
+## T13, project hooks and waivers
+- T19: call `changed_hooks` before `run_hooks`, which does not do it. `core.hooksPath` in its list means that the setting changed. `attempt` is `"T1#2"`,
+  `message_file` lies directly in `<run>/messages/`, `tree` is the index's `write-tree`. When the steps repeat, start again from the original message,
+  otherwise a hook that adds a line adds it twice. List the commit under each name in `HookResult.waived`. Check for a linked `.kata` also without a message hook.
+- T20: call `save_hooks` only when Codex builds; its refusals (`hook-folder-link`, `hook-folder-too-wide`, `hook-folder-submodule`, `unreadable-hooks`) would
+  otherwise stop a run of Claude Code alone. It and `test_hooks` change `run.record` but do not save.
+- T26: save before raising `skip_question`. The staged samples stay in the throwaway worktree. Show `noSample`.
+- T16: hook results have `level: "hook"` and no `tests`; `check-recorded` is not fired for them.
+- Confirmed readings: a hook that is itself a link is recorded and not followed, so it fails the start test and the operator stops or skips it (known limit,
+  for the closeout report); another task's hook file may differ only as in the commit that the worktree started from; a changed right to execute is a
+  changed hook; the loss of Kata's push block never stops a commit; Husky without its generated `_` folder fails; a `__pycache__` that a helper creates in the
+  hook folder blocks the next commit from that worktree and is named.
+- Not run for real: hooks on Linux and Windows.
+
+## Load on the machine
+- Tests wait by themselves while the machine is busy or warm (`tools/tests/kata_limits.py`, AGENTS.md). Builders run only the tests of their files; the
+  conductor runs `python tests/run_all.py` after a merge. A script with planted breaks reuses its scratch folder and runs at most two at a time.
+
+## T12, fingerprints and the safety copy
+- `settle(run, n)` closes a fingerprint: for `op_verdict` (T16) and `op_fingerprint` only. `void(run, n)` is for `resume` (T17). Nothing else sets the state.
+- `then` is `accept`, `again`, `operator`, `stop` or `park`. After `stop` the question of scope `run` is recorded already. For `park` the conductor asks with
+  `question --scope task`. `take` refuses until the `stop` question is answered; in an unattended run other tasks can still go on.
+- T11: restore the integration worktree first, then `restore_evidence(run, n)`, which confirms both and refuses with `not-restored`.
+- T17: remove the safety copy only when `changed_since_copy(run)` is empty.
+- T19: `accept_main(run, compare_main(run).sha256)` makes a new comparison point when nobody can answer. Pass on `Difference.notes`. A `contract` commit leaves
+  `<run>/inputs/PLAN.md` and `plan.sha256` alone (AM-51).
+- T20: the order in `begin` around `measure_main`, `copy_main` and the two questions is at the top of `krun_fingerprint.py`.
+- T22: the evaluator reads the plan in the integration worktree, at `plan.commit` (AM-51). Do not run `integration-check` while a researcher works: it rewrites
+  evidence and voids that result.
+- Confirmed readings: D6 decides A6.6 (a clean merge alone matches); a lockfile or plan changed in the integration worktree counts as an input too.
+- Known limits for the closeout report: ignored lockfiles are not covered; `.git` contents of nested repositories are not hashed; not run on Linux or Windows.
+- Conductor correction: `krun_env.is_rebuildable` and `source_folders` no longer fail on a folder that cannot be read.
+
+## T18, installer and bootstraps
+- Codex is installed by the command line only (`main`, with `--git-sha` and `--set-source` from the scripts). `install("codex")` as a library call returns
+  `ok: False` and names the command. Codex result keys: `set`, `commands`, `findings` (`{path, kind}`). Exit 5 also means changed or foreign Codex skills.
+- Codex uninstall refuses while Kata's Codex hooks still use the copy, and names the command that removes them.
+- `--host-dir H` stands for the home folder on Codex: skills in `H/.agents/skills`, hooks in `H/.codex/hooks.json`.
+- Claude Code through the scripts also gets a copy, for `krun` only. A new clone has no `tools/.venv`: the skills are installed, and the last note says that
+  worktrees cannot be created until `uv sync --frozen --project "<home>/tools"` and the named install command were run.
+- T21: `docs/SETUP.md` still calls Codex best-effort and names `~/.codex/skills/`. It must also describe the new-clone case above.
+- Confirmed readings: a stopped install puts `current.json` back; a plain engine call for Claude says nothing about `krun`, because a golden test pins that output.
+- Not run: the `.ps1` files (compared as text only), and the scripts' fallback to `python3` or `python` without `uv`. Not tested: Kiro installed into the same
+  `.agents/skills` folder after Codex, which would point the links at the checkout again.
