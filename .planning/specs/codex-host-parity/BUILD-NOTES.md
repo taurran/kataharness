@@ -71,3 +71,14 @@ Facts from finished tasks that later tasks need. The conductor keeps this file. 
 - Tests with a fake `codex` put only the fake's folder on `PATH`. Otherwise the real program can start with the user's real settings.
 - T21 states these limits: Linux and Windows are unverified. On Linux, `codex` may look for its sandbox helper on the project's `PATH`. On Windows a
   `codex.cmd` is refused, because it needs a shell outside the sandbox.
+
+## T10, TypeScript contracts
+- `surface_hash` and the import checks raise `ValueError` (`ParseFailed` is one). A missing grammar raises `ParserMissing`, a `RuntimeError`.
+- T22, T24: contract authors write every type on exported values, and `index.ts` lies at the top of the contract folder. The grammar limits of T2 apply;
+  a re-export with `with {...}` and `export import x = require()` fail too.
+- `expand_ownership_paths` returns every file type and raises for an owned folder that has no files yet.
+- `find_test_files` counts every `.py` file in a `tests` folder, as today's convention does. T26: for `noTests`, a list that holds only `conftest.py` and
+  `__init__.py` files counts as no test files.
+- Not seen by the import checks: names only in `vi.mock` or `jest.mock`, computed names, workspace packages imported by package name, and imports in
+  `.vue` and `.svelte` files. The review looks at those (T21 states it).
+- Fixtures below `tests/fixtures/ts/contracts/` must not hold the stub marker: the final stub scan would find it when Kata runs on itself.
