@@ -22,6 +22,7 @@ Coverage (the PLAN-p2 T1 test list — every function mutation-proven):
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -611,3 +612,197 @@ def test_scan_bounded_timeout_raises(tmp_path, monkeypatch):
     monkeypatch.setattr(cg.subprocess, "run", fake_run)
     with pytest.raises(ValueError):
         cg._scan_integration_commits(str(tmp_path), "integration", tmp_path / "PLAN.md")
+
+
+# ============================================================================
+# TypeScript and ownership in any language (codex-host-parity T10, DESIGN L42)
+# ============================================================================
+
+
+def _put(root: Path, files: dict[str, str]) -> Path:
+    for rel, text in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text, encoding="utf-8")
+    return root
+
+
+def _plain_repo(root: Path, files: dict[str, str]) -> Path:
+    root.mkdir(parents=True, exist_ok=True)
+    _git(["init", "-q", "-b", "main"], root)
+    _git(["config", "user.email", "test@kata.local"], root)
+    _git(["config", "user.name", "Kata Test"], root)
+    return _put(root, files)
+
+
+_ALIASES = '{"compilerOptions": {"baseUrl": ".", "paths": {"@c/*": ["./contracts/*"], "@s/*": ["./src/*"]}}}'
+
+
+@pytest.mark.parametrize(("spec", "dangles"), [
+    ("../contracts/c1", False), ("../contracts/c1/index.js", False), ("@c/c1", False), ("contracts/c1", False),
+    ("../contracts/c1/gone", True), ("../contracts/c2", True), ("@c/c2", True), ("contracts/c2", True), ("../contracts", True),
+    ("../src/gone", False), ("@s/gone", False), ("zod", False), ("../contracts-old/c1", False), ("../../contracts/c1", False),
+])
+def test_l42_only_an_unresolved_import_into_a_contract_folder_dangles(tmp_path, spec, dangles):
+    _put(tmp_path, {
+        "contracts/c1/index.ts": "export const a: 1 = 1", "tsconfig.json": _ALIASES, "web/dep.test.ts": f"import {{ a }} from '{spec}';",
+        "web/dep.js": f"export * from '{spec}';",
+    })
+    expected = [{"file": rel, "import": spec} for rel in ("web/dep.js", "web/dep.test.ts")] if dangles else []
+    assert cg.dangling_contract_imports(["web\\dep.test.ts", "web/dep.js"], tmp_path) == expected
+
+
+def test_l42_dangling_imports_of_both_languages_are_sorted_together(tmp_path):
+    _put(tmp_path, {"contracts/c1/index.ts": "", "z.ts": "import './contracts/c1/x'", "a.py": "import contracts.c1.y\n"})
+    assert cg.dangling_contract_imports(["z.ts", "a.py"], tmp_path) == [
+        {"file": "a.py", "import": "contracts.c1.y"}, {"file": "z.ts", "import": "./contracts/c1/x"},
+    ]
+
+
+def test_l42_a_script_is_not_read_as_python(tmp_path):
+    _put(tmp_path, {"a.ts": "import contracts from './x';"})
+    assert cg.dangling_contract_imports(["a.ts"], tmp_path) == []
+
+
+def test_l42_dangling_fails_when_it_cannot_read_a_script(tmp_path):
+    _put(tmp_path, {"a.ts": "import {"})
+    with pytest.raises(ValueError, match="a.ts: cannot be parsed"):
+        cg.dangling_contract_imports(["a.ts"], tmp_path)
+    with pytest.raises(OSError):
+        cg.dangling_contract_imports(["gone.ts"], tmp_path)
+
+
+def test_l42_the_gate_pins_a_typescript_contract(tmp_path):
+    repo = _make_repo(tmp_path)
+    _put(repo, {"contracts/c1/index.ts": "export function f(a: string): void { throw 1 } // KATA-CONTRACT-STUB\n"})
+    edges = {"T2": [f"c1@{ce.surface_hash(repo / 'contracts/c1')}"]}
+    plan = _write_plan(repo, edges)
+    _commit_all(repo, "freeze")
+    _put(repo, {"contracts/c1/index.ts": "export async function f(a: string): void { await g(a) }\n"})
+    assert cg.verify_contract_gate(str(repo), "integration", edges, plan)["passed"]
+    _put(repo, {"contracts/c1/index.ts": "export function f(a: number): void {}\n"})
+    assert cg.verify_contract_gate(str(repo), "integration", edges, plan)["findings"] == [
+        {"kind": "unauthorized-surface-drift", "detail": "c1"},
+    ]
+
+
+def test_a11_4_a_typescript_folder_expands_to_its_files_without_ignored_ones(tmp_path):
+    repo = _plain_repo(tmp_path / "r", {
+        ".gitignore": "dist/\n*.log\n", "web/src/a.ts": "", "web/src/b.tsx": "", "web/style.css": "", "web/new file ü.ts": "",
+        "web/dist/a.js": "", "web/debug.log": "", "other/c.ts": "",
+    })
+    _git(["add", "web/src"], repo)  # the rest is untracked, which counts too
+    everything = ["web/new file ü.ts", "web/src/a.ts", "web/src/b.tsx", "web/style.css"]
+    assert cg.expand_ownership_paths(["web"], repo) == everything
+    assert cg.expand_ownership_paths(["./web/", "web/src"], repo) == everything
+    assert cg.expand_ownership_paths([".\\web\\src"], repo) == ["web/src/a.ts", "web/src/b.tsx"]
+    assert cg.expand_ownership_paths(["."], repo / "web") == [rel.removeprefix("web/") for rel in everything]
+
+
+def test_a11_4_an_owned_folder_without_files_raises(tmp_path):
+    repo = _plain_repo(tmp_path / "r", {".gitignore": "dist/\n", "web/dist/a.js": "", "gone/a.ts": "", "gone/b/c.ts": ""})
+    _git(["add", "gone"], repo)
+    (repo / "gone" / "a.ts").unlink()
+    (repo / "empty").mkdir()
+    for folder in ("web", "web/dist", "empty"):
+        with pytest.raises(ValueError, match=f"owned folder '{folder}' holds no file"):
+            cg.expand_ownership_paths(["gone", folder], repo)
+    assert cg.expand_ownership_paths(["gone"], repo) == ["gone/b/c.ts"]  # Git still lists the deleted a.ts
+    (repo / "gone" / "b" / "c.ts").unlink()
+    with pytest.raises(ValueError, match="holds no file"):
+        cg.expand_ownership_paths(["gone"], repo)
+
+
+def test_a11_4_the_empty_folder_rule_comes_before_the_exclusion(tmp_path):
+    _put(tmp_path, {"contracts/c1/index.ts": ""})
+    (tmp_path / "contracts" / "c2").mkdir()
+    assert cg.expand_ownership_paths(["contracts/c1"], tmp_path, ("contracts/c1",)) == []
+    with pytest.raises(ValueError, match="contracts/c2"):
+        cg.expand_ownership_paths(["contracts/c2"], tmp_path, ("contracts/c2",))
+
+
+def test_a11_4_outside_a_repository_no_process_starts(tmp_path, monkeypatch):
+    monkeypatch.setattr(cg.subprocess, "run", None)
+    _put(tmp_path, {"web/a.ts": "", "web/b.py": "", "web/node_modules/p/x.js": "", "web/__pycache__/b.pyc": "", "web/.kata/r.json": ""})
+    assert cg.expand_ownership_paths(["web"], tmp_path) == ["web/a.ts", "web/b.py"]
+    assert cg.expand_ownership_paths(["other/../web"], tmp_path / ".") == ["web/a.ts", "web/b.py"]
+    (tmp_path / "deps" / "node_modules").mkdir(parents=True)
+    (tmp_path / "deps" / "node_modules" / "x.js").write_text("", encoding="utf-8")
+    with pytest.raises(ValueError, match="holds no file"):
+        cg.expand_ownership_paths(["deps"], tmp_path)
+
+
+def test_a11_4_special_characters_in_a_folder_name_are_only_a_name(tmp_path):
+    repo = _plain_repo(tmp_path / "r", {"app/[id]/page.tsx": "", "app/i/page.tsx": ""})
+    assert cg.expand_ownership_paths(["app/[id]"], repo) == ["app/[id]/page.tsx"]
+
+
+def test_a11_4_a_repository_inside_the_folder_is_listed_too(tmp_path):
+    repo = _plain_repo(tmp_path / "r", {"libs/a.ts": ""})
+    _plain_repo(repo / "libs" / "inner", {"src/b.ts": "", "x.log": "", ".gitignore": "*.log\n"})
+    assert cg.expand_ownership_paths(["libs"], repo) == ["libs/a.ts", "libs/inner/.gitignore", "libs/inner/src/b.ts"]
+
+
+def test_a11_4_a_submodule_that_was_not_fetched_holds_no_file(tmp_path):
+    repo = _plain_repo(tmp_path / "r", {"libs/a.ts": ""})
+    _git(["update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},libs/sub"], repo)
+    (repo / "libs" / "sub").mkdir()
+    assert cg.expand_ownership_paths(["libs"], repo) == ["libs/a.ts"]
+    with pytest.raises(ValueError, match="holds no file"):
+        cg.expand_ownership_paths(["libs/sub"], repo)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows unverified")
+def test_a11_4_a_link_to_a_folder_is_one_file(tmp_path):
+    repo = _plain_repo(tmp_path / "r", {"shared/b.ts": "", "web/a.ts": ""})
+    (repo / "web" / "link").symlink_to(repo / "shared")
+    (repo / "web" / "broken").symlink_to(repo / "nowhere")
+    assert cg.expand_ownership_paths(["web"], repo) == ["web/a.ts", "web/broken", "web/link"]
+
+
+@pytest.mark.parametrize("failure", [
+    subprocess.CalledProcessError(128, "git"), OSError("no git"), subprocess.TimeoutExpired("git", 1),
+])
+def test_a11_4_a_failing_git_stops_the_expansion(tmp_path, monkeypatch, failure):
+    repo = _plain_repo(tmp_path / "r", {"web/a.ts": ""})
+
+    def fail(*args, **kwargs):
+        raise failure
+
+    monkeypatch.setattr(cg.subprocess, "run", fail)
+    with pytest.raises(ValueError, match="cannot list the files of 'web'"):
+        cg.expand_ownership_paths(["web"], repo)
+
+
+def test_l33_the_listing_has_a_fixed_command(tmp_path, monkeypatch):
+    repo = _plain_repo(tmp_path / "r", {"web/a.ts": ""})
+    calls = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append((cmd, kwargs))
+        return subprocess.CompletedProcess(cmd, 0, stdout=b"web/a.ts\0", stderr=b"")
+
+    monkeypatch.setattr(cg.subprocess, "run", fake_run)
+    cg.expand_ownership_paths(["web"], repo)
+    [(cmd, kwargs)] = calls
+    assert cmd[:2] == ["git", "--literal-pathspecs"] and _pin_present(cmd, "core.fsmonitor=false")
+    assert cmd[-6:] == ["ls-files", "-co", "--exclude-standard", "-z", "--", "web"]
+    assert kwargs["check"] and kwargs["timeout"] == cg._GIT_TIMEOUT_S and not kwargs.get("shell")
+
+
+def test_a11_4_find_test_files_keeps_the_given_paths_and_starts_no_process(monkeypatch):
+    monkeypatch.setattr(cg.subprocess, "run", None)
+    tests = ["web/a.test.ts", "web\\b.spec.tsx", "web/__tests__/c.ts", "tests/d.py", "test_e.py", "f_test.py"]
+    others = ["web/a.ts", "f.py", "README.md", "web/a.test.ts.snap"]
+    assert cg.find_test_files([others[0], *tests, *others[1:]]) == tests
+    assert cg.find_test_files(others) == cg.find_test_files([]) == []
+
+
+def test_l42_an_owned_typescript_provider_is_guarded_end_to_end(tmp_path):
+    repo = _plain_repo(tmp_path / "r", {
+        "web/provider/store.ts": "export const s = 1", "web/provider/contracts.ts": "", "contracts/c1/index.ts": "export const a: 1 = 1",
+        "web/dep/honest.test.ts": "import { a } from '../../contracts/c1';", "web/dep/bad.spec.ts": "import '../provider/store.js';",
+        "web/dep/dep.ts": "import '../provider/store';",
+    })
+    forbidden = cg.expand_ownership_paths(["web/provider", "contracts/c1"], repo, ("contracts/c1",))
+    dependents = cg.find_test_files(cg.expand_ownership_paths(["web/dep"], repo))
+    assert ce.edge_honesty(dependents, forbidden, repo) == [{"file": "web/dep/bad.spec.ts", "imported": "web/provider/store.ts"}]

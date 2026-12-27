@@ -22,6 +22,8 @@ the orchestrator writes no artifact — every surface no-ops.
 from __future__ import annotations
 
 import json
+import os
+import posixpath
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
@@ -30,8 +32,9 @@ import tree_sitter_python as tsp
 from tree_sitter import Language, Parser
 
 import contract_edges as ce
+import ts_surface
 from fs_atomic import atomic_write_text
-from graph_gen import _module_to_path, _node_text
+from graph_gen import _all_files, _module_to_path, _node_text
 from kata_restore import (
     _KATA_INVALIDATED_PREFIX_RE,
     _KATA_INVALIDATED_RE,
@@ -316,6 +319,11 @@ def dangling_contract_imports(
     SomeClass`` to ``contracts/c1/SomeClass.py`` would false-flag the commonest
     import form).
 
+    A TypeScript or JavaScript file is read by ``ts_surface.script_imports``: an import
+    that resolves to no file is a dangler when it points into `contracts/`, through a
+    relative name, a tsconfig alias or ``baseUrl``. Any other unresolved import is a
+    package or the dependent's own matter.
+
     Documented residual (suite-backstopped): a deleted submodule behind a surviving
     ``__init__.py`` referenced as ``from contracts.c1 import iface`` is invisible to
     this scan (``contracts/c1/__init__.py`` resolves the base module) — the
@@ -327,9 +335,16 @@ def dangling_contract_imports(
     file the gate cannot read cannot be certified dangler-free.
     """
     root = Path(repo_root)
-    danglers: list[dict] = []
-    for f in dependent_files:
-        f_norm = f.replace("\\", "/")
+    dependents = [f.replace("\\", "/") for f in dependent_files]
+    scripts = [f for f in dependents if ts_surface.reads_imports(f)]
+    danglers = [
+        {"file": found.file, "import": found.spec}
+        for found in ts_surface.script_imports(scripts, root)  # raises → fail-closed
+        if found.resolved is None and any(f"{t}/".startswith(_CONTRACTS_PREFIX) for t in found.targets)
+    ]
+    for f_norm in dependents:
+        if ts_surface.reads_imports(f_norm):
+            continue
         src = (root / f_norm).read_bytes()  # raises → fail-closed
         src_dir = str(Path(f_norm).parent)
         for mod in _raw_import_modules(src):
@@ -356,8 +371,42 @@ def dangling_contract_imports(
 
 
 # ---------------------------------------------------------------------------
-# expand_ownership_paths — ownership dirs → .py files (F5 exclusion applied)
+# expand_ownership_paths — ownership dirs → files (F5 exclusion applied)
 # ---------------------------------------------------------------------------
+
+
+def _list_folder(root: Path, folder: str) -> list[str]:
+    """Every file in ``folder`` that Git does not ignore, relative to ``root``, in any language.
+
+    Outside a Git repository the folder is listed directly, without the folders that the
+    code map skips. RAISES ``ValueError`` when Git fails: the files are then unknown.
+    """
+    if not any((parent / ".git").exists() for parent in (root.resolve(), *root.resolve().parents)):
+        return [path.relative_to(root).as_posix() for path in _all_files(root / folder)]
+    try:
+        listed = subprocess.run(
+            [
+                "git", "--literal-pathspecs",
+                "-c", "core.quotepath=off",
+                "-c", "core.fsmonitor=false",  # a setting that can start a program
+                "ls-files", "-co", "--exclude-standard", "-z", "--", folder,
+            ],
+            cwd=str(root),
+            capture_output=True,
+            check=True,
+            timeout=_GIT_TIMEOUT_S,
+        ).stdout
+    except (subprocess.CalledProcessError, OSError, subprocess.TimeoutExpired) as exc:
+        raise ValueError(f"contract_gate: git cannot list the files of {folder!r} (M1-L9). ({exc})") from exc
+    files: list[str] = []
+    for name in filter(None, os.fsdecode(listed).split("\0")):
+        path = root / name
+        if path.is_dir() and not path.is_symlink():  # a repository inside this one: Git names only its folder
+            if (path / ".git").exists():
+                files += [posixpath.join(name, inner) for inner in _list_folder(path, ".")]
+        elif os.path.lexists(path):  # Git still names a tracked file that was deleted
+            files.append(name)
+    return files
 
 
 def expand_ownership_paths(
@@ -365,8 +414,9 @@ def expand_ownership_paths(
     repo_root: str | Path,
     exclude_prefixes: tuple[str, ...] = (),
 ) -> list[str]:
-    """Expand an ``ownership:`` entry (list of dir/file paths) to repo-relative ``.py``
-    file paths — dir entries recurse to their ``.py`` files, file entries pass through.
+    """Expand an ``ownership:`` entry (list of dir/file paths) to repo-relative file
+    paths — dir entries become every file in them, in any language, that Git does not
+    ignore; file entries pass through.
 
     The T3 2(c) caller passes ``exclude_prefixes`` = the resolved ``contracts/`` dirs
     so the PROVIDER-owned contract itself is never in the edge-honesty forbidden set
@@ -375,13 +425,15 @@ def expand_ownership_paths(
     never matches ``contracts/C10/...``).
 
     Fail-closed (M1-L9): a missing ownership path RAISES ``ValueError`` — an
-    unresolvable forbidden-set entry cannot be silently dropped.
+    unresolvable forbidden-set entry cannot be silently dropped. So does a folder
+    without files, which would protect nothing. That is decided before
+    ``exclude_prefixes`` applies: a folder that holds only the contract is fine.
     """
     root = Path(repo_root)
     excludes = tuple(p.replace("\\", "/").rstrip("/") + "/" for p in exclude_prefixes)
     out: set[str] = set()
     for entry in ownership_entry:
-        e = entry.replace("\\", "/")
+        e = posixpath.normpath(entry.replace("\\", "/"))
         abs_p = root / e
         if not abs_p.exists():
             raise ValueError(
@@ -389,7 +441,12 @@ def expand_ownership_paths(
                 f"silently drop it from the forbidden set (M1-L9)."
             )
         if abs_p.is_dir():
-            members = [p.relative_to(root).as_posix() for p in abs_p.rglob("*.py")]
+            members = _list_folder(root, e)
+            if not members:
+                raise ValueError(
+                    f"contract_gate: owned folder {entry!r} holds no file that Git does not "
+                    f"ignore — it would protect nothing (M1-L9)."
+                )
         else:
             members = [abs_p.relative_to(root).as_posix()]
         for rel in members:
@@ -397,6 +454,20 @@ def expand_ownership_paths(
                 continue
             out.add(rel)
     return sorted(out)
+
+
+# ---------------------------------------------------------------------------
+# find_test_files — which of these files are tests (no process, no file access)
+# ---------------------------------------------------------------------------
+
+
+def find_test_files(paths: list[str]) -> list[str]:
+    """Return the test files among ``paths``, as given and in the same order.
+
+    ``ts_surface.is_test_file`` holds the names. An EMPTY result proves nothing: the
+    caller hands it to the review, never treats it as "no dependent test imports a provider".
+    """
+    return [path for path in paths if ts_surface.is_test_file(path)]
 
 
 # ---------------------------------------------------------------------------
@@ -427,7 +498,8 @@ def verify_contract_gate(
          — at the FINAL gate the pin branch is CLOSED for superseded contracts (a
          provider reverting to the pre-supersede pin after dependents re-dispatched
          against the new surface is drift, not authorization). Else finding
-         ``unauthorized-surface-drift``. A missing / no-``.py`` contract dir RAISES
+         ``unauthorized-surface-drift``. A missing contract dir, or one with neither
+         Python nor TypeScript, RAISES
          (whole-dir retirement is OUT of M1 scope — the pinned dir must survive the
          run with bodies filled).
       5. Invalidation coverage + temporal (M1-L3/F7, R1 — COMMIT granularity): for
@@ -459,7 +531,7 @@ def verify_contract_gate(
     # Step 4 — surface drift (final-gate rule: superseded ⇒ newest-supersede-hash ONLY).
     for cid in sorted(pins):
         contract_dir = root / "contracts" / cid
-        actual = ce.surface_hash(str(contract_dir))  # raises on missing / no-.py dir
+        actual = ce.surface_hash(str(contract_dir))  # raises on a missing dir or one without a surface
         expected = supersedes[cid] if cid in supersedes else pins[cid]
         if actual != expected:
             findings.append({"kind": "unauthorized-surface-drift", "detail": cid})
