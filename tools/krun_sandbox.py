@@ -116,9 +116,24 @@ def confined(
     program, folder, proved = _ready(run, root, kind, deps, notes)
     if profile == LOCAL_ONLY and proved != LOCAL_ONLY:
         raise Refusal("sandbox-not-proved", "The local-only sandbox profile is not proved, so nothing ran in it", (LOCAL_ONLY,))
+    command, env = _own_path(run, command, env, deps)
     return deps.run(
         sandbox_command(program, folder, profile or proved, command, deps.token), cwd=folder, env=env, timeout=timeout
     )
+
+
+def _own_path(run: Run, command: list[str], env: Mapping[str, str], deps: Deps) -> tuple[list[str], Mapping[str, str]]:
+    """The command and environment that keep the project's folders out of the search path of ``codex`` itself (AM-89).
+
+    ``codex`` can look for its sandbox helper on ``PATH``, and that helper runs outside the sandbox. A worker can
+    write in a project's environment, which stands first on the ``PATH`` of a check. So ``codex`` gets Kata's own
+    ``PATH``, and a shell inside the sandbox sets the one of the check. On Windows nothing is changed.
+    """
+    wanted = env.get("PATH")
+    own = program_path(run.record, environ=deps.environ)
+    if wanted in (None, own) or os.name == "nt":
+        return command, env
+    return ["/bin/sh", "-c", 'PATH=$1; export PATH; shift; exec "$@"', "sh", wanted, *command], {**env, "PATH": own}
 
 
 # --------------------------------------------------------------------------- #
@@ -314,7 +329,8 @@ def prove(run: Run, root: str | os.PathLike[str], profile: str, *, deps: Deps = 
             return Proof(False, (f"no folder could be made beside {folder}: {error.strerror}",))
         done = deps.run(
             sandbox_command(program, folder, profile, probe, deps.token),
-            cwd=folder, env=operator_environ(deps.environ), timeout=START_WAIT,
+            cwd=folder, env={**operator_environ(deps.environ), "PATH": program_path(run.record, environ=deps.environ)},
+            timeout=START_WAIT,
         )
     finally:
         # The probe removes what it could write, unless it was stopped in between.

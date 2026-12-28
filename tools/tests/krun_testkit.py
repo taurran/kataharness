@@ -114,6 +114,12 @@ def fake_codex(folder: Path, *, probe_fails: Collection[str] = (), version: str 
     return program
 
 
+def confined_command(command: list[str] | tuple[str, ...]) -> list[str]:
+    """What runs inside the sandbox, without the shell that sets the ``PATH`` of the check (AM-89)."""
+    inner = list(command[list(command).index("--") + 1:])
+    return inner[5:] if inner[:4] == ["/bin/sh", "-c", 'PATH=$1; export PATH; shift; exec "$@"', "sh"] else inner
+
+
 def codex_calls(folder: Path) -> list[list[str]]:
     """The argument lists of all calls to the ``fake_codex`` in ``folder``."""
     log = folder / "codex-calls.jsonl"
