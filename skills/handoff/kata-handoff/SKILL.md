@@ -5,7 +5,7 @@ description: >-
   compaction with zero loss. Use at the end of a session, when handing between agents/tools, or before a
   context reset — anchored on the frozen plan so the resumer re-enters mid-stream without re-deriving.
 license: Apache-2.0
-version: 0.2.0
+version: 0.2.1
 category: handoff
 status: beta
 agnostic: true
@@ -35,7 +35,18 @@ Handoffs flow every direction — session↔session, agent↔agent, tool↔tool.
 4. **NEXT STEP — in order** — the precise next actions, so the resumer starts *doing*, not deciding.
 5. **Suggested next skills** — which kata-* the resumer will likely invoke next (orients them fast).
 6. **Open decisions for the human** — anything genuinely blocked on a person.
-7. **Redaction** — confirm no secrets/keys/PII (and redact if any).
+7. **Redaction** — confirm no secrets/keys/PII (and redact if any). On a run with a run record also no path of this machine and no session id: name the run by its run id.
+
+## Where the handoff lies on a run with a run record
+`.planning/HANDOFF.md` **in the integration worktree**, not in the operator's checkout. A session that resumes finds it through the run record, in the order that `protocol/handoff.md` gives
+(*Where to find the handoff*).
+
+- Commit it at once: `krun commit --kind closeout --file .planning/HANDOFF.md --message "<message>"`. When Claude Code conducts Claude workers only, use ordinary Git and register the commit
+  ([[kata-closeout]], *End order*, 4).
+- Do not write or commit it while a fingerprint of the evaluator or the red team is open. That would void their result. Write it before, or after `krun verdict`.
+- At the end of a run it goes into the closeout commit, before the operator decides. A decision made after that is in the run record, so look there too when you resume.
+- Claude Code's pre-compact hook looks only at `.planning/HANDOFF.md` of the checkout that the session was started in. During such a run its "found" or "missing" can be wrong. Go by the file in the
+  integration worktree, and do not copy it to the operator's checkout to satisfy the hook.
 
 ## Discipline
 - **Durable first, compact second.** Write + git-commit the handoff BEFORE any `/compact` or session end.
