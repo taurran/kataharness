@@ -6,12 +6,13 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from collections.abc import Collection, Mapping
 from datetime import UTC, datetime
 from itertools import count
-from pathlib import Path
+from pathlib import Path, PurePath
 
 import krun_env
 
@@ -42,6 +43,22 @@ def put_text(path: Path, text: str) -> None:
     with path.open("r+" if path.exists() else "w", encoding="utf-8", newline="\n") as file:
         file.write(text)
         file.truncate()
+
+
+def moved(text: str, source: PurePath, target: PurePath) -> str:
+    """``text`` with the paths below ``source`` changed to ``target``, in each spelling: as in JSON, as it is, and with "/" as Git writes it."""
+    for spell in (lambda path: json.dumps(str(path))[1:-1], str, PurePath.as_posix):
+        text = text.replace(spell(source), spell(target))
+    return text
+
+
+def copy_run(source: Path, target: Path, run_id: str) -> None:
+    """Copy a prepared run with its repository and worktrees. The paths in Git's and Kata's records are adjusted."""
+    shutil.copytree(source, target, symlinks=True, dirs_exist_ok=True)
+    repo = target / "main"
+    for place in (*(repo / ".git" / "worktrees").glob("*/gitdir"), *(repo / ".kata" / "worktrees" / run_id).glob("*/.git"),
+                  repo / ".git" / "kata" / "runs" / run_id / "record.json"):
+        put_text(place, moved(place.read_text(encoding="utf-8"), source, target))
 
 
 def make_repo(tmp_path: Path, name: str = "main", files: Mapping[str, str] | None = None) -> Path:

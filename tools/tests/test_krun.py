@@ -22,7 +22,7 @@ from typing import NamedTuple
 import pytest
 import test_install_set as set_kit
 from krun_runkit import PLAN_PATH, RUN_ID, SESSION, make_run, plan_text
-from krun_testkit import fake_codex, make_deps, make_repo, plain_git, put_text
+from krun_testkit import copy_run, fake_codex, make_deps, make_repo, plain_git, put_text
 
 import install_set
 import krun
@@ -194,11 +194,7 @@ class Kit(Base):
         key = json.dumps([host, record], sort_keys=True)
         if key not in _ready:
             _ready[key] = self._prepare(host, record)
-        source = _ready[key]
-        shutil.copytree(source, self.top, symlinks=True, dirs_exist_ok=True)
-        for place in (*(self.common / "worktrees").glob("*/gitdir"), *(self.repo / ".kata" / "worktrees" / RUN_ID).glob("*/.git"),
-                      self.dir / "record.json"):
-            write(place, place.read_text(encoding="utf-8").replace(str(source), str(self.top)))
+        copy_run(_ready[key], self.top, RUN_ID)
         self.edit(lambda known: known.update(pushBlock=krun_pushblock.install(self.repo, RUN_ID)))
         self.hook = self.common / "hooks" / "pre-push"
         self.integration = Path(self.record["integration"]["path"])

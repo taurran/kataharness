@@ -358,7 +358,11 @@ be told apart (AM-46).
 - **`ruff`:** nine points of style, settled.
 - **Linux:** 8,775 tests passed, one failed. The runner has Git LFS in its system settings, which Kata reports too. The test expected only its own setting.
 - **Windows:** 267 failed and 3 errors, 7,386 passed. 258 had one cause: a test helper wrote over the `.git` file of a worktree, which Git hides there. Most of the others were expectations about spelling, separators and the names of
-  errors. One was a fault in Kata, how it finds the Python behind an environment (AM-90). What the 258 tests say about Windows is known only after the next run.
+  errors. One was a fault in Kata, how it finds the Python behind an environment (AM-90). The 258 tests got past this cause in the next run.
+- **Second run:** Linux passed whole, 8,777 tests and the two integration tests. On Windows 194 failed and one error, all in tests that work in a copy of a prepared run. Git writes a path
+  with "/" there and JSON doubles each "\\", so the copies still named their model. The five helpers that made such copies are now one, which knows all three spellings.
+- **Coverage on Windows** was 84 percent in that run, below the floor of 90. About 1,140 tests are skipped there by design (a POSIX shell, a stand-in for `codex` that is a shell script), so `krun_start`, `krun_commit`,
+  `krun_checks` and `krun` are hardly run. The floor was not changed. How it applies to Windows is open.
 - **A real project:** a small calculator for macOS, conducted in the Codex app with build `5bf1659`, unattended, from `kata-initiate` to `krun close` in ten minutes with one message at the start. Three tasks at the same time, four merges,
   one of them the repair of a fault that the review had found. Verdict `UNVERIFIED`, because two criteria need a window. The self-test in a real window passed afterwards.
 - One thing to know from it: after the closeout Codex switched the main checkout to the integration branch. Its instructions asked only to leave the work there. `krun` had no part in it.

@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 from krun_runkit import PLAN_PATH, RUN_ID, SESSION, make_run, plan_text
-from krun_testkit import codex_calls, fake_codex, make_deps, plain_git, put_text
+from krun_testkit import codex_calls, copy_run, fake_codex, make_deps, plain_git, put_text
 
 import krun_checks
 import krun_commit as kc
@@ -93,7 +93,7 @@ class Kit:
         key = json.dumps(given, sort_keys=True)
         if key not in _ready:
             _ready[key] = self._prepare(*given)
-        self._copy(_ready[key])
+        copy_run(_ready[key], self.top, RUN_ID)
         fake_codex(self.fake)
         self.integration = Path(self.record["integration"]["path"])
 
@@ -128,13 +128,6 @@ class Kit:
                 krun_worktree.op_task_start(run, Namespace(**given))
                 krun_worktree.op_task_stopped(run, Namespace(task=task, host_confirmed=False))
         return top
-
-    def _copy(self, source: Path) -> None:
-        """The run with its repository and worktrees. The paths in Git's and Kata's records are adjusted."""
-        shutil.copytree(source, self.top, symlinks=True, dirs_exist_ok=True)
-        for place in (*(self.repo / ".git" / "worktrees").glob("*/gitdir"), *(self.repo / ".kata" / "worktrees" / RUN_ID).glob("*/.git"),
-                      self.dir / "record.json"):
-            write(place, place.read_text(encoding="utf-8").replace(str(source), str(self.top)))
 
     def do(self, act: Callable, *args, deps=None, op: str = "test", **named):
         """Call ``act(run, ...)`` as one operation. An exception keeps the record as it was last saved."""

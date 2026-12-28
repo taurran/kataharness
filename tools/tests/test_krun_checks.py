@@ -20,7 +20,7 @@ from types import SimpleNamespace
 
 import pytest
 from krun_runkit import RUN_ID, SESSION, make_run, put_in_state
-from krun_testkit import codex_calls, fake_codex, make_deps, plain_git, put_text
+from krun_testkit import codex_calls, copy_run, fake_codex, make_deps, plain_git, put_text
 
 import gate_emit
 import krun_checks as kc
@@ -275,7 +275,7 @@ class Kit:
         key = json.dumps([tasks, host, files, config], sort_keys=True)
         if key not in _ready:
             _ready[key] = self._prepare(tasks, host, {**FILES, **(files or {})}, config)
-        self._copy(_ready[key])
+        copy_run(_ready[key], self.top, RUN_ID)
         fake_codex(self.fake)
         self.integration = Path(self.record["integration"]["path"])
 
@@ -292,13 +292,6 @@ class Kit:
         with open_run(repo, RUN_ID, SESSION, write=True, op="test", deps=deps) as run:
             krun_worktree.create_integration(run)
         return top
-
-    def _copy(self, source: Path) -> None:
-        """The run with its repository and worktrees. The paths in Git's and Kata's records are adjusted."""
-        shutil.copytree(source, self.top, symlinks=True, dirs_exist_ok=True)
-        for place in (*(self.repo / ".git" / "worktrees").glob("*/gitdir"), *(self.repo / ".kata" / "worktrees" / RUN_ID).glob("*/.git"),
-                      self.dir / "record.json"):
-            write(place, place.read_text(encoding="utf-8").replace(str(source), str(self.top)))
 
     def _run(self, argv, **options):
         if self.watch and "sandbox" in argv and "--probe" not in argv:

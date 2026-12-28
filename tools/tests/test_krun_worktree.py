@@ -11,12 +11,12 @@ import subprocess
 import sys
 from argparse import Namespace
 from collections.abc import Callable, Mapping
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
 
 import pytest
 from krun_runkit import PLAN_PATH, RUN_ID, SESSION, make_run, plan_text
-from krun_testkit import make_deps, plain_git, put_text
+from krun_testkit import copy_run, make_deps, moved, plain_git, put_text
 
 import krun_env
 import krun_fingerprint
@@ -62,16 +62,6 @@ def ready_folder(tmp_path_factory):
     _ready.clear()
 
 
-def copy_run(source: Path, target: Path) -> None:
-    """Copy a run with its repository and worktrees. The paths in Git's and Kata's records are adjusted."""
-    shutil.copytree(source, target, symlinks=True, dirs_exist_ok=True)
-    repo = target / "main"
-    places = [*(repo / ".git" / "worktrees").glob("*/gitdir"), *(repo / ".kata" / "worktrees" / RUN_ID).glob("*/.git"),
-              repo / ".git" / "kata" / "runs" / RUN_ID / "record.json"]
-    for place in places:
-        write(place, place.read_text(encoding="utf-8").replace(str(source), str(target)))
-
-
 class Kit:
     """One run, and what a conductor does with it. ``landed`` names tasks that are already merged and checked."""
 
@@ -83,7 +73,7 @@ class Kit:
         key = json.dumps([tasks, host, integration, landed, more], sort_keys=True)
         if key not in _ready:
             self._prepare(key, tasks, host, integration, landed, more)
-        copy_run(_ready[key], self.top)
+        copy_run(_ready[key], self.top, RUN_ID)
         self.plan_commit = self.record["plan"]["commit"]
         self.integration = Path(self.record["integration"]["path"]) if integration else None
 
@@ -190,7 +180,9 @@ class Kit:
         return dict(line.split(" ") for line in listing.splitlines())
 
     def listed(self) -> str:
-        return plain_git(self.repo, "worktree", "list", "--porcelain")
+        """Git's list of worktrees, with each path spelled as Python spells it."""
+        lines = plain_git(self.repo, "worktree", "list", "--porcelain").splitlines()
+        return "\n".join(f"worktree {Path(line[9:])}" if line.startswith("worktree ") else line for line in lines)
 
 
 def item_of(run: Run, number: int) -> dict:
@@ -199,6 +191,13 @@ def item_of(run: Run, number: int) -> dict:
 
 def write(path: Path, text: str) -> None:
     put_text(path, text)
+
+
+def test_a_copied_run_names_no_path_of_its_model_on_windows():
+    """There a path is written in three ways: by Python, by Git, and by both kinds of file that hold it."""
+    source, target = PureWindowsPath(r"C:\t\ready0\1"), PureWindowsPath(r"C:\t\test_x0")
+    text = json.dumps({"path": str(source / "main")}) + "\ngitdir: C:/t/ready0/1/main/.git\n" + str(source / "main")
+    assert moved(text, source, target) == json.dumps({"path": str(target / "main")}) + "\ngitdir: C:/t/test_x0/main/.git\n" + str(target / "main")
 
 
 def everything(top: Path) -> dict[str, str]:
