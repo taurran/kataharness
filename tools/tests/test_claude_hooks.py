@@ -229,6 +229,75 @@ class TestSessionStartRunHandoff:
 
 
 # --------------------------------------------------------------------------- #
+# Both hooks — a session whose folder is below the project's top folder (AM-88)
+# --------------------------------------------------------------------------- #
+class TestSessionInASubfolder:
+    """The payload's ``cwd`` follows the session's shell, so it is often a subfolder."""
+
+    def _project(self, tmp_path: Path) -> tuple[Path, Path]:
+        repo = tmp_path.resolve() / "outer" / "project"
+        below = repo / "tools" / "deep"
+        below.mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        for key in ("user.name", "user.email"):
+            subprocess.run(["git", "config", key, "t"], cwd=repo, check=True)
+        (repo / ".kata").mkdir()
+        (repo / ".kata" / "board.md").write_text("# board\n", encoding="utf-8")
+        return repo, below
+
+    def _context(self, cwd: Path) -> str:
+        cp = _run(SESSIONSTART, json.dumps({"source": "compact", "cwd": str(cwd)}))
+        assert cp.returncode == 0
+        return json.loads(cp.stdout)["hookSpecificOutput"]["additionalContext"]
+
+    def test_the_handoff_of_the_project_is_named_by_its_path(self, tmp_path: Path) -> None:
+        repo, below = self._project(tmp_path)
+        handoff = _mk_handoff(repo)
+        assert f"the newest handoff, `{handoff}`" in self._context(below)
+
+    def test_a_handoff_in_the_sessions_own_folder_comes_first(self, tmp_path: Path) -> None:
+        repo, below = self._project(tmp_path)
+        _mk_handoff(repo)
+        _mk_handoff(below)
+        assert "the newest `.planning/HANDOFF.md`" in self._context(below)
+
+    def test_a_handoff_outside_the_repository_is_not_used(self, tmp_path: Path) -> None:
+        repo, below = self._project(tmp_path)
+        _mk_handoff(repo.parent)
+        assert "no `.planning/HANDOFF.md`" in self._context(below)
+
+    def test_a_linked_worktree_uses_its_own_handoff(self, tmp_path: Path) -> None:
+        repo, _ = self._project(tmp_path)
+        _mk_handoff(repo)
+        subprocess.run(["git", "commit", "-q", "--allow-empty", "-m", "init"], cwd=repo, check=True)
+        worktree = repo.parent / "wt"
+        subprocess.run(["git", "worktree", "add", "-q", str(worktree)], cwd=repo, check=True)
+        (worktree / "tools").mkdir()
+        handoff = _mk_handoff(worktree)
+        assert f"`{handoff}`" in self._context(worktree / "tools")
+
+    def test_the_board_is_saved_and_the_handoff_named_before_a_compaction(self, tmp_path: Path) -> None:
+        repo, below = self._project(tmp_path)
+        handoff = _mk_handoff(repo)
+        cp = _run(PRECOMPACT, json.dumps({"cwd": str(below)}))
+        assert cp.returncode == 0, cp.stderr
+        ref = subprocess.run(["git", "rev-parse", "--verify", "--quiet", "refs/kata/trail"], cwd=repo, capture_output=True)
+        assert ref.returncode == 0
+        assert f"HANDOFF.md present ({handoff}, modified" in json.loads(cp.stdout)["custom_instructions"]
+
+    def test_bc_14_the_text_stays_when_the_folder_is_reached_through_a_link(self, tmp_path: Path) -> None:
+        repo, _ = self._project(tmp_path)
+        _mk_handoff(repo)
+        link = tmp_path / "link"
+        try:
+            link.symlink_to(repo, target_is_directory=True)
+        except OSError:
+            pytest.skip("links are not allowed here")
+        cp = _run(PRECOMPACT, json.dumps({"cwd": str(link)}))
+        assert "HANDOFF.md present (.planning/HANDOFF.md, modified" in json.loads(cp.stdout)["custom_instructions"]
+
+
+# --------------------------------------------------------------------------- #
 # kata-precompact.py — F1: snapshots the SESSION repo (payload cwd), not the home
 # --------------------------------------------------------------------------- #
 class TestPrecompactTargetsSessionRepo:

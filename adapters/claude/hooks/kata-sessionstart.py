@@ -12,6 +12,8 @@ Contract (DESIGN CA-L18; protocol/handoff.md:7):
   (``kata_handoff_break.find_handoff``) and named by its path, or by its branch when the
   integration worktree is gone. Without a run record, or when the lookup fails, the session's
   own ``.planning/HANDOFF.md`` is used and the output is the same as before.
+- A session's folder can be below the project's top folder. The closest handoff at or above it in the
+  same checkout is then named by its path (AM-88).
 - The instruction carries the CA-L19 staleness rule pointer (defined in protocol/handoff.md
   + kata-orient; this hook only references it) and the kata-orient 3-tier rebuild.
 - A project with neither a handoff nor a ``.kata`` folder or ``kata.config`` at or above the session's
@@ -65,14 +67,18 @@ def _resolve_base(payload: object) -> Path:
 
 
 def _run_handoff(base: Path) -> str | None:
-    """The handoff named by the newest run record, or None to use the session's own path."""
+    """The handoff of the newest run record, or one above the session's folder; None for the session's own path."""
     try:
         tools_dir = str(Path(__file__).resolve().parents[3] / "tools")
         if tools_dir not in sys.path:
             sys.path.insert(0, tools_dir)
-        from kata_handoff_break import find_handoff  # noqa: PLC0415  (path must be set first)
+        from kata_handoff_break import find_handoff, nearest_file  # noqa: PLC0415  (path must be set first)
 
-        return find_handoff(base, need_run=True)
+        found = find_handoff(base, need_run=True)
+        if found is None and not (base / _HANDOFF_REL).is_file():
+            above = nearest_file(base, _HANDOFF_REL.as_posix())
+            found = str(above) if above is not None else None
+        return found
     except Exception as exc:  # noqa: BLE001  (fail-soft: the session's own path still works)
         print(f"[kata-sessionstart] handoff lookup: {type(exc).__name__}: {exc}", file=sys.stderr)
         return None
@@ -101,7 +107,7 @@ def _describe(location: str) -> str:
 def _build_context(*, handoff_exists: bool, location: str | None = None) -> str:
     """The additionalContext re-anchor instruction (CA-L18), tailored to HANDOFF presence.
 
-    *location* is what the run record gave; without it the relative path is named.
+    *location* is what the lookup gave; without it the relative path is named.
     """
     if handoff_exists:
         handoff = _describe(location) if location else "the newest `.planning/HANDOFF.md`"
