@@ -18,7 +18,9 @@ settings** so each run can find the project to work on:
   is absent: medians fall through per A1-Q3 and closeout rows land in
   ``.kata/telemetry/ledger-row.pending.json``, surfaced (never silent).
 
-The settings file is ``<harness_home>/.kata-settings.json`` (git-ignored). These
+The settings file is ``<harness_home>/.kata-settings.json`` (git-ignored). For Kata's
+installed copy (``<install-root>/sets/…``) it is ``<install-root>/.kata-settings.json``,
+because nothing may change in the copy, and the next version keeps the answers. These
 values SEED the per-run ``kata.config`` path-fields (``target.path``,
 ``engram.learnFeed.dir``, ``agentSkills.dir`` — protocol/config.md:22/25/26); a
 run may override them. Absent settings ⇒ the harness runs in-repo unchanged (BC1).
@@ -75,9 +77,24 @@ def harness_home() -> Path:
     return Path(__file__).resolve().parent.parent
 
 
+def _is_installed_copy(home: Path) -> bool:
+    return home.parent.name == "sets" and (home / "kata-set.json").is_file()
+
+
 def settings_path(home: str | Path | None = None) -> Path:
     base = _safe_abs(home) if home is not None else harness_home()
-    return base / SETTINGS_FILENAME
+    return (base.parent.parent if _is_installed_copy(base) else base) / SETTINGS_FILENAME
+
+
+def _read_stamp(home: str | Path | None) -> dict | None:
+    """The version of the install. An installed copy names its commit in its own record and has no stamp file."""
+    base = _safe_abs(home) if home is not None else harness_home()
+    if not _is_installed_copy(base):
+        return kata_version.read_stamp(base)
+    try:
+        return {"gitSha": json.loads((base / "kata-set.json").read_text(encoding="utf-8"))["commit"]}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
 
 
 def build_settings(parent_dir: str | Path, vault_dir: str | Path | None = None) -> dict:
@@ -410,7 +427,7 @@ def first_run_required(home: str | Path | None = None) -> dict:
     marker = settings.get("firstRunCompletedAt")
     recorded_sha = settings.get("firstRunVersion")
 
-    stamp = kata_version.read_stamp(home if home is not None else harness_home())
+    stamp = _read_stamp(home)
     stamp_sha = stamp.get("gitSha") if isinstance(stamp, dict) else None
     clause_skipped = stamp_sha in (None, "", "unknown")
 
@@ -446,7 +463,7 @@ def _current_git_sha(home: str | Path | None) -> str | None:
     non-dict read yields ``None``; ``"unknown"`` is returned verbatim (the caller
     decides whether that value skips the version clause).
     """
-    stamp = kata_version.read_stamp(home if home is not None else harness_home())
+    stamp = _read_stamp(home)
     return stamp.get("gitSha") if isinstance(stamp, dict) else None
 
 

@@ -93,6 +93,11 @@ def _start(run: Run, plan: Plan, data: bytes, scan: str | None, notes: list[str]
     if conducts or run.record["codexBuilds"]:
         _raise(run, _check_commits(run, plan, notes))
     run.record["startingCheck"]["done"] = True
+    commit = run.record["integration"]["commit"]
+    if krun_resume.plan_hash(run, commit, plan.path) == plan.sha256:
+        krun_resume.follow_freeze(run, commit, commit)
+        notes.append(f"The plan is already committed, in {commit[:12]}, so it is frozen now. Make a freeze commit only for its documents, contracts "
+                     "and package seeds that are not committed yet, and leave the plan out of it.")
     run.save()
 
 
@@ -377,6 +382,7 @@ def _check_commits(run: Run, plan: Plan, notes: list[str]) -> Question | None:
     if edited := _edited_hooks(run, plan):
         notes.append(f"The plan edits project hooks: {', '.join(edited)}. The starting version of each is used for the whole run.")
     with krun_worktree.throwaway(run, "signing and hooks", run.record["start"]["commit"]) as root:
+        _refuse_unnormalized(run, root)
         krun_sandbox.ensure_proved(run, root, "hooks", notes=notes)
         if found := _check_signing(run, root, notes):
             return found
@@ -389,6 +395,14 @@ def _check_commits(run: Run, plan: Plan, notes: list[str]) -> Question | None:
     options = dict.fromkeys(option for question in questions for option in question.options)
     return Question(questions[0].code, "\n\n".join(question.text for question in questions), options,
                     [name for question in questions for name in question.items])
+
+
+def _refuse_unnormalized(run: Run, root: Path) -> None:
+    """A file whose attributes say that Git stores it differently counts as changed in every fresh worktree."""
+    commit = run.record["start"]["commit"]
+    if files := git(run.repo, "diff-tree", "-r", "--name-only", "-z", commit, krun_checks.tree_of(run, root)).out.split("\0")[:-1]:
+        raise Refusal("not-normalized", f"Git would store these files differently from how they are committed, because of .gitattributes: {', '.join(files)}. "
+                      "Every commit of the run would hold them. The operator commits them once: git add --renormalize . && git commit", files)
 
 
 def _edited_hooks(run: Run, plan: Plan) -> list[str]:

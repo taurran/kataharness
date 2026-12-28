@@ -920,7 +920,7 @@ PROTOCOL_FINGERPRINTS: dict[str, str] = {
     "dependencies.md": "652df1a8f46b93cd13f1e54ba19ec8725ec9e48c02e4b03ea5a8e27bcafe972c",
     "engram.md": "ad01a873d4aff387c85f3798db7494ed6750aab4c1054b876e9282c9fbf2d879",
     "escalation.md": "ac9724a093c7f4890fbe567efec8849465517b36cb4f048f1842b9348e116a76",
-    "graph.md": "23f519c4b4811e6461289fc82997d4fe88cd45b3606376a7d95a7b4a145d5504",
+    "graph.md": "b71657bc149d238abcd11a8b8d087e3b2bca1b81be5d1f9062b7e7df26e59109",
     "handoff.md": "18863d4cb48136e445e097ab89979ba1b999b0cbf2094604a447cd61d78d0326",
     "iac-safety.md": "ae8971eaf8ec94b123129663148a4453a72f2b7fdc4c00abde15d5bca36f62d0",
     "intent.md": "aaf4632093ca7310f373f8ea49cd85373aa124f30f1adcf9d9103b640521b747",

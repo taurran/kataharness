@@ -40,6 +40,12 @@ def _content(run_id: str, path: Path) -> bytes:
     return "\n".join(script).encode("utf-8", "surrogateescape")
 
 
+def is_block(repo: str | os.PathLike[str], data: bytes) -> bool:
+    """Whether this is a push block that Kata made for some run in this repository."""
+    found = re.search(rb"while Kata run ([a-z0-9-]+) is open", data)
+    return found is not None and data == _content(found[1].decode(), _path(repo))
+
+
 def planned(repo: str | os.PathLike[str], run_id: str) -> dict:
     """The ``pushBlock`` entry of an installed block. Also tells a sweep what a crashed ``begin`` may have left."""
     path = _path(repo)

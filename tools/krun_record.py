@@ -858,7 +858,7 @@ def record_choice(
       reason ``fix-limit`` or ``sandbox-refused``; the fix rounds are not counted here.
     - ``expect-fix``: during the starting check on Codex, a test that failed in it and that ``fixes_tests`` names.
     - ``skip-hook``: scope ``run`` for a hook that ``hooksAtStart["states"]`` has as failed or not tested, or
-      ``commit:<task>#<n>`` for the latest attempt of a task, in an attended run.
+      ``commit:<task>#<n>`` for the latest attempt of a task or ``commit:<kind>#<n>`` for the next commit of the conductor, in an attended run.
     - ``unsigned``: during the starting check.
     - ``accept-main-change``, ``accept-inputs``: need ``shown``. ``op_choice`` compares and accepts first.
     """
@@ -947,6 +947,12 @@ def _check_expect_fix(run: Run, plan: Plan | None, name: str | None) -> None:
         raise Refusal("already-chosen", f"{name} is already skipped", (name,))
 
 
+def conductor_commit(run: Run, kind: str) -> str:
+    """The name of the next ``freeze``, ``contract`` or ``closeout`` commit: its kind and its place on the integration branch."""
+    place = krun_git.git(run.repo, "rev-list", "--count", f"{run.record['start']['commit']}..{run.record['integration']['commit']}").out
+    return f"{kind}#{int(place) + 1}"
+
+
 def _check_waiver(run: Run, name: str | None, scope: str | None) -> None:
     """One waiver covers one hook, in one run or in one commit."""
     states = (run.record["hooksAtStart"] or {}).get("states") or {}
@@ -958,8 +964,9 @@ def _check_waiver(run: Run, name: str | None, scope: str | None) -> None:
         return
     # An unattended run with an attempt takes no waiver at all (_refuse_unattended_choice).
     attempts = {f"commit:{task}#{entry['attempts'][-1]['n']}" for task, entry in run.record["tasks"].items() if entry["attempts"]}
-    if scope not in attempts:
-        raise Refusal("bad-scope", "a waiver holds for run, or for commit:<task>#<n> with the task's latest attempt", (str(scope),))
+    if scope not in attempts and scope not in {f"commit:{conductor_commit(run, kind)}" for kind in ("freeze", "contract", "closeout")}:
+        raise Refusal("bad-scope", "a waiver holds for run, for commit:<task>#<n> with the task's latest attempt, or for the next commit of the "
+                      "conductor, as the question named it", (str(scope),))
 
 
 def op_choice(run: Run, args: Namespace) -> OpResult:

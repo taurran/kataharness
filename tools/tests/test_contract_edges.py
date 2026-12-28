@@ -586,3 +586,43 @@ def test_l42_edge_honesty_fails_when_it_cannot_read_the_imports(tmp_path):
     (tmp_path / "tsconfig.json").write_text("{", encoding="utf-8")
     with pytest.raises(ValueError, match="cannot read tsconfig.json"):
         ce.edge_honesty(["b.test.ts"], _PROVIDER, tmp_path)
+
+
+# --- aliases outside tsconfig.json, and configurations that cannot be read ------
+
+_VITE = {
+    "tsconfig.json": '{"files": [], "references": [{"path": "./tsconfig.app.json"}, {"path": "./tsconfig.node.json"}]}',
+    "tsconfig.app.json": '{"compilerOptions": {"paths": {"@/*": ["./src/*"]}}, "include": ["src"]}',
+    "tsconfig.node.json": '{"compilerOptions": {"paths": {"@/*": ["./scripts/*"]}}, "include": ["vite.config.ts"]}',
+    "package.json": '{"devDependencies": {"vitest": "3"}}',
+    "src/prov/impl.ts": "export const p = 1", "scripts/prov/impl.ts": "export const p = 2",
+}
+_IMPL = "import { test } from 'vitest'; import fs from 'node:fs'; import { p } from '@/prov/impl';"
+
+
+def test_l42_an_alias_of_a_referenced_project_reaches_the_provider(tmp_path):
+    _write(tmp_path, {**_VITE, "src/dep/a.test.ts": _IMPL, "tests/a.test.ts": _IMPL})
+    assert ce.edge_honesty(["src/dep/a.test.ts"], ["src/prov/impl.ts"], tmp_path) == [
+        {"file": "src/dep/a.test.ts", "imported": "src/prov/impl.ts"},
+    ]
+    assert ce.edge_honesty(["src/dep/a.test.ts"], ["scripts/prov/impl.ts"], tmp_path) == []
+    # No project includes `tests`, so every meaning counts, not only the first one.
+    for impl in ("src/prov/impl.ts", "scripts/prov/impl.ts"):
+        assert ce.edge_honesty(["tests/a.test.ts"], [impl], tmp_path) == [{"file": "tests/a.test.ts", "imported": impl}]
+
+
+@pytest.mark.parametrize(("config", "named"), [
+    ('{"extends": "@org/config/tsconfig.json"}', "node_modules/@org/config/tsconfig.json"),
+    ('{"extends": "./.nuxt/tsconfig.json"}', ".nuxt/tsconfig.json"),
+    ('{"files": [], "references": [{"path": "./gone"}]}', "gone/tsconfig.json"),
+])
+def test_l42_an_import_that_an_unread_configuration_may_define_stops_the_check(tmp_path, config, named):
+    _write(tmp_path, {
+        **_VITE, "tsconfig.json": config, "src/dep/a.test.ts": _IMPL, "src/dep/b.test.ts": "import 'vitest'; import '../../contracts/c1';",
+    })
+    (tmp_path / "tsconfig.app.json").unlink()
+    (tmp_path / "tsconfig.node.json").unlink()
+    with pytest.raises(ValueError, match=f"src/dep/a.test.ts: '@/prov/impl'.*{named}") as error:
+        ce.edge_honesty(["src/dep/a.test.ts", "src/dep/b.test.ts"], ["src/prov/impl.ts"], tmp_path)
+    assert "vitest" not in str(error.value) and "b.test.ts" not in str(error.value)
+    assert ce.edge_honesty(["src/dep/b.test.ts"], ["src/prov/impl.ts"], tmp_path) == []  # packages are no noise

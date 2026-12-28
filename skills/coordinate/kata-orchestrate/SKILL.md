@@ -114,7 +114,7 @@ An ordinary commit is one that you make with Git in the integration worktree. It
 | Task commit | the worker commits; you run the checks; `krun record-check --level task --task <task> --result <file>`; `krun record-commit --kind task --task <task> --commit <full id>` | for a Codex worker: you run the checks; `krun record-check --level task --task <task> --result <file>`; `krun task-commit`. For a Claude worker as on the left | `krun task-commit`, which also checks |
 | Freeze, contract and closeout commit | an ordinary commit, then `krun record-commit --kind <kind> --commit <full id>` | `krun commit --kind <kind>` | `krun commit --kind <kind>` |
 | Task, integration and mutation check | you run it with `gate_emit`, then `krun record-check --level <level> --result <file>` | as on the left | `krun task-commit`, `krun integration-check`, `krun check --level mutation` |
-| Evaluation check | you run it with its output in `.kata/reports/`, never over `RESULT.json`, then `krun record-check --level evaluation --fingerprint <N> --result <file>` | as on the left | `krun check --level evaluation --fingerprint <N>` |
+| Evaluation check | the evaluator runs it with its output in `.kata/reports/evaluation/`, never over `RESULT.json`; then you call `krun record-check --level evaluation --fingerprint <N> --result <file>` | as on the left | `krun check --level evaluation --fingerprint <N>` |
 | `krun commit` | refused | for freeze, contract and closeout | for freeze, contract and closeout |
 | `krun integration-check`, `krun check` | refused | refused | as above |
 | `krun record-commit` | every kind | only `task`, for a Claude worker | refused |
@@ -450,6 +450,8 @@ Do these in this order. Preconditions 0 to 2 and 4 come first; the steps below s
    - Codex, or Claude Code with Codex workers: `krun commit --kind freeze --from-main <plan> --file <file> --message "<message>"`. `--from-main` takes a document that
      is still in `<main>`, `--file` one that is in the integration worktree. Repeat either for each file. If `krun` added the line to `.gitignore`, that file belongs in this commit.
    - Claude Code: an ordinary commit with the same files, then `krun record-commit --kind freeze --commit <full id>`.
+
+   If `start-checks` said that the plan is already committed, it is frozen. Leave it out, and make this commit only if other documents, contracts or seeds are left.
 
    The plan in it must be the one that `start-checks` checked. After this commit only a contract commit changes the plan, and only the hash of its contract.
    Any other change of the plan needs a new run.
@@ -1583,7 +1585,7 @@ After the frontier drains (all tasks integrated), in this order. The calls are t
 1. Commit your own notes, such as `DEFERRED.md` and `ASSUMPTIONS.md`: `krun commit --kind closeout --file <file> --message "<message>"`.
 2. `krun integration-check`, always after the last commit, so that `RESULT.json` names the present commit (steps 1 and 2 below).
 3. `krun check --level mutation --select <specs file>` for a code-bearing run (step 2), then the other evidence files (steps 3 and 4).
-4. `krun fingerprint --role evaluator`, the evaluator, `krun check --level evaluation --fingerprint <N>` and `krun verdict --fingerprint <N> --evaluator PASS` (step 5).
+4. `krun fingerprint --role evaluator`, `krun check --level evaluation --fingerprint <N>`, the evaluator and `krun verdict --fingerprint <N> --evaluator PASS` (step 5).
 5. `krun fingerprint --role red-team`, the red team, `krun fingerprint --compare <N>` (step 7).
 6. `krun save`, the closeout commit, `krun sweep`, `krun close` (step 8).
 
@@ -1671,7 +1673,8 @@ From the fingerprint of the evaluator or the red team until its comparison, comm
    `.kata/concurrency.json`. The snippet body lives only in `protocol/board.md` (K3 — do not duplicate it
    here). This is parallelism evidence the evaluator reads to corroborate rubric item 4; a legitimately
    single-worker run producing `maxInFlight:1`/`genuinelyParallel:false` is **not** a failure — this step
-   never fails a sequential run (K6). Preconditions the snippet relies on (see `protocol/board.md`): the board
+   never fails a sequential run (K6). **On Codex skip this step:** its workers write no board, so there is nothing to compute it from. The run's record holds the
+   start and the end of every attempt. Preconditions the snippet relies on (see `protocol/board.md`): the board
    was rotated to be **per-run** (run-start hygiene above), and workers **share a synchronized clock** — flag
    the latter as a known limitation for any future multi-host run before trusting `overlaps`.
 5. **Evaluate under a fingerprint.** First `krun fingerprint --role evaluator`; it returns the number `<N>`. Kata detects a change that the evaluator makes; it does not prevent one.
@@ -1679,9 +1682,10 @@ From the fingerprint of the evaluator or the red team until its comparison, comm
    low-grill run, point it at the priming prompt as the frozen spec and at any [[kata-defer]] `ASSUMPTIONS.md`,
    so the autonomous floor's assumption log is graded for prompt-contradiction (rubric item 8) — not just asserted.
    Point it at `.kata/` so it reads the emitted artifacts directly.
-   **You run its tests, not the evaluator.** One full run is needed:
-   - Codex: `krun check --level evaluation --fingerprint <N>`. With `--select <test>` it runs only that test, for a closer look; that does not count as the full run.
-   - Claude Code: `gate_emit` with `--out .kata/reports/evaluation`, never over `RESULT.json`, then
+   One full run of the tests is needed, and the host decides who makes it:
+   - **Codex: you, before you start the evaluator.** `krun check --level evaluation --fingerprint <N>`. Put `<N>` and the number of the result into the evaluator's brief.
+     With `--select <test>` it runs only that test, when the evaluator asks for a closer look; that does not count as the full run.
+   - **Claude Code: the evaluator,** as [[kata-evaluate]] says, with `gate_emit --out .kata/reports/evaluation`, never over `RESULT.json`. When it has reported, you register that result:
      `krun record-check --level evaluation --fingerprint <N> --result <absolute path>/.kata/reports/evaluation/RESULT.json`.
 
    Then close it: `krun verdict --fingerprint <N> --evaluator PASS`, or `--evaluator NEEDS_WORK` if the evaluator said so. Add `--unverified "<criterion>"` for each criterion that nobody saw, also for one that
@@ -1853,7 +1857,7 @@ From the fingerprint of the evaluator or the red team until its comparison, comm
      - The detector is also **on-demand-invocable** — an operator can run
        `recurrence_detect.detect_from_paths(...)` (or the [[kata-improve]] sub-mode) outside the Final gate.
 8. **Close out.** If a handoff is needed, [[kata-handoff]] writes it now, so that it goes into the closeout commit.
-   1. Save what the next run looks up: `krun save --name RESULT.json --from <absolute path>/.kata/RESULT.json` and `krun save --name concurrency.json --from <absolute path>/.kata/concurrency.json`.
+   1. Save what the next run looks up: `krun save --name RESULT.json --from <absolute path>/.kata/RESULT.json` and, except on Codex, `krun save --name concurrency.json --from <absolute path>/.kata/concurrency.json`.
    2. With the closeout module, end with `krun sweep`, which removes merged and checked worktrees and temporary copies. Then [[kata-closeout]] writes the report, commits it and calls `krun close`.
    3. Without the closeout module you do all of it: write `.planning/specs/<run-id>/CLOSEOUT.md`, make the closeout commit, then `krun sweep`, then `krun close`.
 

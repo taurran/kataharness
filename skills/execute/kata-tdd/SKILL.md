@@ -146,9 +146,11 @@ When a Codex session conducts the run, your brief carries the worker rules of `a
   ]
   ```
 
-  Paths start at the top of the project. That check sets `KATA_CHECK_PYTHON` to the Python of the project's environment. For
-  a TypeScript test, give the runner's own command, such as `npx vitest run src/cart.test.ts`. The form with `$` is for macOS and
-  Linux.
+  `source_path` starts at the top of the project. `test_cmd` runs in the nearest folder above that file that holds a `pyproject.toml`,
+  otherwise at the top, and its paths start there: for `backend/src/totals.py` beside `backend/pyproject.toml` it is `tests/test_totals.py`,
+  not `backend/tests/test_totals.py`. `"project_root": "."` makes it the top again. The check sets `KATA_CHECK_PYTHON` to the Python of the
+  project's environment. A project without a `pyproject.toml` has none: start the command as its test runner in `kata.config` does. For a TypeScript test, give the runner's own
+  command, such as `npx vitest run src/cart.test.ts`. The form with `$` is for macOS and Linux.
 - **Start a program that keeps running,** such as a dev server or a watcher, only through the launcher, from your worktree:
   `"<set>/venv/bin/python" -B "<set>/tools/krun_launch.py" -- <program> <arguments>`. Your brief gives you `<set>`. End every program
   that you started before you report.

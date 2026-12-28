@@ -645,6 +645,26 @@ def _install_codex(set_path: Path, host_dir: Path, *, replace_altered: bool = Fa
     }
 
 
+def _carry_settings(home: Path, root: Path) -> None:
+    """Tell the installed copy where the projects and the vault are, if only the checkout knows it so far."""
+    import kata_settings
+
+    known, there = kata_settings.read_settings(root), kata_settings.settings_path(root)
+    found = {key: value for key, value in kata_settings.read_settings(home).items() if key in ("settingsVersion", "parentDir", "vaultDir", "telemetryLedger")}
+    if (known or not there.exists()) and any(value and not known.get(key) for key, value in found.items()):
+        new = {**found, **{key: value for key, value in known.items() if value is not None}}
+        there.write_text(json.dumps(new, indent=2) + "\n", encoding="utf-8")
+
+
+def _settings_home(args):
+    """The folder of the settings file: on Codex beside the installed copy, otherwise the checkout."""
+    if (args.platform or "").strip().casefold() != "codex":
+        return args.home
+    root = _install_root(args.install_root)
+    root.mkdir(parents=True, exist_ok=True)
+    return root
+
+
 def _install_codex_from_commit(args, home: Path, root: Path, *, overlays: bool) -> dict:
     """Everything that an install, update or reset does for Codex, except the version stamp."""
     import install_set
@@ -676,6 +696,7 @@ def _install_codex_from_commit(args, home: Path, root: Path, *, overlays: bool) 
             entry.unlink()
     if overlays:
         _materialize_pass(home, skills, result["method"][0], base_home=set_path)
+    _carry_settings(home, root)
     install_set.record_host_files("codex", host_dir, set_path)
     wrong = install_set.check_host_files("codex", host_dir, set_path)
     if wrong:
@@ -1083,9 +1104,14 @@ def uninstall(
         if manifest_path.exists():
             manifest_path.unlink()
 
-    # Unlink settings file (idempotent: absent -> no-op)
-    sp = kata_settings.settings_path(home)
-    if sp.exists():
+    # Unlink settings file (idempotent: absent -> no-op). That of an installed copy stays as long as the copy does.
+    if p == "codex":
+        root = _install_root(install_root)
+        if not any(root.glob("sets/codex-*")):
+            kata_settings.settings_path(root).unlink(missing_ok=True)
+            if root.is_dir() and not any(root.iterdir()):
+                root.rmdir()
+    elif (sp := kata_settings.settings_path(home)).exists():
         sp.unlink()
 
     # Remove router stanza from the supplied target dir's AGENTS.md
@@ -1994,7 +2020,7 @@ def main(argv: list[str] | None = None) -> int:
         import kata_settings
 
         try:
-            sp = kata_settings.write_settings(parent_dir, vault_dir, home=args.home)
+            sp = kata_settings.write_settings(parent_dir, vault_dir, home=_settings_home(args))
         except ValueError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 3  # NOT_FOUND (non-existent dir)
@@ -2230,12 +2256,12 @@ def main(argv: list[str] | None = None) -> int:
         import kata_settings as _ks_fr
 
         try:
-            _ks_fr.delete_settings_key("firstRunCompletedAt", home=_home_fr)
-            _ks_fr.delete_settings_key("firstRunVersion", home=_home_fr)
+            _ks_fr.delete_settings_key("firstRunCompletedAt", home=_settings_home(args) or _home_fr)
+            _ks_fr.delete_settings_key("firstRunVersion", home=_settings_home(args) or _home_fr)
         except ValueError as _clear_exc:
             print(
                 f"error: factory-reset could not clear the first-run marker — "
-                f"corrupt settings file {_ks_fr.settings_path(_home_fr)}: {_clear_exc} "
+                f"corrupt settings file {_ks_fr.settings_path(_settings_home(args) or _home_fr)}: {_clear_exc} "
                 f"(reset otherwise completed; fix the file, then the next run forces one "
                 f"first-run pass — it will NOT loop)",
                 file=sys.stderr,

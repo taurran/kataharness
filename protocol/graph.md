@@ -51,8 +51,8 @@ Three OPTIONAL fields say what the graph does not cover. Each is written only wh
 
 | Field | Value | Meaning |
 |---|---|---|
-| `unresolvedImports` | `[{ path, import }]` | TypeScript imports that match an alias in `tsconfig.json` but no file |
-| `unparsedFiles` | `[path]` | TypeScript files, and `tsconfig.json` files, that could not be read or parsed. A source file still has its `file` node, but no symbols and no edges of its own |
+| `unresolvedImports` | `[{ path, import }]` | TypeScript imports that match an alias in a tsconfig but no file, or that a tsconfig which cannot be read may define |
+| `unparsedFiles` | `[path]` | TypeScript and tsconfig files that could not be read or parsed, and tsconfig files that another one extends or references but that are not there. A source file still has its `file` node, but no symbols and no edges of its own |
 | `unmappedFiles` | `{ "<.ext>": count }` | Source files in languages that the graph does not read, counted by extension |
 
 ## Backends

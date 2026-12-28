@@ -407,3 +407,247 @@ def test_a11_1_unreadable_tsconfig_is_reported(tmp_path, monkeypatch):
     monkeypatch.setattr("pathlib.Path.read_bytes", refuse)
     found = ts_graph.load_tsconfigs(tmp_path, ["a.ts"])
     assert ts_graph.Resolver([], found).malformed == ["tsconfig.json"]
+
+
+# --- which configuration applies to a file -----------------------------------
+
+
+def _config(**fields) -> bytes:
+    paths = fields.pop("paths", None)
+    return json.dumps(fields | ({"compilerOptions": {"paths": paths}} if paths else {})).encode()
+
+
+def _repository(root, files: dict[str, bytes | str]):
+    for rel, data in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_bytes(data if isinstance(data, bytes) else data.encode())
+    return root
+
+
+def _resolver(root, *asking: str) -> ts_graph.Resolver:
+    rels = [path.relative_to(root).as_posix() for path in root.rglob("*") if path.is_file()]
+    return ts_graph.Resolver(rels, ts_graph.load_tsconfigs(root, asking))
+
+
+_VITE = {
+    "tsconfig.json": '{ "files": [], "references": [{ "path": "./tsconfig.app.json" }, { "path": "./tsconfig.node.json" }] }',
+    "tsconfig.app.json": """{
+      // as Vite writes it
+      "compilerOptions": { "moduleResolution": "bundler", /* Linting */ "strict": true, "paths": { "@/*": ["./src/*"], } },
+      "include": ["src"],
+    }""",
+    "tsconfig.node.json": '{ "compilerOptions": { "paths": { "@/*": ["./scripts/*"] } }, "include": ["vite.config.ts"] }',
+    "src/one.ts": "", "scripts/one.ts": "", "scripts/two.ts": "",
+}
+
+
+def test_a11_1_vite_layout_uses_the_project_that_includes_the_file(tmp_path):
+    resolver = _resolver(_repository(tmp_path, _VITE), "src/deep/a.test.ts")
+    assert resolver.malformed == [] and resolver.missing == []
+    assert resolver.resolve_all("@/one", "src/deep/a.test.ts") == ["src/one.ts"]
+    assert resolver.resolve_all("@/one", "vite.config.ts") == ["scripts/one.ts"]
+    assert resolver.is_unresolved_alias("@/gone", "src/a.ts")
+    # No project includes this file, so each one may apply.
+    assert resolver.resolve_all("@/one", "tests/a.test.ts") == ["src/one.ts", "scripts/one.ts"]
+    assert resolver.resolve("@/one", "tests/a.test.ts") == "src/one.ts"
+
+
+def test_a11_1_references_to_folders_circles_and_missing_targets(tmp_path):
+    resolver = _resolver(_repository(tmp_path, {
+        "tsconfig.json": _config(files=[], references=[{"path": "./lib"}, {"path": "gone"}, {"path": "./gone.json"}, {"path": "../out"}, {}, 1]),
+        "lib/tsconfig.json": _config(references=[{"path": ".."}], include=["../src/**/*"], paths={"@/*": ["./*"]}),
+        "lib/one.ts": "",
+    }), "src/a.ts")
+    assert resolver.resolve("@/one", "src/a.ts") == "lib/one.ts"
+    assert resolver.missing == ["../out/tsconfig.json", "gone.json", "gone/tsconfig.json"]
+    assert resolver.is_unexplained("~/one", "src/a.ts")
+
+
+def test_a11_1_monorepo_with_a_base_configuration(tmp_path):
+    root = _repository(tmp_path, {
+        "tsconfig.base.json": _config(paths={"@org/ui": ["./packages/ui/src/index.ts"], "@org/ui/*": ["./packages/ui/src/*"]}),
+        "tsconfig.json": _config(files=[], references=[{"path": "packages/ui"}, {"path": "packages/web"}]),
+        "packages/ui/tsconfig.json": _config(extends="../../tsconfig.base.json", include=["src"]),
+        "packages/web/tsconfig.json": _config(extends=["../../tsconfig.base.json"], include=["src"]),
+        "packages/ui/src/index.ts": "", "packages/ui/src/button.ts": "",
+    })
+    resolver = _resolver(root, "packages/web/src/a.ts", "packages/web/tests/a.test.ts", "tools/x.ts")
+    for rel in ("packages/web/src/a.ts", "packages/web/tests/a.test.ts", "tools/x.ts"):
+        assert resolver.resolve("@org/ui", rel) == "packages/ui/src/index.ts"
+        assert resolver.resolve("@org/ui/button", rel) == "packages/ui/src/button.ts"
+        assert resolver.is_unresolved_alias("@org/ui/gone", rel)
+    # Only a base file at the top, as Nx has it.
+    (root / "tsconfig.json").unlink()
+    assert _resolver(root, "tools/x.ts").resolve("@org/ui", "tools/x.ts") == "packages/ui/src/index.ts"
+
+
+def test_a11_1_a_configuration_beside_the_nearest_one_counts(tmp_path):
+    root = _repository(tmp_path, {
+        "tsconfig.json": _config(include=["src"], exclude=["**/*.test.ts"]),
+        "tsconfig.test.json": _config(extends="./tsconfig.json", exclude=[], paths={"@/*": ["./src/*"]}),
+        "src/one.ts": "",
+    })
+    assert _resolver(root, "src/a.test.ts").resolve("@/one", "src/a.test.ts") == "src/one.ts"
+
+
+def test_a11_1_a_base_file_beside_the_projects_does_not_hide_them(tmp_path):
+    # It has no `include`, so by the letter it includes every file.
+    root = _repository(tmp_path, {**_VITE, "tsconfig.base.json": "{}"})
+    assert _resolver(root, "tests/a.test.ts").resolve_all("@/one", "tests/a.test.ts") == ["src/one.ts", "scripts/one.ts"]
+
+
+def test_a11_1_a_file_that_the_nearest_project_leaves_out_may_belong_to_one_above(tmp_path):
+    root = _repository(tmp_path, {
+        "tsconfig.json": _config(include=["web/tests"], paths={"@/*": ["./web/src/*"], "~/*": ["./web/*"]}),
+        "web/tsconfig.json": _config(include=["src"], paths={"~/*": ["./src/*"]}),
+        "web/src/one.ts": "", "web/one.ts": "",
+    })
+    resolver = _resolver(root, "web/tests/a.test.ts", "web/other/a.ts")
+    assert resolver.resolve_all("@/one", "web/tests/a.test.ts") == ["web/src/one.ts"]
+    assert resolver.resolve_all("~/one", "web/tests/a.test.ts") == ["web/one.ts"]
+    # Included nowhere: the nearest configuration that knows the name decides.
+    assert resolver.resolve_all("~/one", "web/other/a.ts") == ["web/src/one.ts"]
+    assert resolver.resolve_all("@/one", "web/other/a.ts") == ["web/src/one.ts"]
+
+
+@pytest.mark.parametrize(("fields", "included"), [
+    ({}, True), ({"include": ["src"]}, True), ({"include": ["./src/"]}, True), ({"include": ["src/**/*"]}, True),
+    ({"include": ["src/**"]}, True), ({"include": ["**/*.ts"]}, True), ({"include": ["src/*/a.test.t?"]}, True),
+    ({"include": ["${configDir}/src"]}, True), ({"files": ["src/deep/a.test.ts"]}, True), ({"files": ["./src/deep/a.test.ts"], "include": []}, True),
+    ({"files": ["src/deep/a.test.ts"], "exclude": ["src"]}, True),
+    ({"files": []}, False), ({"include": []}, False), ({"include": ["src/*"]}, False), ({"include": ["src/**/*.tsx"]}, False),
+    ({"include": ["src/deep/aXtest.ts", "sr", "deep"]}, False), ({"include": ["../src"]}, False),
+    ({"exclude": ["src"]}, False), ({"exclude": ["**/*.test.ts"]}, False), ({"exclude": ["src/**"]}, False), ({"exclude": ["**/deep"]}, False),
+    ({"exclude": ["node_modules", "sr", "a.test.ts"]}, True),
+])
+def test_a11_1_which_files_a_project_includes(fields, included):
+    configs = {
+        "tsconfig.json": _config(files=[], references=[{"path": "./tsconfig.it.json"}, {"path": "./tsconfig.all.json"}]),
+        "tsconfig.it.json": _config(paths={"@": ["./other"]}, **fields), "tsconfig.all.json": _config(paths={"@": ["./all"]}),
+    }
+    found = ts_graph.Resolver(["all.ts", "other.ts"], configs).resolve_all("@", "src/deep/a.test.ts")
+    assert found == (["other.ts", "all.ts"] if included else ["all.ts"])
+
+
+def test_a11_1_include_is_inherited_and_starts_at_its_own_file():
+    configs = {
+        "tsconfig.json": _config(files=[], references=[{"path": "./tsconfig.it.json"}, {"path": "./tsconfig.all.json"}]),
+        "tsconfig.it.json": _config(extends="./config/base.json", paths={"@": ["./one"]}),
+        "config/base.json": _config(include=["../src"], exclude=["../src/x"]),
+        "tsconfig.all.json": _config(paths={"@": ["./all"]}),
+    }
+    resolver = ts_graph.Resolver(["one.ts", "all.ts"], configs)
+    assert resolver.resolve("@", "src/a.ts") == "one.ts"
+    assert resolver.resolve("@", "src/x/a.ts") == resolver.resolve("@", "lib/a.ts") == "all.ts"
+
+
+# --- configurations that cannot be read ----------------------------------------
+
+_PACKAGE = json.dumps({
+    "name": "me", "dependencies": {"react": "19", "@scope/kit": "1"}, "devDependencies": {"vitest": "3", "@types/estree": "1", "@types/a__b": "1"},
+    "peerDependencies": {"peer": "1"}, "optionalDependencies": {"maybe": "1"},
+})
+_KNOWN = [
+    "react", "react/jsx-runtime", "@scope/kit", "@scope/kit/deep/er", "vitest", "estree", "@a/b", "peer", "maybe",
+    "fs", "node:fs", "node:test", "fs/promises", "./gone", "../gone",
+]
+_UNKNOWN = ["@/one", "~/one", "#one", "$lib/one", "one", "@scope/other", "reactive", "util/one", "/one", "me/one"]
+
+
+@pytest.mark.parametrize(("files", "missing"), [
+    ({"tsconfig.json": _config(extends="@org/config/base.json")}, ["node_modules/@org/config/base.json"]),
+    ({"tsconfig.json": _config(extends="./gone")}, ["gone.json"]),
+    ({"tsconfig.json": _config(extends=["./here.json", "../gone.json"]), "here.json": "{}"}, ["../gone.json"]),
+    ({"tsconfig.json": _config(files=[], references=[{"path": "./tsconfig.app.json"}])}, ["tsconfig.app.json"]),
+    ({"tsconfig.json": _config(extends="./here.json"), "here.json": "{"}, []),
+    ({"tsconfig.json": "{"}, []),
+])
+def test_a11_1_unreadable_configuration_leaves_only_known_packages_explained(tmp_path, files, missing):
+    resolver = _resolver(_repository(tmp_path, {**files, "package.json": _PACKAGE}), "src/a.ts")
+    assert resolver.missing == missing
+    assert bool(resolver.malformed) == (not missing)
+    assert [spec for spec in _KNOWN + _UNKNOWN if resolver.is_unexplained(spec, "src/a.ts")] == _UNKNOWN
+
+
+def test_a11_1_readable_configurations_leave_nothing_unexplained(tmp_path):
+    root = _repository(tmp_path, {**_VITE, "package.json": _PACKAGE})
+    resolver = _resolver(root, "src/a.ts")
+    assert not [spec for spec in _KNOWN + _UNKNOWN if resolver.is_unexplained(spec, "src/a.ts")]
+
+
+def test_a11_1_package_json_of_every_folder_above_counts(tmp_path):
+    root = _repository(tmp_path, {
+        "tsconfig.json": _config(extends="gone"), "package.json": _PACKAGE,
+        "web/package.json": '{"dependencies": {"zod": "4"}}', "other/package.json": '{"dependencies": {"left": "1"}}', "bad/package.json": "{",
+    })
+    resolver = _resolver(root, "web/src/a.ts", "bad/a.ts")
+    assert [s for s in ("react", "zod", "left") if resolver.is_unexplained(s, "web/src/a.ts")] == ["left"]
+    assert resolver.malformed == []  # only configurations are listed there
+    assert resolver.is_unexplained("zod", "bad/a.ts") and not resolver.is_unexplained("react", "bad/a.ts")
+
+
+def test_a11_1_what_a_missing_configuration_cannot_change_stays_known():
+    own = config(extends="gone", baseUrl=".", paths={"@/*": ["./src/*"], "kit": ["./node_modules/kit"]})
+    resolver = ts_graph.Resolver(["src/one.ts"], {"tsconfig.json": own})
+    assert resolver.missing == ["node_modules/gone"]
+    assert not resolver.is_unexplained("lodash", "a.ts")
+    assert resolver.is_unresolved_alias("@/gone", "a.ts") and not resolver.is_unexplained("@/gone", "a.ts")
+    # Without a baseUrl of its own, the missing file may move the start of the paths.
+    moved = config(extends="gone", paths={"@/*": ["./src/*"], "kit": ["./node_modules/kit"]})
+    resolver = ts_graph.Resolver(["src/one.ts"], {"tsconfig.json": moved})
+    assert [s for s in ("@/one", "@/gone", "kit", "lodash") if resolver.is_unexplained(s, "a.ts")] == ["@/gone", "lodash"]
+
+
+@pytest.mark.parametrize(("extends", "place"), [
+    ("@org/config/base.json", "node_modules/@org/config/base.json"), ("@org/config/base", "node_modules/@org/config/base.json"),
+    ("@org/config", "node_modules/@org/config/tsconfig.json"), ("@org/config", "web/node_modules/@org/config/tsconfig.json"),
+])
+def test_a11_1_extends_an_installed_package(tmp_path, extends, place):
+    root = _repository(tmp_path, {
+        "web/tsconfig.json": _config(extends=extends), place: _config(paths={"@/*": ["${configDir}/src/*"]}), "web/src/one.ts": "",
+    })
+    resolver = _resolver(root, "web/a.ts")
+    assert resolver.missing == [] and resolver.resolve("@/one", "web/a.ts") == "web/src/one.ts"
+    assert not resolver.is_unexplained("lodash", "web/a.ts")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows unverified")
+def test_a11_1_an_installed_package_may_be_a_link(tmp_path):
+    # package managers link workspace packages, and Kata links the installed packages into a worktree
+    _repository(tmp_path, {"store/config/base.json": _config(paths={"@/*": ["${configDir}/src/*"], "~/*": ["./src/*"]})})
+    root = _repository(tmp_path / "repo", {"tsconfig.json": _config(extends="config/base.json"), "src/one.ts": ""})
+    (root / "node_modules").mkdir()
+    (root / "node_modules" / "config").symlink_to(tmp_path / "store" / "config", target_is_directory=True)
+    resolver = _resolver(root, "a.ts")
+    assert resolver.missing == [] and resolver.resolve("@/one", "a.ts") == "src/one.ts"
+    # Where a path of the package starts depends on the real place of the package, so it is unknown.
+    assert resolver.is_unexplained("~/one", "a.ts")
+
+
+def test_a11_1_a_name_only_another_project_knows_is_not_taken_for_a_package(tmp_path):
+    # Without `"files": []` the top project includes the tests by default, but only the app project has the alias.
+    root = _repository(tmp_path, {
+        **_VITE, "tsconfig.json": _config(references=[{"path": "./tsconfig.app.json"}, {"path": "./tsconfig.lib.json"}]),
+        "tsconfig.lib.json": _config(extends="gone", include=["lib"], paths={"lib/*": ["./src/*"]}),
+    })
+    resolver = _resolver(root, "tests/a.test.ts")
+    assert resolver.resolve_all("@/one", "tests/a.test.ts") == ["src/one.ts", "scripts/one.ts"]
+    assert resolver.is_unresolved_alias("@/gone", "tests/a.test.ts")
+    # What the project of the file knows is not asked elsewhere, and what is missing elsewhere does not matter.
+    assert resolver.resolve_all("@/two", "src/a.ts") == [] and resolver.is_unresolved_alias("@/two", "src/a.ts")
+    assert resolver.missing == ["node_modules/gone"] and not resolver.is_unexplained("lodash", "src/a.ts")
+
+
+@pytest.mark.parametrize("configs", [
+    # A base file beside the projects includes everything by default, but does not decide.
+    {"tsconfig.json": _config(include=["src"], extends="gone"), "tsconfig.base.json": b"{}"},
+    # The missing file may say what the first project includes.
+    {
+        "tsconfig.json": _config(files=[], references=[{"path": "./tsconfig.it.json"}, {"path": "./tsconfig.all.json"}]),
+        "tsconfig.it.json": _config(files=[], extends="gone"), "tsconfig.all.json": b"{}",
+    },
+    # A baseUrl of a package starts at the real folder of that package.
+    {"tsconfig.json": _config(extends="config"), "node_modules/config/tsconfig.json": config(baseUrl="..")},
+])
+def test_a11_1_an_unread_part_that_may_apply_leaves_names_unexplained(configs):
+    assert ts_graph.Resolver([], configs).is_unexplained("@/one", "tests/a.test.ts")

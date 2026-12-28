@@ -657,10 +657,30 @@ def _require_checkout(repo: Path, host: str) -> str:
     if host == "codex" and repo in krun_env.worktree_entries(common).values():
         main = common.parent if common.name == ".git" else common
         raise Refusal("linked-worktree", f"{repo} is a linked worktree. On Codex a run starts only from the main checkout. Switch to {main}", (str(main),))
+    if (krun_git.setting(repo, "core.sparseCheckout") or "").casefold() in ("true", "yes", "on", "1"):
+        raise Refusal("sparse-checkout", "this checkout holds only a part of the project, and the files that are left out would count as deleted. "
+                      "Turn that off first: git sparse-checkout disable", ("core.sparseCheckout",))
     head = _head(repo)
     if head is None:
         raise Refusal("no-commits", 'this repository has no commit yet. Run this yourself, with the files you want: git add <files> && git commit -m "Initial commit"')
     return head
+
+
+def _hidden_identity(repo: Path) -> str | None:
+    """Kata leaves out every GIT_ variable (L12). Say so when its commits would then have another name or signature than the operator's own."""
+    own = krun_env.operator_identity()
+    if not own:
+        return None
+    questions = (("var", "GIT_AUTHOR_IDENT"), ("var", "GIT_COMMITTER_IDENT"), ("config", "--get-regexp", r"^(commit\.gpgsign|user\.signingkey|gpg\..*)$"))
+    program, plain = krun_env.find_program("git", {"main": {"path": str(repo)}}), krun_env.operator_environ()
+    answers = []
+    for env in (plain, {**plain, **own}):
+        done = [krun_env.run([program, *question], cwd=repo, env=env, timeout=krun_git.TIMEOUT) for question in questions]
+        answers.append([(one.exit, one.out.rpartition(">")[0] if one.argv[1] == "var" else one.out) for one in done])
+    if answers[0] == answers[1]:
+        return None
+    return (f"The name or the signature of commits comes from variables that Kata does not use: {', '.join(sorted(own))}. Its commits would have "
+            "another one. Set the same with git config, or start the host without these variables")
 
 
 def _starting_point(repo: Path) -> dict:
@@ -721,7 +741,10 @@ def preflight(repo: Path, known: Mapping, args: argparse.Namespace, deps: Deps) 
     head = _require_checkout(repo, args.host)
     info, start, branch = _session_info(args.host, deps), _starting_point(repo), _branch(repo)
     session = krun_record.session_id(args.host, deps.environ)
+    hidden = _hidden_identity(repo)
     notes = [f"A run asks for {APPROVALS} approvals. Questions and repairs add more."]
+    if hidden:
+        notes.append(f"{hidden}.{' Until then begin is refused.' if args.host == 'codex' else ''}")
     if start["commit"] != head:
         notes.append(f"The main checkout ({branch or 'no branch'}) is at {head[:12]}, and {start['ref']} is at {start['commit'][:12]}. Ask which commit to start from.")
     if (start["ref"] or "").startswith("origin/"):
@@ -824,6 +847,10 @@ def begin(repo: Path, known: Mapping, args: argparse.Namespace, deps: Deps, call
     if problems:
         raise Refusal(problems[0].code, " ".join(problem.message for problem in problems), [item for problem in problems for item in problem.items])
     start = _start_from(repo, args.start_commit)
+    if hidden := _hidden_identity(repo):
+        if builds:
+            raise Refusal("git-variables", hidden, sorted(krun_env.operator_identity()))
+        call.notes.append(f"{hidden}.")
     version = _codex_version(repo, known, deps) if builds else None
     ignored = _is_ignored(repo, deps)
     if not ignored and not args.add_ignore_line:

@@ -355,6 +355,7 @@ def prove_non_vacuous(
     runner: Callable[..., bool] | None = None,
     project_root: str | None = None,
     env: dict[str, str] | None = None,
+    say_baseline: bool = False,
 ) -> dict:
     """Run the deterministic, SANDBOXED non-vacuity PROVE step for one asserted line.
 
@@ -472,7 +473,9 @@ def prove_non_vacuous(
         _remove_sandbox(holder, links)
 
     # 7. Return verdict
-    return mutation_check.mutation_verdict(baseline_passed, mutated_passed)
+    verdict = mutation_check.mutation_verdict(baseline_passed, mutated_passed)
+    # Only on request, because the record is otherwise exactly {testWentRed, nonVacuous}.
+    return {**verdict, "baselinePassed": False} if say_baseline and not baseline_passed else verdict
 
 
 def mutation_spec_id(spec: dict, repo_root: Path) -> str:
@@ -554,6 +557,7 @@ def prove_many(
     head: str = "HEAD",
     previous_results: dict[str, dict] | None = None,
     global_inputs: Sequence[str] = (),
+    say_baseline: bool = False,
 ) -> list[dict]:
     """Run prove_non_vacuous over a list of spec dicts and collect verdicts.
 
@@ -598,6 +602,8 @@ def prove_many(
         previous_results: ``{id: record}`` from the last full pass.
         global_inputs:    paths/globs (lockfiles, toolchain and test config) whose change
                           re-runs every break.
+        say_baseline:     add ``baselinePassed: false`` to the record of a test that
+                          failed before the line was removed.
 
     Returns:
         List of verdict dicts.
@@ -639,6 +645,7 @@ def prove_many(
                 runner=runner,
                 project_root=spec.get("project_root"),
                 env=worker_env[slot] if worker_env is not None else None,
+                say_baseline=say_baseline,
             )
         finally:
             slots.put(slot)
@@ -691,7 +698,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.out.resolve() == args.specs.resolve():
             raise ValueError("--out must not name the specs file")
         args.out.unlink(missing_ok=True)  # an error must not leave older records behind
-        records = prove_many(_read_specs(args.specs))
+        records = prove_many(_read_specs(args.specs), say_baseline=True)
         args.out.parent.mkdir(parents=True, exist_ok=True)
         atomic_write_text(args.out, json.dumps(records, indent=2, sort_keys=True) + "\n")
     except (OSError, ValueError) as exc:

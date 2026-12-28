@@ -687,11 +687,12 @@ def op_task_start(run: Run, args: Namespace) -> OpResult:
     worker = _worker(run, args.worker, last if mode == "continue" else None)
     failed = run.record["integration"]["check"] == "failed"
     reason = args.repair if mode == "repair" else last["repair"]["reason"] if mode == "retry" and last["repair"] else None
-    if failed and mode != "continue" and reason is None:
+    again = is_built_again(entry)
+    if failed and mode != "continue" and reason is None and not again:
         raise Refusal("integration-failed", "the integration check failed, so only a repair or a task that goes on may start")
     folder, commit = _integration(run)
     if mode != "continue" and reason is None:  # the dependencies of a repair are merged already
-        _refuse_unmet(run, plan, task, folder)
+        _refuse_unmet(run, plan, task, folder, merged_counts=failed and again)
     _refuse_together(run, plan, task, commit)
     if worker.startswith("codex-"):
         _refuse_no_slot(run, task)
@@ -703,10 +704,39 @@ def op_task_start(run: Run, args: Namespace) -> OpResult:
     else:
         repair = None if reason is None else {"reason": reason, "whileFailed": failed}
         _new_attempt(run, task, folder.parent, commit, worker, repair)
+    notes = drop_next_plan(run) if mode == "repair" else []
+    if notes:
+        run.save()
     attempt = _entry(run, task)["attempts"][-1]
     finished = _remove_finished(run) if args.also_remove_finished else {"removed": [], "kept": []}
     own = next(one for one in _plans(run) if task in one.tasks)  # the plan of the task's own sprint
-    return OpResult({**_brief(own, task, attempt), "mode": mode, "state": "running", "commit": None, "files": [], **finished})
+    return OpResult({**_brief(own, task, attempt), "mode": mode, "state": "running", "commit": None, "files": [], **finished}, notes=tuple(notes))
+
+
+def unfinished(run: Run) -> list[str]:
+    """The tasks of the current plan whose work is not merged and checked, each with its state."""
+    tasks = _plan(run).tasks if run.record["plan"]["commit"] else ()
+    states = {task: krun_record.task_state(run, task) for task in tasks}
+    return [f"{task} ({state})" for task, state in states.items() if state != "merged-and-checked"]
+
+
+def is_built_again(entry: Mapping) -> bool:
+    """True for a task that a contract commit reset after its work was merged, until its new work is merged (L17).
+
+    Its old work can be why the integration check fails. So it starts and is merged while that check is failed, as a repair is.
+    """
+    attempts = entry["attempts"]
+    if entry["state"] == "not-started":
+        return any(attempt["mergedAs"] for attempt in attempts)
+    return bool(attempts) and not attempts[-1]["mergedAs"] and attempts[-1]["repair"] is None and any(attempt["mergedAs"] for attempt in attempts[:-1])
+
+
+def drop_next_plan(run: Run) -> list[str]:
+    """New work means that the sprint has not passed yet, so its successor is checked again later (L6). Not saved. Returns what to say."""
+    following = run.record["nextPlan"]
+    run.record["nextPlan"] = None
+    return [f"The plan of the next sprint, {following['path']}, needs `krun start-checks` again after the next evaluation. Until then keep that file "
+            "out of the integration worktree, because an evaluation needs a clean one."] if following else []
 
 
 def _mode(args: Namespace) -> str:
@@ -731,14 +761,17 @@ def _worker(run: Run, given: str | None, same: Mapping | None) -> str:
     return worker
 
 
-def _refuse_unmet(run: Run, plan: Plan, task: str, integration: Path) -> None:
+def _refuse_unmet(run: Run, plan: Plan, task: str, integration: Path, *, merged_counts: bool = False) -> None:
     """Refuse while a dependency is not merged and checked, or a contract is not in the integration branch.
+
+    With ``merged_counts`` a dependency that is merged is enough: the check fails until this task is there too.
 
     A plan that names both for one task gets both: work never starts before a task that it depends on.
     """
     from contract_edges import surface_hash  # here, because it loads the parsers
 
-    waiting = [other for other in plan.depends_on[task] if krun_record.task_state(run, other) != "merged-and-checked"]
+    waiting = [other for other in plan.depends_on[task] if krun_record.task_state(run, other) not in (
+        ("merged-and-checked", "merged-check-failed") if merged_counts else ("merged-and-checked",))]
     if waiting:
         states = ", ".join(f"{other} is {krun_record.task_state(run, other)}" for other in waiting)
         raise Refusal("dependency-not-done", f"{task} waits for merged and checked work: {states}", waiting)
@@ -919,8 +952,9 @@ def op_integrate(run: Run, args: Namespace) -> OpResult:
     check = run.record["integration"]["check"]
     if check == "pending":
         raise Refusal("integration-pending", "the last merge is not checked yet. Run integration-check first")
-    if check == "failed" and not (attempt["repair"] or {}).get("whileFailed"):
-        raise Refusal("integration-failed", "the integration check failed, so only a repair that was started for it is merged")
+    if check == "failed" and not (attempt["repair"] or {}).get("whileFailed") and not is_built_again(entry):
+        raise Refusal("integration-failed", "the integration check failed, so only a repair that was started for it is merged, or a task that a "
+                      "contract commit reset")
     path, old = _integration(run)
     tip = _tip(run.repo, attempt["branch"])
     if tip is None or tip != attempt["tip"]:
@@ -933,10 +967,12 @@ def op_integrate(run: Run, args: Namespace) -> OpResult:
     if _merging(run, path):
         raise Refusal("merge-unfinished", "an earlier merge was stopped halfway. Use resume")
     new = _merge(run, path, old, tip, task, attempt["n"])
+    notes = drop_next_plan(run)
     record_merge(run, task, new)
     run.save()
     snapshot = snapshot_board(str(run.repo))
-    notes = [] if "committed" in snapshot or snapshot.get("skipped") == "no-board" else [f"No snapshot of the board: {snapshot['skipped']}"]
+    if "committed" not in snapshot and snapshot.get("skipped") != "no-board":
+        notes.append(f"No snapshot of the board: {snapshot['skipped']}")
     finished = _remove_finished(run) if args.also_remove_finished else {"removed": [], "kept": []}
     files = _names(git(run.repo, "diff", "--name-only", "-z", old, new).out)
     return OpResult({"task": task, "attempt": attempt["n"], "state": krun_record.task_state(run, task), "commit": new, "files": files,
@@ -946,7 +982,7 @@ def op_integrate(run: Run, args: Namespace) -> OpResult:
 def _merge(run: Run, path: Path, old: str, tip: str, task: str, number: int) -> str:
     """Make the merge commit and return it. A conflict is taken back and refused, never resolved."""
     message = f"Merge task {task}, attempt {number}\n\nKata-Run: {run.dir.name}\nKata-Kind: merge\nKata-Task: {task}\n"
-    options = ["--no-ff", "--no-verify", "--no-edit", "--no-autostash", "--no-log", "--cleanup=verbatim", "-m", message]
+    options = ["--no-ff", "--no-verify", "--no-edit", "--no-autostash", "--no-log", "--no-verify-signatures", "--cleanup=verbatim", "-m", message]
     if run.record["startingCheck"]["signing"] == "unsigned":  # the operator's choice of L25
         options.append("--no-gpg-sign")
     run.deps.fault("merge-started")
@@ -985,6 +1021,10 @@ def record_merge(run: Run, task: str, commit: str) -> None:
     attempt = run.record["tasks"][task]["attempts"][-1]
     move(run, task, "merged-check-pending")
     attempt["mergedAs"] = commit
+    drop_next_plan(run)
+    if run.record["host"] == "codex":  # the proofs were made for another state of the code; Claude Code writes and checks its own
+        with suppress(OSError):
+            krun_env.remove_in(Path(run.record["integration"]["path"]), ".kata/mutation.json")
     run.record["integration"].update(commit=commit, check="pending", checkResult=None)
 
 

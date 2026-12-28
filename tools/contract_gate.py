@@ -319,10 +319,11 @@ def dangling_contract_imports(
     SomeClass`` to ``contracts/c1/SomeClass.py`` would false-flag the commonest
     import form).
 
-    A TypeScript or JavaScript file is read by ``ts_surface.script_imports``: an import
+    A TypeScript or JavaScript file is read by ``contract_edges.script_imports``: an import
     that resolves to no file is a dangler when it points into `contracts/`, through a
     relative name, a tsconfig alias or ``baseUrl``. Any other unresolved import is a
-    package or the dependent's own matter.
+    package or the dependent's own matter. One that a tsconfig which cannot be read may
+    define RAISES ``ValueError``: nobody can tell whether it points into `contracts/`.
 
     Documented residual (suite-backstopped): a deleted submodule behind a surviving
     ``__init__.py`` referenced as ``from contracts.c1 import iface`` is invisible to
@@ -337,11 +338,12 @@ def dangling_contract_imports(
     root = Path(repo_root)
     dependents = [f.replace("\\", "/") for f in dependent_files]
     scripts = [f for f in dependents if ts_surface.reads_imports(f)]
-    danglers = [
-        {"file": found.file, "import": found.spec}
-        for found in ts_surface.script_imports(scripts, root)  # raises → fail-closed
+    dangling = {
+        (found.file, found.spec)
+        for found in ce.script_imports(scripts, root)  # raises → fail-closed
         if found.resolved is None and any(f"{t}/".startswith(_CONTRACTS_PREFIX) for t in found.targets)
-    ]
+    }
+    danglers = [{"file": file, "import": spec} for file, spec in dangling]
     for f_norm in dependents:
         if ts_surface.reads_imports(f_norm):
             continue

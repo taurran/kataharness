@@ -1,7 +1,7 @@
 """ts_graph.py: TypeScript symbols, imports and references for the code map (graph_gen.py).
 
 Everything here works on source bytes and lists of paths. Only ``load_tsconfigs`` reads files, and only
-inside the repository. Names and paths are resolved; types are not checked. Paths are repo-relative with
+inside the repository and its installed packages. Names and paths are resolved; types are not checked. Paths are repo-relative with
 forward slashes. A file that cannot be parsed raises ``ts_parse.ParseFailed`` with its path.
 
 Public API
@@ -10,7 +10,7 @@ extract_symbols(data, rel) -> list[dict]    same shape as graph_gen._extract_sym
 imports(data, rel) -> list[str]             every module name as written, re-exports included
 references(data, rel) -> list[str]          the names that the file calls, renders or uses as a type
 is_declaration(rel) -> bool                 True for a ``.d.ts`` file
-load_tsconfigs(root, rels) -> dict          the tsconfig files that apply to these files, for Resolver
+load_tsconfigs(root, rels) -> dict          the tsconfig and package.json files that matter for these files
 Resolver(files, tsconfigs)                  module name -> file of the repository
 """
 
@@ -21,7 +21,7 @@ import posixpath
 import re
 from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import ts_parse
 
@@ -285,12 +285,21 @@ def references(data: bytes, rel: str) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
-# tsconfig.json
+# tsconfig.json and package.json
 # ---------------------------------------------------------------------------
 
 _TSCONFIG = "tsconfig.json"
+_PACKAGE = "package.json"
 _COMMENT = re.compile(r'("(?:\\.|[^"\\])*")|//[^\n]*|/\*.*?(?:\*/|\Z)', re.DOTALL)
 _TRAILING_COMMA = re.compile(r'("(?:\\.|[^"\\])*")|,(?=\s*[}\]])')
+_DEPENDENCIES = ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies")
+_NODE_MODULES = frozenset(
+    "assert assert/strict async_hooks buffer child_process cluster console constants crypto dgram diagnostics_channel dns"
+    " dns/promises domain events fs fs/promises http http2 https inspector inspector/promises module net os path path/posix"
+    " path/win32 perf_hooks process punycode querystring readline readline/promises repl stream stream/consumers"
+    " stream/promises stream/web string_decoder sys timers timers/promises tls trace_events tty url util util/types v8 vm"
+    " wasi worker_threads zlib".split()
+)
 
 
 def _read_config(data: bytes) -> dict | None:
@@ -317,44 +326,149 @@ def _is_relative(spec: str) -> bool:
     return spec in (".", "..") or spec.startswith(("./", "../"))
 
 
-def _extended(rel: str, config: dict) -> list[str]:
-    """The files that this tsconfig extends, inside the repository. A package or an outside path is ignored."""
-    value = config.get("extends")
+def _in_node_modules(path: str) -> bool:
+    return "node_modules" in path.split("/")
+
+
+def _and_above(folder: str) -> Iterator[str]:
+    """The folder and each one above it, up to the repository root ("")."""
+    while folder:
+        yield folder
+        folder = posixpath.dirname(folder)
+    yield ""
+
+
+class _Link(NamedTuple):
+    """Another configuration that a tsconfig names: the first of ``places`` that exists. ``name`` is for reports."""
+
+    places: list[str]
+    name: str
+
+
+def _link(folder: str, paths: list[str]) -> _Link:
+    places = [place for path in paths if (place := _inside(folder, path))]
+    return _Link(places, posixpath.normpath(posixpath.join(folder, paths[-1])))
+
+
+def _extended(rel: str, config: dict) -> list[_Link]:
+    """The files that this tsconfig extends, the last one strongest. A package is looked up in ``node_modules``."""
+    value, folder = config.get("extends"), posixpath.dirname(rel)
     found = []
     for spec in value if isinstance(value, list) else [value]:
-        if isinstance(spec, str) and _is_relative(spec):
-            path = _inside(posixpath.dirname(rel), spec if spec.endswith(".json") else f"{spec}.json")
-            if path:
-                found.append(path)
+        if not isinstance(spec, str) or not spec:
+            continue
+        written = [spec] if spec.endswith(".json") else [spec, f"{spec}.json"]
+        if _is_relative(spec) or spec.startswith("/"):
+            found.append(_link(folder, written))
+        else:
+            tries = [*written, f"{spec}/{_TSCONFIG}"]
+            places = [_inside(posixpath.join(above, "node_modules"), path) for above in _and_above(folder) for path in tries]
+            found.append(_Link([place for place in places if place], f"node_modules/{spec}"))
     return found
 
 
+def _referenced(rel: str, config: dict) -> list[_Link]:
+    """The projects that this tsconfig references: each path names a file, or a folder with a tsconfig.json."""
+    value = config.get("references")
+    paths = [entry.get("path") for entry in value if isinstance(entry, dict)] if isinstance(value, list) else []
+    folder = posixpath.dirname(rel)
+    return [
+        _link(folder, [path if path.endswith(".json") else posixpath.join(path, _TSCONFIG)])
+        for path in paths if isinstance(path, str)
+    ]
+
+
+def _read_inside(root: Path, rel: str) -> bytes | None:
+    """The content of a file, None when it is not there, and nothing (b"") when it is there but unreadable.
+
+    A link out of the repository counts as not there, except in ``node_modules``: package managers link there, and
+    Kata links the installed packages into a worktree.
+    """
+    try:
+        path = (root / rel).resolve()
+        if not path.is_file() or not (path.is_relative_to(root) or _in_node_modules(rel)):
+            return None
+        return path.read_bytes()
+    except ValueError:  # a name that cannot exist, such as one with a null character
+        return None
+    except (OSError, RuntimeError):
+        return b""
+
+
 def load_tsconfigs(root: str | Path, rels: Iterable[str]) -> dict[str, bytes]:
-    """Read every ``tsconfig.json`` in or above the folders of ``rels``, and what those extend."""
+    """Read what decides about the import names in ``rels``: path -> content.
+
+    From the folders of ``rels`` and every folder above: ``tsconfig.json``, ``tsconfig.*.json`` and ``package.json``.
+    Also every configuration that those extend or reference.
+    """
     root = Path(root).resolve()
-    folders = {""}
-    for rel in rels:
-        folder = posixpath.dirname(rel)
-        while folder and folder not in folders:
-            folders.add(folder)
-            folder = posixpath.dirname(folder)
-    waiting = [posixpath.join(folder, _TSCONFIG) for folder in folders]
+    folders = {above for rel in rels for above in _and_above(posixpath.dirname(rel))} | {""}
+    waiting: list[list[str]] = []
+    for folder in sorted(folders):
+        waiting += [[posixpath.join(folder, name)] for name in (_TSCONFIG, _PACKAGE)]
+        try:
+            waiting += [[posixpath.join(folder, path.name)] for path in (root / folder).glob("tsconfig.*.json")]
+        except (OSError, ValueError):
+            continue
     found: dict[str, bytes] = {}
     while waiting:
-        rel = waiting.pop()
-        if rel in found:
-            continue
-        try:
-            path = (root / rel).resolve()
-            if not path.is_relative_to(root) or not path.is_file():
-                continue
-            found[rel] = path.read_bytes()
-        except ValueError:  # a name that cannot exist, such as one with a null character
-            continue
-        except (OSError, RuntimeError):
-            found[rel] = b""  # it is there but unreadable: Resolver reports it as malformed
-        waiting.extend(_extended(rel, _read_config(found[rel]) or {}))
+        for rel in waiting.pop():
+            if rel not in found:
+                data = _read_inside(root, rel)
+                if data is None:
+                    continue
+                found[rel] = data
+                if posixpath.basename(rel) != _PACKAGE:
+                    config = _read_config(data) or {}
+                    waiting += [link.places for link in _extended(rel, config) + _referenced(rel, config)]
+            break
     return dict(sorted(found.items()))
+
+
+def _pattern(path: str, exclude: bool) -> re.Pattern[str]:
+    """An ``include`` or ``exclude`` entry as a pattern for whole paths. ``exclude`` also covers all below a folder."""
+    parts = path.split("/") if path else []
+    if exclude:
+        while parts and parts[-1] == "**":
+            parts.pop()
+        if not parts:
+            return re.compile(".*", re.DOTALL)
+    elif not parts or not re.search(r"[.*?]", parts[-1]):  # a folder
+        parts += ["**", "*"]
+    elif parts[-1] == "**":
+        parts.append("*")
+    wild = {"*": "[^/]*", "?": "[^/]"}
+    written = [
+        "(?:[^/]+/)*" if part == "**" else "".join(wild.get(char, re.escape(char)) for char in part) + "/" for part in parts
+    ]
+    return re.compile("".join(written)[:-1] + ("(?:/.*)?" if exclude else ""), re.DOTALL)
+
+
+class _Settings(NamedTuple):
+    """What one configuration says, with what it extends. All paths are paths of the repository."""
+
+    base_url: str | None
+    paths: dict[str, list[str]]
+    files: frozenset[str]
+    include: list[re.Pattern[str]] | None  # None: unknown
+    exclude: list[re.Pattern[str]]
+    unread: frozenset[str]  # configurations that may define more import names, but could not be read
+
+    def includes(self, rel: str) -> bool | None:
+        """Whether the project names this file. None: unknown."""
+        if rel in self.files:
+            return True
+        if self.include is None:
+            return None
+        return any(p.fullmatch(rel) for p in self.include) and not any(p.fullmatch(rel) for p in self.exclude)
+
+
+class Meaning(NamedTuple):
+    """What an import name means under one configuration."""
+
+    resolved: str | None            # the file, or None
+    targets: tuple[str, ...]        # the paths inside the repository that it points to, whether or not they exist
+    alias: tuple[str | None, ...]   # those that come from ``paths``; None: outside the repository
 
 
 class Resolver:
@@ -362,7 +476,14 @@ class Resolver:
 
     ``files``: every file of the repository, so that an existing ``x.js`` is known. ``resolve`` can therefore
     return a file that is not TypeScript. ``tsconfigs``: path -> content, from ``load_tsconfigs``.
-    ``malformed`` lists the tsconfig files that could not be read; their aliases are unknown.
+    ``malformed`` lists the tsconfig files that could not be read, and ``missing`` those that another one extends or
+    references but that are not there. Their aliases are unknown: see ``is_unexplained``.
+
+    Which configuration applies to a file: the nearest ``tsconfig.json`` and the projects that it references, as far
+    as they include the file. If none does, the same in the folders above. If no project includes it at all, each may
+    apply, the nearest ones first. A ``tsconfig.*.json`` beside or below that ``tsconfig.json`` may apply too, unless
+    it leaves the file out. The configurations that leave the file out are asked last, for a name that the others do
+    not know. Where several apply and disagree, ``resolve_all`` and ``meanings`` give every answer.
     """
 
     _SOURCE = (".ts", ".tsx", ".mts", ".cts", ".d.ts")
@@ -377,36 +498,76 @@ class Resolver:
     def __init__(self, files: Iterable[str], tsconfigs: Mapping[str, bytes]) -> None:
         self.files = frozenset(files)
         read = {rel: _read_config(data) for rel, data in tsconfigs.items()}
+        self._packages = {posixpath.dirname(rel): _declared(read.pop(rel)) for rel in tsconfigs if posixpath.basename(rel) == _PACKAGE}
         self.malformed = sorted(rel for rel, config in read.items() if config is None)
-        self._configs = {rel: config or {} for rel, config in read.items()}
-        self._settings: dict[str, tuple[str | None, dict[str, list[str]]]] = {}
+        self._configs = {rel: config for rel, config in read.items() if config is not None}
+        self._known = frozenset(read)
+        named = {self._pick(link) for rel, config in self._configs.items() for link in _extended(rel, config) + _referenced(rel, config)}
+        self.missing = sorted(named - self._known)
+        self._beside: dict[str, list[str]] = {}  # folder -> its tsconfig.*.json files
+        for rel in sorted(self._known):
+            folder, name = posixpath.split(rel)
+            if name != _TSCONFIG and name.startswith("tsconfig.") and name.endswith(".json"):
+                self._beside.setdefault(folder, []).append(rel)
+        self._projects: dict[str, list[str]] = {}
+        self._settings: dict[str, _Settings] = {}
+        self._applying: dict[str, list[list[_Settings]]] = {}
 
     def resolve(self, spec: str, from_rel: str) -> str | None:
         """The file that ``spec`` means in the file ``from_rel``, or None (a package, or nothing)."""
-        folder_only = spec.endswith("/") or posixpath.basename(spec) in (".", "..")
-        for base in self.targets(spec, from_rel):
-            for candidate in self._candidates(base, folder_only):
-                if candidate in self.files:
-                    return candidate
-        return None
+        return next(iter(self.resolve_all(spec, from_rel)), None)
+
+    def resolve_all(self, spec: str, from_rel: str) -> list[str]:
+        """Every file that ``spec`` may mean, the most likely one first."""
+        return list(dict.fromkeys(m.resolved for m in self.meanings(spec, from_rel) if m.resolved is not None))
 
     def targets(self, spec: str, from_rel: str) -> list[str]:
         """The paths inside the repository that ``spec`` points to, without added endings, whether or not they exist."""
-        if _is_relative(spec):
-            found = [_inside(posixpath.dirname(from_rel), spec)]
-        else:
-            base_url, _ = self._settings_for(from_rel)
-            found = self._alias_targets(spec, from_rel)
-            if base_url is not None and not spec.startswith("/"):
-                found.append(_inside(base_url, spec))
-        return [path for path in found if path is not None]
+        return list(dict.fromkeys(path for m in self.meanings(spec, from_rel) for path in m.targets))
 
     def is_unresolved_alias(self, spec: str, from_rel: str) -> bool:
         """True when ``spec`` matches ``paths`` but no file. An alias into ``node_modules`` is a package import."""
-        if _is_relative(spec) or self.resolve(spec, from_rel) is not None:
+        found = self.meanings(spec, from_rel)
+        return not any(m.resolved for m in found) and any(p is None or not _in_node_modules(p) for m in found for p in m.alias)
+
+    def is_unexplained(self, spec: str, from_rel: str) -> bool:
+        """True when ``spec`` leads to no file, is no known package, and a configuration that may define it is unread.
+
+        Known are the modules of Node.js and the dependencies in the ``package.json`` files above ``from_rel``.
+        """
+        if _is_relative(spec) or not self.unread(from_rel) or self._is_package(spec, from_rel):
             return False
-        targets = self._alias_targets(spec, from_rel)
-        return any(path is None or "node_modules" not in path.split("/") for path in targets)
+        found = self.meanings(spec, from_rel)
+        return not any(m.resolved or any(p and _in_node_modules(p) for p in m.alias) for m in found)
+
+    def unread(self, from_rel: str) -> list[str]:
+        """The configurations that may define import names for this file, but could not be read."""
+        return sorted({name for level in self._levels(from_rel) for settings in level for name in settings.unread})
+
+    def meanings(self, spec: str, from_rel: str) -> list[Meaning]:
+        """What ``spec`` means under each configuration that applies, without repeats. Never empty."""
+        if _is_relative(spec):
+            target = _inside(posixpath.dirname(from_rel), spec)
+            return [self._meaning(spec, [] if target is None else [target])]
+        explained: list[Meaning] = []
+        others: list[Meaning] = []
+        for level in self._levels(from_rel):
+            for settings in level:
+                alias = _alias_targets(spec, settings.paths)
+                targets = [path for path in alias if path is not None]
+                if settings.base_url is not None and not spec.startswith("/"):
+                    from_base = _inside(settings.base_url, spec)
+                    targets += [] if from_base is None else [from_base]
+                meaning = self._meaning(spec, targets, alias)
+                (explained if meaning.resolved or alias else others).append(meaning)
+            if explained:
+                break
+        return list(dict.fromkeys(explained or others)) or [Meaning(None, (), ())]
+
+    def _meaning(self, spec: str, targets: list[str], alias: Iterable[str | None] = ()) -> Meaning:
+        folder_only = spec.endswith("/") or posixpath.basename(spec) in (".", "..")
+        candidates = (candidate for base in targets for candidate in self._candidates(base, folder_only))
+        return Meaning(next((c for c in candidates if c in self.files), None), tuple(targets), tuple(alias))
 
     def _candidates(self, base: str, folder_only: bool) -> Iterator[str]:
         as_file = bool(base) and not folder_only
@@ -421,56 +582,143 @@ class Resolver:
             yield from (base + other for other in self._SCRIPT)
         yield from (index + ending for ending in self._SCRIPT)
 
-    def _alias_targets(self, spec: str, from_rel: str) -> list[str | None]:
-        """What ``paths`` makes of ``spec``: an exact pattern first, then the longest text before ``*``."""
-        _, paths = self._settings_for(from_rel)
-        if spec in paths and "*" not in spec:
-            return list(paths[spec])
-        best: tuple[int, str, str] | None = None
-        for pattern in paths:
-            before, star, after = pattern.partition("*")
-            if star and len(spec) >= len(before) + len(after) and spec.startswith(before) and spec.endswith(after):
-                if best is None or len(before) > best[0]:
-                    best = (len(before), pattern, spec[len(before) : len(spec) - len(after)])
-        if best is None:
-            return []
-        return [_inside("", target.replace("*", best[2], 1)) for target in paths[best[1]]]
+    def _is_package(self, spec: str, from_rel: str) -> bool:
+        if spec.startswith("node:") or spec in _NODE_MODULES:
+            return True
+        name = "/".join(spec.split("/")[: 2 if spec.startswith("@") else 1])
+        names = {name, f"@types/{name.removeprefix('@').replace('/', '__')}"}
+        return any(names & self._packages.get(folder, set()) for folder in _and_above(posixpath.dirname(from_rel)))
 
-    def _settings_for(self, from_rel: str) -> tuple[str | None, dict[str, list[str]]]:
-        """``baseUrl`` and ``paths`` of the nearest tsconfig.json, as paths of the repository."""
-        folder = posixpath.dirname(from_rel)
-        while folder and posixpath.join(folder, _TSCONFIG) not in self._configs:
-            folder = posixpath.dirname(folder)
-        if folder not in self._settings:
-            self._settings[folder] = self._read_settings(folder)
-        return self._settings[folder]
+    def _pick(self, link: _Link) -> str:
+        return next((place for place in link.places if place in self._known), link.name)
 
-    def _read_settings(self, folder: str) -> tuple[str | None, dict[str, list[str]]]:
+    def _levels(self, from_rel: str) -> list[list[_Settings]]:
+        """The configurations that apply to a file, in groups. A later group counts only for names unknown before it."""
+        if from_rel not in self._applying:
+            self._applying[from_rel] = self._find_levels(from_rel)
+        return self._applying[from_rel]
+
+    def _find_levels(self, from_rel: str) -> list[list[_Settings]]:
+        levels: list[list[_Settings]] = []
+        others: list[str] = []
+        for folder in _and_above(posixpath.dirname(from_rel)):
+            own = posixpath.join(folder, _TSCONFIG)
+            projects = self._with_references(own) if own in self._known else []
+            others += [rel for rel in self._beside.get(folder, []) if rel not in projects]
+            if folder and not projects:
+                continue
+            level = [self._settings_for(rel) for rel in projects + others]
+            # Only a tsconfig.json or a project that it references decides: a base file includes everything by default.
+            if any(settings.includes(from_rel) for settings in level[: len(projects)]):
+                known = [s for group in [*levels, level] for s in group]
+                # Tools often follow an alias of a project that leaves the file out, so such a name is no package.
+                left_out = [s._replace(unread=frozenset()) for s in known if s.includes(from_rel) is False]
+                return [[s for s in known if s.includes(from_rel) is not False], left_out]
+            levels.append(level)
+            others = []
+        return levels
+
+    def _with_references(self, start: str) -> list[str]:
+        if start not in self._projects:
+            found: dict[str, None] = {}  # keeps the order
+            waiting = [start]
+            while waiting:
+                rel = waiting.pop()
+                if rel not in found:
+                    found[rel] = None
+                    waiting += reversed([self._pick(link) for link in _referenced(rel, self._configs.get(rel, {}))])
+            self._projects[start] = list(found)
+        return self._projects[start]
+
+    def _settings_for(self, config: str) -> _Settings:
+        if config not in self._settings:
+            self._settings[config] = self._read_settings(config)
+        return self._settings[config]
+
+    def _read_settings(self, start: str) -> _Settings:
         # The file itself wins, then what it extends, the last one first. The first value found counts.
         found: dict[str, tuple[str, Any]] = {}
-        waiting, seen = [posixpath.join(folder, _TSCONFIG)], set()
+        unread: set[str] = set()
+        include_known = True
+        waiting, seen = [start], set()
         while waiting:
             rel = waiting.pop()
-            if rel in seen or rel not in self._configs:
+            if rel in seen:
                 continue
             seen.add(rel)
+            if rel not in self._configs:
+                if not {"baseUrl", "paths"} <= found.keys():
+                    unread.add(rel)
+                include_known = include_known and "include" in found
+                continue
             config = self._configs[rel]
             options = config.get("compilerOptions")
-            for key, kind in (("baseUrl", str), ("paths", dict)):
-                if isinstance(options, dict) and isinstance(options.get(key), kind):
-                    found.setdefault(key, (posixpath.dirname(rel), options[key]))
-            waiting.extend(_extended(rel, config))
+            options = options if isinstance(options, dict) else {}
+            for key, kind, holder in (
+                ("baseUrl", str, options), ("paths", dict, options),
+                ("files", list, config), ("include", list, config), ("exclude", list, config),
+            ):
+                if isinstance(holder.get(key), kind):
+                    found.setdefault(key, (rel, holder[key]))
+            waiting.extend(self._pick(link) for link in _extended(rel, config))
 
-        def place(base: str, path: str) -> str:
+        def place(origin: str, path: str) -> str | None:
+            """Where a path starts. None in a package: that depends on the real folder behind the link."""
             rest = path.removeprefix("${configDir}")
-            return posixpath.join(base, path) if rest == path else posixpath.join(folder, rest.lstrip("/"))
+            if rest != path:
+                return posixpath.join(posixpath.dirname(start), rest.lstrip("/"))
+            return None if _in_node_modules(origin) else posixpath.join(posixpath.dirname(origin), path)
+
+        def listed(key: str) -> list[str]:
+            origin, written = found.get(key, ("", []))
+            placed = [place(origin, path) for path in written if isinstance(path, str)]
+            return [inside for path in placed if path is not None and (inside := _inside("", path)) is not None]
 
         base = place(*found["baseUrl"]) if "baseUrl" in found else None
+        if "baseUrl" in found and base is None:
+            unread.add(found["baseUrl"][0])
         origin, patterns = found.get("paths", ("", {}))
         paths = {}
         for pattern, targets in patterns.items():
-            written = [t for t in targets if isinstance(t, str)] if isinstance(targets, list) else []
-            inside = [_inside("", place(origin if base is None else base, target)) for target in written]
-            if kept := [target for target in inside if target is not None]:
+            kept = []
+            for target in targets if isinstance(targets, list) else []:
+                if not isinstance(target, str):
+                    continue
+                relative_to_base = base is not None and not target.startswith("${configDir}")
+                placed = posixpath.join(base, target) if relative_to_base else place(origin, target)
+                if placed is None:
+                    unread.add(origin)
+                elif (inside := _inside("", placed)) is not None:
+                    kept.append(inside)
+            if kept:
                 paths[pattern] = kept
-        return (None if base is None else _inside("", base)), paths
+        everything = [] if "files" in found or "include" in found else [posixpath.dirname(start)]
+        return _Settings(
+            base_url=None if base is None else _inside("", base),
+            paths=paths,
+            files=frozenset(listed("files")),
+            include=[_pattern(path, exclude=False) for path in listed("include") + everything] if include_known else None,
+            exclude=[_pattern(path, exclude=True) for path in listed("exclude")],
+            unread=frozenset(unread),
+        )
+
+
+def _declared(package: dict | None) -> set[str]:
+    """The names of the dependencies in a package.json."""
+    fields = [(package or {}).get(field) for field in _DEPENDENCIES]
+    return {name for field in fields if isinstance(field, dict) for name in field}
+
+
+def _alias_targets(spec: str, paths: dict[str, list[str]]) -> list[str | None]:
+    """What ``paths`` makes of ``spec``: an exact pattern first, then the longest text before ``*``."""
+    if spec in paths and "*" not in spec:
+        return list(paths[spec])
+    best: tuple[int, str, str] | None = None
+    for pattern in paths:
+        before, star, after = pattern.partition("*")
+        if star and len(spec) >= len(before) + len(after) and spec.startswith(before) and spec.endswith(after):
+            if best is None or len(before) > best[0]:
+                best = (len(before), pattern, spec[len(before) : len(spec) - len(after)])
+    if best is None:
+        return []
+    return [_inside("", target.replace("*", best[2], 1)) for target in paths[best[1]]]

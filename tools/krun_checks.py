@@ -769,7 +769,9 @@ def _why_not_proved(ran: _Ran, records: list[dict] | None) -> list[str]:
         reasons.append(f"the proofs were stopped after {TIMEOUT:g} seconds")
     if records is None:
         return reasons or ["nothing was proved"]
-    return reasons + [f"record {number} proves nothing: its test does not fail without the line"
+    return reasons + [f"record {number} proves nothing: its test " + (
+        "does not fail without the line" if record.get("baselinePassed", True) else
+        "fails already with the line in place. Look at test_cmd first: it runs in the nearest folder above the source file with a pyproject.toml")
                       for number, record in enumerate(records, 1) if not record["nonVacuous"]]
 
 
@@ -953,13 +955,14 @@ def op_record_check(run: Run, args: Namespace) -> OpResult:
         raise Refusal("bad-arguments", "record-check takes the level task, integration, evaluation or mutation")
     if (task is not None) != (level == "task") or (args.fingerprint is not None) != (level == "evaluation"):
         raise Refusal("bad-arguments", "--task goes with the level task, and --fingerprint with the level evaluation")
-    number, tree, commit = None, None, None
+    number, tree, commit, own = None, None, None, False
     if level == "task":
         entry = run.record["tasks"].get(task) or {"state": "not-started"}
         if entry["state"] not in ("unverified", "verified-uncommitted"):
             raise BadMove(task, entry["state"], "verified-uncommitted", "its worker must have ended")
         folder = _attempt(run, task)
         tree = tree_of(run, folder)
+        own = entry["attempts"][-1]["worker"] == "claude-native"  # it has committed; the work of a Codex worker is in no commit yet
     else:
         folder, commit = _integration(run)
         if level == "evaluation":
@@ -976,13 +979,17 @@ def op_record_check(run: Run, args: Namespace) -> OpResult:
         if commit is not None:
             _refuse_other_commit(run, folder, commit, data, level)
             tree = _tested(run, commit)["tree"]
+        elif own and data.get("resultSha") != (head := git(run.repo, "rev-parse", "HEAD", worktree=folder).out.strip()):
+            raise Refusal("other-commit", f"this result is for {data.get('resultSha')}, but the worktree of {task} is at {head}",
+                          (str(data.get("resultSha")), head))
     choices = run.record["choices"]
     result = _keep(run, {
         "level": level, "task": task, "tree": tree, "commit": commit, "profile": None, "commands": [command] if command else [],
         "runners": [], "tests": {}, "fingerprint": number, "partial": False, "notRun": sorted(_chosen(choices, "skip-test")),
         "expectedToFix": _shown(choices, {}), "verdict": verdict, "reasons": reasons,
     }, str(data.get("stdoutTail") or ""))
-    notes = ["Kata checked the numbers and the commit of this result, not how it was made."]
+    checked = "numbers and the commit" if commit or own else "numbers"
+    notes = [f"Kata checked the {checked} of this result, not {'its commit or ' if not (commit or own) else ''}how it was made."]
     if level == "integration":
         return _finished(result, notes, tasks=_after_integration(run, result))
     if level == "task":
@@ -1114,6 +1121,8 @@ def op_verdict(run: Run, args: Namespace) -> OpResult:
 def _reasons_for_work(run: Run, evaluator: str, full: Iterable[Mapping]) -> list[str]:
     """Why the result is ``NEEDS_WORK``. One failed full check is enough, also when a later one passed."""
     reasons = ["the evaluator says NEEDS_WORK"] if evaluator != "PASS" else []
+    if left := krun_worktree.unfinished(run):
+        reasons.append(f"planned, but not merged and checked: {', '.join(left)}")
     expected = sorted(_expected(run.record["choices"]))
     for result in full:
         if result["verdict"] != PASS:

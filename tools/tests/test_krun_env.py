@@ -158,6 +158,16 @@ def test_timeout_stops_a_real_grandchild(tmp_path):
 
 
 @posix_only
+def test_a_program_left_behind_does_not_turn_a_finished_command_into_a_timeout(tmp_path, monkeypatch):
+    """It holds the output open. The command itself has ended, so its own exit code counts, and what it left is stopped."""
+    monkeypatch.setattr(krun_env, "STOP_WAIT", 0.5)
+    began = time.monotonic()
+    done = here(["/bin/sh", "-c", f"sleep 60 & echo $! > '{tmp_path}/pid'; echo done; exit 3"], tmp_path, timeout=30)
+    assert (done.exit, done.out, done.timed_out) == (3, "done\n", False)
+    assert time.monotonic() - began < 15 and gone(int((tmp_path / "pid").read_text()))
+
+
+@posix_only
 def test_timeout_is_never_a_success_and_a_deaf_program_is_killed(tmp_path, monkeypatch):
     monkeypatch.setattr(krun_env, "STOP_WAIT", 0.5)
     done = here(["/bin/sh", "-c", "trap 'exit 0' TERM; while :; do sleep 0.05; done"], tmp_path, timeout=0.5)

@@ -325,3 +325,12 @@ be told apart (AM-46).
 - It found six wrong step texts (AM-71). Four more breaks were planted in copies, and it caught them.
 - Limits: workers, `codex` and its sandbox are stand-ins, and so is the list of running programs. A kill between making a thing and recording it is only tried for the merge.
 - Speed: `krun_env.program_path` looks at every folder of `PATH` for each Git call. With a long `PATH` that is about a quarter of the time of a call. Not changed.
+
+## Review of the finished build (AM-72 to AM-84, conductor)
+- Four independent reviewers read the merged work: the run state, what can get into a commit, the instructions with the installer and TypeScript, and the twelve criteria. They found three blockers, all of them in ordinary
+  situations: work on a contract that was already merged (AM-72), a plan that was committed before the run (AM-75), and settings written into the installed copy (AM-76).
+- Every finding was reproduced by a failing test before it was fixed, except the texts and AM-83's corrections of this design. 
+- Left as known limits: an absolute link that leads out of the project can only be deleted by a task; a line of a commit message that starts with `kata-` in any letter case is refused unless it is one of Kata's own; a rename that
+  changes only letter case, made by an evaluator, is not detected on a file system that ignores it; an answer like "maybe" is stored by `krun answer` as it is, so the text tells the conductor to ask again first.
+- TypeScript (AM-84): gates call `contract_edges.script_imports`, not the one of `ts_surface`, which gives only the first meaning of an import. Still passed in silence: aliases that only `vite.config`, Jest or `imports` in
+  `package.json` define, `jsconfig.json`, a workspace package imported by its declared name, and a `tsconfig.json` that is a link out of the repository. The layouts were tested as samples, not against TypeScript's compiler.

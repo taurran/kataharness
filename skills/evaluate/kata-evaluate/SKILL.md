@@ -59,12 +59,13 @@ folder, `<common>/kata/runs/<run-id>/` (`protocol/state.md`, *The run record*). 
 
 **Tests.** This decides how the tests of the rubric are run, also where an item says "run it yourself":
 - **On Codex:** Run no test yourself, and no build. The conductor runs `krun check --level evaluation --fingerprint <N>`, which tests the recorded commit in a new
-  worktree, and gives you the number of the result. Ask for a closer look at single tests with
+  worktree, and gives you the number of the result in your brief. Ask for a closer look at single tests with
   `krun check --level evaluation --fingerprint <N> --select <file>`. Such a result is `partial` and does not count for the overall result.
   One full check that failed is enough for NEEDS_WORK, also when a later one passes.
-- **On Claude Code:** run the green gate yourself as below. Its output goes to the integration worktree's `.kata/reports/`, never over `.kata/RESULT.json`.
+- **On Claude Code:** run the green gate yourself as below. Its output goes to the integration worktree's
+  `.kata/reports/evaluation/` (`gate_emit --out .kata/reports/evaluation`), never over `.kata/RESULT.json`.
   The conductor registers it with
-  `krun record-check --level evaluation --result "<integration worktree>/.kata/reports/RESULT.json" --fingerprint <N>`.
+  `krun record-check --level evaluation --result "<integration worktree>/.kata/reports/evaluation/RESULT.json" --fingerprint <N>`.
 - The security scan is not part of `krun check`, and `startingCheck.scan` in the record is about the starting commit only. Item 2 below still needs a scan of the finished work.
 - If you need something that `krun check` does not run, such as a build, say so in your report. Do not mark it as seen.
 
@@ -230,7 +231,7 @@ to the emitter):
 | Gate result | `.kata/RESULT.json` | The pinned `run_result.build_result` schema (see table above) |
 | Footprint manifest | `.kata/footprint.json` | `footprint`, `changed`, `inFootprint`, `outOfFootprint`, `withinFootprint`, `diffstat`, `codeBearing` (bool — present when produced by MAJOR-3+; absent in older artifacts) |
 | Mutation proof | `.kata/mutation.json` | `records` (list of `{testWentRed, nonVacuous}`) + `allNonVacuous` (bool) — **REQUIRED for any run that introduces or changes executable logic** (`allNonVacuous: true` must be present; absent or `false` ⇒ rubric item 1 is NEEDS_WORK); exempt for pure data/config/docs tasks |
-| Concurrency evidence | `.kata/concurrency.json` | `maxInFlight` (int), `genuinelyParallel` (bool), `workerCount` (int), `workers` (map of task-id → `{agent, start, end, sec}`), `overlaps` (list of `[iso-start, iso-end]` windows where ≥2 workers were in-flight), `source` (string); emitted by the canonical snippet in `protocol/board.md` (Concurrency evidence) |
+| Concurrency evidence | `.kata/concurrency.json` | None on Codex: the attempts in the run record take its place. `maxInFlight` (int), `genuinelyParallel` (bool), `workerCount` (int), `workers` (map of task-id → `{agent, start, end, sec}`), `overlaps` (list of `[iso-start, iso-end]` windows where ≥2 workers were in-flight), `source` (string); emitted by the canonical snippet in `protocol/board.md` (Concurrency evidence) |
 | IaC findings | `.kata/iac.json` | `tasks` (list of per-task entries, schema `protocol/iac-safety.md §7`): each entry carries `taskId`, `kind`, `scanner` (counts + `wired` bool), `smells`, `destructive`, and `verdict:"pass"\|"fail"\|"escalate"`. **Present only when IaC-classed tasks ran; absent on non-IaC runs (N/A — not a failure, BC, MINOR-7).** |
 
 Optional parallelism evidence — for a run that claims concurrent work, read it to corroborate rubric item 4 (ownership / conflict-free concurrent merges); `genuinelyParallel:false` on a legitimately single-worker run is **not** a finding (it is expected). Never a stand-alone default-FAIL trigger.

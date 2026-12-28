@@ -186,6 +186,7 @@ class _Work:
     near: tuple[str, ...] | None = None
     outputs: tuple[str, ...] = ()
     base: dict[str, str] = field(init=False)
+    left: set[str] = field(default_factory=set)  # ignored files that the check itself made. They do not stop the commit
 
     def __post_init__(self) -> None:
         self.base = kw._tree(self.run.repo, self.parent)
@@ -274,8 +275,10 @@ class _Work:
         if unlisted := sorted(changed - set(self.files)):
             raise Refusal("unlisted-file", f"changed, but not listed with --file: {', '.join(unlisted)}", unlisted)
         if same := sorted(set(self.files) - changed):
-            raise Refusal("nothing-staged", f"listed, but nothing about them changed: {', '.join(same)}", same)
-        if ignored := self._ignored():
+            hint = (". They are in the commit that the run starts from. Leave them out. A plan that is committed already needs no freeze commit"
+                    if self.kind == "freeze" else "")
+            raise Refusal("nothing-staged", f"listed, but nothing about them changed: {', '.join(same)}{hint}", same)
+        if ignored := [name for name in self._ignored() if name not in self.left]:
             raise Refusal("ignored-file", "Git ignores these files, so they would be missing in the commit. List each with --file, let the plan "
                           f"declare it in build_outputs, or remove it: {', '.join(ignored)}", ignored)
         return tree
@@ -314,9 +317,10 @@ class _Work:
         """Put exactly the listed files into the index, and refuse unless that gives ``tree``, which was tested."""
         renamed = self.renamed()
         self.git("read-tree", self.parent)
-        if renamed:  # Git would keep the old spelling otherwise
-            self.git("update-index", "--force-remove", "-z", "--stdin", stdin="".join(f"{old}\0" for old in renamed))
-        rest = "".join(f"{name}\0" for name in self.files if name not in renamed)
+        replaced = [name for name in self.files if kw._is_real_folder(self.path / name)]  # a file or link that is a folder now
+        if gone := [*renamed, *replaced]:  # Git would keep the old spelling otherwise, or take everything in the folder
+            self.git("update-index", "--force-remove", "-z", "--stdin", stdin="".join(f"{old}\0" for old in gone))
+        rest = "".join(f"{name}\0" for name in self.files if name not in gone)
         self.git("add", "-f", "--pathspec-from-file=-", "--pathspec-file-nul", stdin=rest)
         staged = kw._names(self.git("diff-index", "--cached", "--name-only", "--no-renames", "-z", self.parent).out)
         if differs := sorted(set(staged) ^ set(self.files)):
@@ -354,7 +358,7 @@ def _refuse_submodules(names: Iterable[str]) -> None:
         raise Refusal("new-submodule", f"this would add or change a submodule: {', '.join(names)}", names)
 
 
-def _listed(run: Run, path: Path, files: Iterable[str] | None) -> tuple[str, ...]:
+def _listed(run: Run, path: Path, files: Iterable[str] | None, parent: str) -> tuple[str, ...]:
     """The names given with ``--file``, each one plain path to a file, as Git writes it."""
     names = tuple(dict.fromkeys(files or ()))
     if not names:
@@ -363,7 +367,8 @@ def _listed(run: Run, path: Path, files: Iterable[str] | None) -> tuple[str, ...
         plain = isinstance(name, str) and "\0" not in name and name == PurePosixPath(name).as_posix()
         if not plain or name == "." or PurePosixPath(name).is_absolute() or ".." in PurePosixPath(name).parts:
             raise Refusal("bad-path", f"{name!r} is not a plain path below the project", (str(name),))
-        if kw._is_real_folder(krun_env.contained(path, name, run.record["packages"]["links"].get(str(path)) or {})):
+        if kw._is_real_folder(krun_env.contained(path, name, run.record["packages"]["links"].get(str(path)) or {})) and (
+                name not in kw._tree(run.repo, parent)):  # one that was a file or a link is gone, and that is a change
             raise Refusal("bad-path", f"{name} is a folder. Name each file in it", (name,))
     return names
 
@@ -400,9 +405,10 @@ def _settle(work: _Work, name: str, check: Callable[[str], object], judge: Calla
         _refuse_hooks(work, plan, task)
         tree = work.complete()
         check(tree)
+        work.left.update(work._ignored())  # there were none before the check
         if moving := work.names(tree, work.tree()):
             continue
-        work.complete()  # the check can have left an ignored file
+        work.complete()
         work.stage(tree)
         judge(tree)
         write_in(run.dir, f"messages/{name}", message)  # hooks start from the original text each time
@@ -558,7 +564,7 @@ def op_task_commit(run: Run, args: Namespace) -> OpResult:
         return Refusal(code, f"{text}\n{task} is parked with question {number}", items)
 
     try:
-        work = _Work(run, "task", path, attempt["branch"], attempt["base"], _listed(run, path, args.file),
+        work = _Work(run, "task", path, attempt["branch"], attempt["base"], _listed(run, path, args.file, attempt["base"]),
                      lambda name: any(krun_hooks._covers(entry, name) for entry in owned), tuple(owned), tuple(plan.build_outputs[task]))
         work.look()
         difference = krun_fingerprint.compare_main(run)
@@ -594,6 +600,8 @@ def op_task_commit(run: Run, args: Namespace) -> OpResult:
     move(run, task, "committed")
     run.save()
     ran, more = _told(hooks)
+    if work.left:
+        more.append(f"The check left these files, which Git ignores. They are not in the commit: {', '.join(sorted(work.left))}")
     return OpResult({"task": task, "attempt": attempt["n"], "state": "committed", "commit": commit, "files": sorted(work.files),
                      "result": krun_checks._summary(last[0]) if last else attempt["result"], "hooks": ran}, notes=tuple(dict.fromkeys([*notes, *more])))
 
@@ -754,7 +762,7 @@ def _judge_closeout(run: Run, parent: str, tree: str, changed: list[str], traile
         if "\0" in text:
             raise Refusal("not-text", f"{name} is not plain UTF-8 text, so it cannot be searched for private paths", (name,))
         found += [f"{name}:{number}" for number, line in enumerate(text.splitlines(), start=1)
-                  if any(one in form for form in (_plain(line), _plain(unquote(line))) for one in private)]
+                  if any(_names(one, form) for form in (_plain(line), _plain(unquote(line))) for one in private)]
     if found:
         raise Refusal("private-content", f"these lines hold a path of this machine or a session id. Write paths relative to the repository: {', '.join(found)}",
                       found)
@@ -766,6 +774,13 @@ def _judge_closeout(run: Run, parent: str, tree: str, changed: list[str], traile
 def _plain(text: str) -> str:
     """One spelling for a path: also as JSON or Windows writes it, and in any letter case."""
     return text.replace("\\\\", "/").replace("\\", "/").casefold()
+
+
+def _names(private: str, text: str) -> bool:
+    """Whether ``text`` holds the path or id. A path of one part, such as /app, is also the end of many harmless ones."""
+    if not re.fullmatch(r"/[^/]+", private):
+        return private in text
+    return re.search(rf"(?<![\w.~-]){re.escape(private)}(?![\w.-])", text) is not None
 
 
 def _private(run: Run) -> set[str]:
@@ -801,6 +816,7 @@ def _record_kind(run: Run, commit: str, follows: _Follows) -> None:
         krun_resume.follow_freeze(run, follows.freeze, commit)
     if follows.plan:
         run.record["plan"]["commit"] = commit
+        kw.drop_next_plan(run)
     run.record["integration"]["commit"] = commit
 
 
@@ -837,7 +853,7 @@ def op_commit(run: Run, args: Namespace) -> OpResult:
     _refuse_branch(run, branch)
     match_worktree(run.repo, path, branch)
     from_main = tuple(dict.fromkeys(args.from_main or ()))
-    work = _Work(run, kind, path, branch, parent, _listed(run, path, [*(args.file or ()), *from_main]), _kind_files(run, kind, parent, contract))
+    work = _Work(run, kind, path, branch, parent, _listed(run, path, [*(args.file or ()), *from_main], parent), _kind_files(run, kind, parent, contract))
     work.look()
     difference = krun_fingerprint.compare_main(run)
     if difference.files:
@@ -852,11 +868,12 @@ def op_commit(run: Run, args: Namespace) -> OpResult:
         follows[:] = [_judge_kind(run, kind, parent, tree, trailers, message.decode())]
 
     follows: list[_Follows] = []
+    mark = krun_record.conductor_commit(run, kind)
     plan = kw._plan(run) if run.record["plan"]["commit"] else None  # it says which hooks a merged task was allowed to change
     try:
         with _from_main(work, from_main), _stored(run, message) as name, work.staging():
-            tree, hooks = _settle(work, name, lambda tree: None, judge, plan, None, None)
-            commit = _commit(work, name, tree, trailers, hooks.waived, None)
+            tree, hooks = _settle(work, name, lambda tree: None, judge, plan, None, mark)
+            commit = _commit(work, name, tree, trailers, hooks.waived, mark)
     except _HookFailed as failed:
         question = krun_hooks.skip_question(run, failed.entry)
         if run.record["attended"] or kind == "freeze":  # without its plan the run cannot go on

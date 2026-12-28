@@ -200,8 +200,8 @@ class Kit:
 
     def record_check(self, task: str = "T1", exit: int = 0) -> OpResult:
         """A task check that Claude Code ran as usual, registered."""
-        value = {"exitCode": exit, "resultSha": "0" * 40, "passed": 1, "failed": int(exit != 0), "skipped": 0, "command": "x",
-                 "stdoutTail": ""}
+        value = {"exitCode": exit, "resultSha": plain_git(self.path(task), "rev-parse", "HEAD"), "passed": 1, "failed": int(exit != 0),
+                 "skipped": 0, "command": "x", "stdoutTail": ""}
         write(self.path(task) / ".kata" / "RESULT.json", json.dumps(value))
         given = Namespace(level="task", task=task, result=str(self.path(task) / ".kata" / "RESULT.json"), fingerprint=None)
         return self.do(krun_checks.op_record_check, given)
@@ -342,6 +342,28 @@ def test_a3_3_an_ignored_folder_is_looked_into(tmp_path):
     assert kit.task_commit("lib/dist/one.js", "lib/dist/two.js").data["files"] == ["lib/dist/one.js", "lib/dist/two.js"]
 
 
+def test_a3_3_an_ignored_file_that_the_check_itself_leaves_is_named_and_does_not_block(tmp_path):
+    """Many tools leave one, for example .coverage or *.tsbuildinfo. Removing it would not help: the check makes it again."""
+    kit = Kit(tmp_path, tasks={"T1": {**T1, "verify": [{"command": "echo x > src/state.local"}]}})
+    write(kit.path() / "a.txt", "better\n")
+    write(kit.path() / "src" / "one.py", "x = 1\n")
+    done = kit.task_commit("a.txt", "src/one.py")
+    assert done.data["files"] == ["a.txt", "src/one.py"] and any("src/state.local" in note for note in done.notes)
+    write(kit.path() / "src" / "state.local", "x\n")
+
+
+def test_a3_1_a_file_or_link_that_becomes_a_folder_is_committed(tmp_path):
+    kit = Kit(tmp_path)
+    (kit.path() / "lib" / "Name.txt").unlink()
+    write(kit.path() / "lib" / "Name.txt" / "one.py", "x = 1\n")
+    write(kit.path() / "lib" / "Name.txt" / "two.local", "2\n")
+    refused(kit, "bad-path", lambda: kit.task_commit("lib"))
+    refused(kit, "ignored-file", lambda: kit.task_commit("lib/Name.txt", "lib/Name.txt/one.py"), "lib/Name.txt/two.local")
+    (kit.path() / "lib" / "Name.txt" / "two.local").unlink()
+    done = kit.task_commit("lib/Name.txt", "lib/Name.txt/one.py")
+    assert plain_git(kit.repo, "ls-tree", "-r", "--name-only", done.data["commit"], "lib/") == "lib/Name.txt/one.py"
+
+
 def test_a3_3_without_declared_build_outputs_an_ignored_build_folder_is_refused(tmp_path):
     kit = Kit(tmp_path, tasks={"T1": ["a.txt", "src/"]}, config={"mode": "essential", "rebuildable": [".cache"]})
     write(kit.path() / "a.txt", "better\n")
@@ -436,10 +458,6 @@ def test_a3_6_a_file_that_the_check_leaves_behind_is_refused(tmp_path):
     write(kit.path() / "a.txt", "better\n")
     kit.watch = lambda argv: write(kit.path() / "left.txt", "from the check\n")
     refused(kit, "foreign-file", lambda: kit.task_commit("a.txt"), "left.txt")
-    kit = Kit(tmp_path / "ignored")
-    write(kit.path() / "a.txt", "better\n")
-    kit.watch = lambda argv: write(kit.path() / "src" / "left.local", "from the check\n")
-    refused(kit, "ignored-file", lambda: kit.task_commit("a.txt"), "src/left.local")
 
 
 def test_a3_6_an_ignored_listed_file_that_changes_during_the_check_counts_too(tmp_path):
@@ -750,6 +768,22 @@ def test_a_failing_hook_is_asked_about_and_can_be_skipped_for_this_commit(tmp_pa
     assert done.exit == 0 and any("pre-commit" in note for note in done.notes)
 
 
+def test_l27_a_failing_hook_can_be_skipped_for_one_commit_of_the_conductor(tmp_path):
+    kit = Kit(tmp_path, hooks={"pre-commit": "echo no good; exit 1"})
+    write(kit.integration / HANDOFF, "next\n")
+    found = refused(kit, "hook-not-passed", lambda: kit.commit("closeout", HANDOFF), "pre-commit", error=Question)
+    [option] = found.options[1:]
+    scope = "commit:" + option.rpartition(" of ")[2]
+    assert option.startswith("skip pre-commit for this one commit of closeout#") and f"--scope {scope}" in found.text
+    refused(kit, "bad-scope", lambda: waive(kit, "commit:closeout#99"))
+    waive(kit, scope)
+    done = kit.commit("closeout", HANDOFF)
+    [choice] = kit.record["choices"]
+    assert done.exit == 0 and choice["commits"] == [done.data["commit"]]
+    write(kit.integration / HANDOFF, "and more\n")
+    refused(kit, "hook-not-passed", lambda: kit.commit("closeout", HANDOFF), "pre-commit", error=Question)  # it held for one commit
+
+
 def test_a3_17_a_commit_without_a_waived_hook_is_listed_in_the_record(tmp_path):
     kit = Kit(tmp_path, hooks={"pre-commit": "exit 1", "commit-msg": "true"}, start={"T1": None, "T2": None})
     waive(kit, "run")
@@ -1057,6 +1091,23 @@ def test_b_m8_every_session_of_the_run_and_other_spellings_count(tmp_path):
         refused(kit, "private-content", lambda: kit.commit("closeout", CLOSEOUT), f"{CLOSEOUT}:1")
     (kit.integration / CLOSEOUT).write_bytes(str(kit.repo).encode("utf-16"))
     refused(kit, "not-text", lambda: kit.commit("closeout", CLOSEOUT), CLOSEOUT)
+
+
+def test_b_m8_a_short_home_folder_is_no_part_of_a_name(tmp_path):
+    """In a container the home folder is often /root or /app."""
+    kit = Kit(tmp_path)
+    kit.deps = kit.with_deps(home=Path("/app"))
+    for line in ("see /app/notes.txt", "HOME=/app", "`/app`", "file:///app/x", "C:/app is not it, but /app is"):
+        write(kit.integration / CLOSEOUT, f"{line}\n")
+        refused(kit, "private-content", lambda: kit.commit("closeout", CLOSEOUT), f"{CLOSEOUT}:1")
+    write(kit.integration / CLOSEOUT, "src/app/page.tsx, ./app/x, /application and /app-server\n")
+    assert kit.commit("closeout", CLOSEOUT).exit == 0
+
+
+def test_b_m8_a_longer_path_counts_wherever_it_stands(tmp_path):
+    kit = Kit(tmp_path)
+    write(kit.integration / CLOSEOUT, f"/System/Volumes/Data{kit.repo}/a.txt\n")
+    refused(kit, "private-content", lambda: kit.commit("closeout", CLOSEOUT), f"{CLOSEOUT}:1")
 
 
 LEDGER = ".planning/telemetry-ledger.md"

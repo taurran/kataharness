@@ -229,20 +229,20 @@ class _Checkout(NamedTuple):
     index: str              # digest of every index entry with its flags, not of the index file, which a mere look rewrites
     tracked: list[str]
     submodules: list[str]
-    unwatched: list[str]    # marked "assume unchanged", so that Git would not report a change
+    unwatched: dict[str, str]  # marked "assume unchanged" or "skip worktree" (tag S or s), so that Git would not report a change
     others: list[str]
     nested: list[str]       # untracked repositories
 
 
 def _checkout(repo: Path, worktree: Path | None, extra: Iterable[str]) -> _Checkout:
     lines = _names(krun_git.git(repo, "ls-files", "--stage", "-v", "-z", worktree=worktree).out)
-    tracked, submodules, unwatched = set(), set(), []
+    tracked, submodules, unwatched = set(), set(), {}
     for line in lines:
         facts, _, name = line.partition("\t")
         tag, mode = facts.split(" ")[:2]
         (submodules if mode == "160000" else tracked).add(name)
-        if tag.islower():
-            unwatched.append(name)
+        if tag.islower() or tag == "S":
+            unwatched[name] = tag
     untracked = _names(krun_git.git(repo, "ls-files", "--others", "--exclude-standard", "-z", worktree=worktree).out)
     kept = _without_rebuildable(worktree or repo, untracked, tracked | submodules, tuple(extra))
     return _Checkout(
@@ -328,6 +328,7 @@ def _look_at_main(repo: Path, commit: str, own: set[str], extra: Iterable[str]) 
     found = _checkout(repo, None, extra)
     repositories = [name for name in (*found.submodules, *found.nested) if str(repo / name) not in own and not _is_kata(name)]
     changed = set(_names(krun_git.git(repo, "diff", "--name-only", "-z", commit).out)) - {*found.submodules}
+    changed |= _overlooked(repo, commit, found.unwatched)
     listed = {name for name in (*changed, *found.others) if not _is_kata(name)}
     listed -= {name for name in _GENERATED if name not in found.tracked}
     folders = [name for name in repositories if _is_plain_folder(repo / name)]
@@ -355,6 +356,26 @@ def _look_at_main(repo: Path, commit: str, own: set[str], extra: Iterable[str]) 
             files[name] = DELETED
     lockfiles = sorted(name for name in {*found.tracked, *names} if _is_lockfile(name))
     return _Main(files, sorted(uncovered), listed, folders, lockfiles)
+
+
+def _overlooked(repo: Path, commit: str, marked: Mapping[str, str]) -> set[str]:
+    """Files that differ from ``commit`` although Git was told not to look. A missing one that is marked "skip worktree" does not."""
+    if not marked:
+        return set()
+    listing = _names(krun_git.git(repo, "ls-tree", "-r", "-z", commit).out)
+    known = {name: facts.split(" ")[2] for facts, _, name in (line.partition("\t") for line in listing)}
+    found = set()
+    for name, tag in marked.items():
+        path = repo / name
+        if not os.path.lexists(path):
+            now = known.get(name) if tag in "Ss" else None
+        elif path.is_symlink():
+            now = krun_git.git(repo, "hash-object", "--stdin", stdin=os.fsencode(os.readlink(path))).out.strip()
+        else:
+            now = krun_git.git(repo, "hash-object", "--", name, check=False).out.strip()  # empty for a folder or an unreadable file
+        if now != known.get(name):
+            found.add(name)
+    return found
 
 
 def _unreadable_folders(repo: Path, skip: set[str], rebuildable: Callable[[str], bool]) -> list[str]:
@@ -498,7 +519,8 @@ def _main_changes(run: Run, now: _Main) -> tuple[Changes, list[str]]:
         if name not in known["uncovered"]:
             changes[name] = (known["files"].get(name), UNREADABLE)
     notes = [f"{STEERING} changed. It is not an answer, an approval or a waiver."] if changes.pop(STEERING, None) else []
-    for name, copy in _documents(run).items():  # the run already works with this content
+    first = {run.record["earlierPlans"][0]["path"]: PLAN_INPUT} if run.record["earlierPlans"] else {}
+    for name, copy in {**_documents(run), **first}.items():  # the run already works with this content, or did in its first sprint
         if name in changes and _content(run.repo, name) == _content(run.dir / "inputs", copy):
             del changes[name]
     return changes, notes

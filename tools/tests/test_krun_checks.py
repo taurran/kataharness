@@ -372,6 +372,13 @@ class Kit:
         return self.do(krun_fingerprint.take, role)
 
     def verdict(self, fingerprint: int, evaluator: str = "PASS", *unverified: str) -> krun_env.OpResult:
+        """With every task built: the tests here are about the other reasons."""
+        def built(run: Run) -> None:
+            for task in krun_worktree._plan(run).tasks:
+                if krun_record.task_state(run, task) == "not-started":
+                    put_in_state(run, task, "merged-and-checked")
+            run.save()
+        self.do(built)
         return self.do(kc.op_verdict, Namespace(fingerprint=fingerprint, evaluator=evaluator, unverified=list(unverified) or None))
 
     def register(self, level: str, result: Path | str, task: str | None = None, fingerprint: int | None = None) -> krun_env.OpResult:
@@ -1080,6 +1087,13 @@ def test_b_b9_r_n9_one_failed_full_check_is_enough_also_when_a_later_one_passed(
 
 
 @posix
+def test_l24_a_planned_task_that_is_not_built_is_needs_work(ready):
+    store(ready)
+    ready.do(lambda run: (put_in_state(run, "T1", "merged-and-checked"), put_in_state(run, "T2", "parked"), run.save()))
+    done = ready.do(kc.op_verdict, Namespace(fingerprint=ready.number, evaluator="PASS", unverified=None))
+    assert (done.exit, done.data["verdict"]) == (1, "NEEDS_WORK") and done.data["reasons"] == ["planned, but not merged and checked: T2 (parked)"]
+
+
 def test_a_failed_partial_check_does_not_decide(ready):
     store(ready, partial=True, verdict="FAIL", reasons=["x"])
     store(ready)
@@ -1245,6 +1259,16 @@ def test_c_b2_a_proof_that_shows_nothing_fails_and_is_recorded(tmp_path):
 
 
 @posix
+def test_l21_a_proof_whose_test_fails_already_says_so(tmp_path):
+    """Then the test says nothing about the line, and often the paths of test_cmd are wrong. Nobody should strengthen a good test for that."""
+    kit = Kit(tmp_path)
+    done = kit.check("mutation", select=[specs(kit, {"test_cmd": "exit 1"}, {"test_cmd": "true"})])
+    first, second = kit.results[-1]["reasons"]
+    assert done.exit == 1 and "record 1" in first and "with the line in place" in first and "test_cmd" in first
+    assert second == "record 2 proves nothing: its test does not fail without the line"
+
+
+@posix
 def test_c_b2_without_records_no_older_file_stays(tmp_path):
     kit = Kit(tmp_path)
     write(kit.integration / ".kata" / "mutation.json", json.dumps({"records": [], "allNonVacuous": True}))
@@ -1355,9 +1379,9 @@ def test_c_b1_a_claude_run_reaches_pass_without_codex(tmp_path):
     plain_git(path, "commit", "-q", "-am", "work")
     kit.do(lambda run: run.record["tasks"]["T1"]["attempts"][-1].update(stop="reported"))
     with pytest.raises(BadMove):  # its worker still runs
-        kit.register("task", emitted(kit, path / ".kata"), task="T1")
+        kit.register("task", emitted(kit, path / ".kata", commit=plain_git(path, "rev-parse", "HEAD")), task="T1")
     kit.do(krun_record.move, "T1", "unverified")
-    done = kit.register("task", emitted(kit, path / ".kata"), task="T1")
+    done = kit.register("task", emitted(kit, path / ".kata", commit=plain_git(path, "rev-parse", "HEAD")), task="T1")
     attempt = kit.record["tasks"]["T1"]["attempts"][-1]
     assert done.exit == 0 and done.data["tasks"] == {"T1": "verified-uncommitted"} == {"T1": kit.state()}
     assert attempt["tree"] == plain_git(path, "rev-parse", "HEAD^{tree}") == kit.results[-1]["tree"] and attempt["result"] == kit.results[-1]["id"]

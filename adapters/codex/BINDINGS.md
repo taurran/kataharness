@@ -150,7 +150,7 @@ If the answer is `unconfirmed`, start no replacement, and tell the operator that
 | Changed contract | `krun commit --kind contract --file <file> --message "<message>"` |
 | Finding in merged work | `krun task-start --task <task> --repair "<reason>" --worker codex-native` |
 | Integration worktree was changed | `krun restore-integration`, with `--fingerprint <N>` after a void verdict |
-| Gate, in this order | commit your own notes with `krun commit --kind closeout`; `krun integration-check`; `krun check --level mutation --select <file>`; `krun fingerprint --role evaluator`; start the evaluator; `krun check --level evaluation --fingerprint <N>`; `krun verdict --fingerprint <N> --evaluator PASS`, or `NEEDS_WORK`, with `--unverified <criterion>` for each criterion that nobody saw |
+| Gate, in this order | commit your own notes with `krun commit --kind closeout`; `krun integration-check`; `krun check --level mutation --select <file>`; `krun fingerprint --role evaluator`; `krun check --level evaluation --fingerprint <N>`; start the evaluator, with `<N>` and the number of that result in its brief; `krun verdict --fingerprint <N> --evaluator PASS`, or `NEEDS_WORK`, with `--unverified <criterion>` for each criterion that nobody saw |
 | File for the next run | `krun save --name RESULT.json --from <file>` |
 | Benchmark copy | `krun register-copy --purpose benchmark --path <folder>` |
 | End | `krun commit --kind closeout --file <file> --message "<message>"`, `krun sweep`, `krun close` |

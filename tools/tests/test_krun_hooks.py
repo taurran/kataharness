@@ -18,6 +18,7 @@ import krun_env
 import krun_git
 import krun_hooks
 import krun_plan
+import krun_pushblock
 import krun_record
 import krun_runkit as runkit
 import krun_sandbox
@@ -447,6 +448,19 @@ def test_l34_a_lost_push_block_does_not_stop_a_commit(project):
     assert project.changed() == []
     project.hook("pre-commit", "exit 1")
     assert project.changed() == [str(project.common / "hooks" / "pre-commit")]
+
+
+def test_l34_the_push_block_of_another_run_does_not_stop_a_commit(project):
+    """Two runs on Claude Code can overlap. The other one's block appears and goes while this one works."""
+    project.hook("pre-commit", "exit 0")
+    project.save()
+    kept = krun_pushblock.install(project.run.repo, "20260102-other-1a2b")
+    assert project.changed() == []
+    shutil.rmtree(project.run.dir / "hooks")  # a run that starts while the other one is open
+    project.save()
+    assert krun_pushblock.remove(project.run.repo, kept) == "removed" and project.changed() == []
+    block = project.hook("pre-push", "exit 1")
+    assert project.changed() == [str(block)]
 
 
 def test_a3_16_plan_conflicts_names_helpers_not_entry_files(husky_project):

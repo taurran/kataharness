@@ -317,7 +317,7 @@ def _next_step(record: Mapping, git: GitState, task: str, entry: Mapping, mine: 
     if state == "committed":
         if moved:
             return f"Show the operator what is wrong: {moved}. Kata does not merge it."
-        if check == "pending" or (check == "failed" and not (last["repair"] or {}).get("whileFailed")):
+        if check == "pending" or (check == "failed" and not (last["repair"] or {}).get("whileFailed") and not kw.is_built_again(entry)):
             return f"It waits until the integration check has passed. {_integration_step(record)}"
         return f"Run `krun integrate --task {task}`."
     if state == "merged-check-pending":
@@ -332,12 +332,15 @@ def _start(record: Mapping, git: GitState, task: str, command: str) -> str:
     """The step for a new attempt that is no repair, or what it waits for."""
     if not record["startingCheck"]["done"] or not record["plan"]["commit"]:
         return "It waits until the start of the run is finished."
-    if record["integration"]["check"] == "failed":
+    again = task in record["tasks"] and kw.is_built_again(record["tasks"][task])
+    failed = record["integration"]["check"] == "failed"
+    if failed and not again:
         return f"It waits, because the integration check failed. {_integration_step(record)}"
     if git.plan and task not in git.plan.tasks:
         return "Nothing. The plan no longer has this task."
     states = {other: record["tasks"].get(other, {}).get("state", "not-started") for other in (git.plan.depends_on[task] if git.plan else ())}
-    waiting = [f"{other} ({state})" for other, state in states.items() if state != "merged-and-checked"]
+    enough = ("merged-and-checked", "merged-check-failed") if failed else ("merged-and-checked",)
+    waiting = [f"{other} ({state})" for other, state in states.items() if state not in enough]
     if waiting:
         return f"It waits until these are merged and checked: {', '.join(waiting)}."
     return f"Run {command}."
@@ -424,7 +427,7 @@ def _after_the_last_task(judged: Mapping | None) -> str:
     done, result = "Every task is merged and checked", judged and judged["verdict"]
     if result == "NEEDS_WORK":
         return (f"{done}, but the last evaluation ended with NEEDS_WORK: {'; '.join(judged['reasons'])}. Repair it with "
-                "`krun task-start --task <task> --repair \"<reason>\"`, then evaluate again.")
+                "`krun task-start --task <task> --repair \"<reason>\"`, then evaluate again. If the operator has settled it with a choice, only evaluate again.")
     rest = ("the closeout commit, `krun sweep` and `krun close`. In a sprint series the next sprint takes the place of `krun close`: "
             "`krun start-checks --plan <its plan in the integration worktree>`.")
     if result == "UNVERIFIED":
