@@ -146,7 +146,7 @@ If the answer is `unconfirmed`, start no replacement, and tell the operator that
 | Check the start | `krun start-checks --plan <plan>`, with `--scan "<command>"` if the project has a security scan. Repeat it after each answer until it exits 0. |
 | Freeze | `krun commit --kind freeze --file <file> --message "<message>"`, with `--from-main <file>` for a document that is still in `<main>` |
 | Each task | section 5 |
-| New packages | Ask first. Then `krun install-packages --task <task> --approved "<the operator's own words>"`. |
+| New packages | `krun install-packages --task <task>` installs nothing yet; it exits 3 and shows what it would install. Ask the operator. Only after a yes `krun install-packages --task <task> --approved "<the operator's own words>"`. |
 | Changed contract | `krun commit --kind contract --file <file> --message "<message>"` |
 | Finding in merged work | `krun task-start --task <task> --repair "<reason>" --worker codex-native` |
 | Integration worktree was changed | `krun restore-integration`, with `--fingerprint <N>` after a void verdict |

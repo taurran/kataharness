@@ -95,7 +95,7 @@ HOLD = "with k.open_run(args[0], args[1], args[2], write=True, op='sweep', deps=
 #: The shape of record.json, copied from DESIGN L5.
 SHAPE = {
     "schema", "runId", "host", "surface", "codexVersion", "codexBuilds", "sessions", "attended", "approval", "start", "refsAtStart",
-    "main", "integration", "plan", "programDirs", "basePythons", "beginAnswers", "pushBlock", "hooksAtStart", "sandbox",
+    "main", "integration", "plan", "nextPlan", "earlierPlans", "programDirs", "basePythons", "beginAnswers", "pushBlock", "hooksAtStart", "sandbox",
     "startingCheck", "choices", "questions", "tasks", "items", "packages",
 }
 

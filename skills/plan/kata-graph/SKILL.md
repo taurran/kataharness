@@ -6,7 +6,7 @@ description: >-
   pluggable backend (grep-reduced / tree-sitter floor / Graphify-MCP oracle). Invoke at grill Phase 0 for
   version-up or any existing-repo run.
 license: Apache-2.0
-version: 0.1.0
+version: 0.2.0
 category: plan
 status: beta
 agnostic: true
@@ -74,12 +74,23 @@ graph persists across runs, so a version-up loop pays the full build cost once a
 
 `tools/graph_gen.py` is the **canonical tree-sitter-floor producer** of `kata.graph.json` (Phase 0, F2).
 
-It walks a repo for `*.py` files using tree-sitter (no `exec`/`eval` — AST-only), emits `file` and `symbol`
-nodes (with `symKind ∈ function|class|method`), resolves `def` + `import` edges (best-effort), and computes
+It walks a repo for Python (`*.py`) and TypeScript (`*.ts`, `*.tsx`, `*.mts`, `*.cts`) files using tree-sitter (no
+`exec`/`eval` — AST-only), emits `file` and `symbol` nodes (with `symKind ∈ function|class|method`, and for TypeScript also
+`interface|type|enum`), resolves `def` + `import` edges (best-effort), and computes
 a uniform PageRank `rank` on every build.  Content-hash incremental: pass `prev=<loaded graph>` to reuse
 unchanged files.
 
-**CLI:** `uv run python graph_gen.py --root <repo-root> --out kata.graph.json [--prev <existing-graph>]`
+**CLI:** run it with the Python of Kata's own tools environment, which has the parsers. The Python of the project, or the one on
+`PATH`, may lack them. From the root of the harness:
+
+`tools/.venv/bin/python -B tools/graph_gen.py --root <repo-root> --out <repo-root>/kata.graph.json [--prev <existing-graph>]`
+
+On Codex the environment is the one of the installed copy: `"<set>/venv/bin/python" -B "<set>/tools/graph_gen.py"` with the same
+options (`adapters/codex/BINDINGS.md`). It stops with exit 1 when the TypeScript parser is missing; it never leaves those files out silently.
+
+**What the map lacks** is written in `meta`, each field only when it is not empty: `unmappedFiles` (source files in other
+languages, counted by extension; JavaScript is one of them), `unparsedFiles` (files with syntax that the parser rejects) and `unresolvedImports` (imports whose alias leads to
+no file). `protocol/graph.md` defines them. Tell the reader of the map about them: such a file is not unused, the map just does not know it.
 
 **API:** `from graph_gen import build_graph; g = build_graph(root, files=None, prev=None) -> dict`
 

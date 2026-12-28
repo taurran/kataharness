@@ -205,6 +205,8 @@ def _empty_record(repo: Path, run_id: str, host: str) -> dict:
         "main": {"path": str(repo), "branch": None, "commit": None, "files": {}, "uncovered": []},
         "integration": {"branch": f"kata/{run_id}/integration", "path": None, "commit": None, "check": "none", "checkResult": None},
         "plan": {"path": None, "commit": None, "sha256": None},
+        "nextPlan": None,
+        "earlierPlans": [],
         "programDirs": [],
         "basePythons": {},
         "beginAnswers": {},
@@ -358,10 +360,14 @@ def config(run: Run) -> dict:
 
 def saved_plan(run: Run) -> Plan:
     """The plan that ``start-checks`` saved in ``<run>/inputs/``. ``record["plan"]["sha256"]`` is its hash.
+    From the second sprint on it is read from its commit instead, together with the earlier plans.
 
     For the limits on choices. Tasks and checks read the plan from its commit with ``krun_plan.load_plan``.
     """
     known = run.record["plan"]
+    if earlier := run.record["earlierPlans"]:
+        *before, current = krun_plan.load_all(run.repo, [*earlier, known], codex_builds=run.record["codexBuilds"])
+        return krun_plan.join(before, current)
     try:
         text = krun_env.read_in(run.dir / "inputs", PLAN_INPUT).decode("utf-8", "surrogateescape")
     except FileNotFoundError:
@@ -733,10 +739,22 @@ def results(run: Run) -> list[dict]:
     return [_read_json(path) for path in _numbered(run.dir / "results", ".json").values()]
 
 
+def _fingerprints(run: Run) -> list[dict]:
+    return [_read_json(path) for path in _numbered(run.dir / "fingerprints", ".json").values()]
+
+
 def open_fingerprints(run: Run) -> list[dict]:
     """Every fingerprint (shape of L18) whose ``state`` is ``open``, oldest first."""
-    found = [_read_json(path) for path in _numbered(run.dir / "fingerprints", ".json").values()]
-    return [fingerprint for fingerprint in found if fingerprint["state"] == "open"]
+    return [fingerprint for fingerprint in _fingerprints(run) if fingerprint["state"] == "open"]
+
+
+def last_verdict(run: Run) -> dict | None:
+    """What ``verdict`` said last: ``verdict``, ``reasons``, ``tested`` (the commit), ``unverified``, ``notRun`` and ``skippedTests``.
+
+    It is kept with the evaluator's fingerprint. None when the newest one has no verdict, for example because it is still open.
+    """
+    last = [fingerprint for fingerprint in _fingerprints(run) if fingerprint["role"] == "evaluator"][-1:]
+    return last[0].get("verdict") if last else None
 
 
 # --------------------------------------------------------------------------- #

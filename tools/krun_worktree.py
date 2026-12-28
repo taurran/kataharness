@@ -118,11 +118,18 @@ def _integration(run: Run) -> tuple[Path, str]:
     return Path(known["path"]), known["commit"]
 
 
-def _plan(run: Run) -> Plan:
+def _plans(run: Run) -> list[Plan]:
+    """The plan of every sprint of the run, the current one last. A run without sprints has one."""
     known = run.record["plan"]
     if not known["commit"]:
         raise Refusal("plan-not-committed", "the frozen plan is not committed yet. Make the freeze commit first")
-    return krun_plan.load_plan(run.repo, known["commit"], known["path"], codex_builds=run.record["codexBuilds"])
+    return krun_plan.load_all(run.repo, [*run.record["earlierPlans"], known], codex_builds=run.record["codexBuilds"])
+
+
+def _plan(run: Run) -> Plan:
+    """The current plan, with the tasks of earlier sprints. Its path, commit and hash are the current plan's alone."""
+    *earlier, current = _plans(run)
+    return krun_plan.join(earlier, current) if earlier else current
 
 
 def _entry(run: Run, task: str) -> dict:
@@ -698,7 +705,8 @@ def op_task_start(run: Run, args: Namespace) -> OpResult:
         _new_attempt(run, task, folder.parent, commit, worker, repair)
     attempt = _entry(run, task)["attempts"][-1]
     finished = _remove_finished(run) if args.also_remove_finished else {"removed": [], "kept": []}
-    return OpResult({**_brief(plan, task, attempt), "mode": mode, "state": "running", "commit": None, "files": [], **finished})
+    own = next(one for one in _plans(run) if task in one.tasks)  # the plan of the task's own sprint
+    return OpResult({**_brief(own, task, attempt), "mode": mode, "state": "running", "commit": None, "files": [], **finished})
 
 
 def _mode(args: Namespace) -> str:

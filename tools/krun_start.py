@@ -26,6 +26,7 @@ import krun_hooks
 import krun_packages
 import krun_plan
 import krun_record
+import krun_resume
 import krun_sandbox
 import krun_worktree
 from krun_env import OpResult, Question, Refusal
@@ -49,15 +50,22 @@ _NOT_STARTED = (126, 127)
 def op_start_checks(run: Run, args: Namespace) -> OpResult:
     """``--plan F [--scan "<command>"]``. The conductor repeats it after each answer until it exits 0.
 
-    ``F`` is relative to ``<main>``, or an absolute path in it with links resolved. ``data`` has ``plan``, ``startingCheck`` and ``hooks``
+    ``F`` is relative to ``<main>``, or an absolute path in it with links resolved. After a sprint that has passed, ``F`` is the plan of the
+    next sprint, in the integration worktree (L6). Tests and scan do not run again then: the evaluation has just tested that state. ``data`` has ``plan``, ``startingCheck`` and ``hooks``
     (states by name). Notes that belong to a question or a refusal are at the end of its text.
     """
-    _refuse_wrong_time(run)
-    plan, data = _read_plan(run, args.plan)
-    _refuse_unusable(run, plan)
+    _refuse_open_question(run)
     notes: list[str] = []
+    later = bool(run.record["plan"]["commit"])
+    if later:
+        _refuse_unfinished(run, notes)
+    plan, data = _read_plan(run, args.plan, krun_worktree._integration(run)[0] if later else run.repo)
+    _refuse_unusable(run, plan)
     try:
-        _start(run, plan, data, args.scan, notes)
+        if later:
+            _start_sprint(run, plan, args.scan, notes)
+        else:
+            _start(run, plan, data, args.scan, notes)
     except Question as question:
         raise Question(question.code, _with(question.text, notes), question.options, question.items) from question
     except Refusal as refusal:
@@ -88,6 +96,29 @@ def _start(run: Run, plan: Plan, data: bytes, scan: str | None, notes: list[str]
     run.save()
 
 
+def _start_sprint(run: Run, plan: Plan, scan: str | None, notes: list[str]) -> None:
+    """Check the plan of the next sprint. The current plan holds until the freeze commit that brings this one."""
+    known = run.record["plan"]
+    if (plan.path, plan.sha256) == (known["path"], known["sha256"]):
+        raise Refusal("already-frozen", f"{plan.path} is the plan that the run has already", (plan.path,))
+    used = {task.casefold() for task in (*krun_worktree._plan(run).tasks, *run.record["tasks"])}  # a branch is named after the task
+    if again := [task for task in plan.tasks if task.casefold() in used]:
+        raise Refusal("task-used", f"an earlier sprint of this run has tasks with these ids: {', '.join(again)}. Give them new ones", again)
+    if any(plan.fixes_tests.values()):
+        notes.append("fixes_tests has no effect in a later sprint: every test that is not skipped passed in the last evaluation.")
+    if scan:
+        notes.append("The security scan belongs to the start of the run and was not repeated.")
+    run.record["nextPlan"] = {"path": plan.path, "sha256": plan.sha256, "done": False}
+    run.save()
+    if run.record["codexBuilds"]:
+        _raise(run, _check_commits(run, plan, notes))
+    run.record["nextPlan"]["done"] = True
+    commit = run.record["integration"]["commit"]
+    if krun_resume.plan_hash(run, commit, plan.path) == plan.sha256:  # it was committed as a document before
+        krun_resume.follow_freeze(run, commit, commit)
+    run.save()
+
+
 def _raise(run: Run, found: Question | Refusal | None) -> None:
     """Stop with what one part found. Its facts are in the record before the operator hears of it."""
     if found is None:
@@ -102,23 +133,47 @@ def _raise(run: Run, found: Question | Refusal | None) -> None:
 # --------------------------------------------------------------------------- #
 
 
-def _refuse_wrong_time(run: Run) -> None:
-    """The start ends with the freeze commit. Until then, an open question means that something is not decided yet."""
-    if run.record["plan"]["commit"]:
-        raise Refusal("already-frozen", "the plan is committed, so the start of this run is over. A later change of the plan is a contract commit")
+def _refuse_open_question(run: Run) -> None:
+    """An open question means that something is not decided yet."""
     waiting = [str(question["id"]) for question in run.record["questions"] if question["scope"] == "run" and question["answer"] is None]
     if waiting:
         raise Refusal("question-open", f"the operator has not answered question {', '.join(waiting)}. Record the answer first", waiting)
 
 
-def _read_plan(run: Run, given: str) -> tuple[Plan, bytes]:
-    """The frozen plan in ``<main>``. It is not committed yet, and its hash ties the freeze commit to it."""
-    place = Path(os.path.normpath(run.repo / given))
-    if not place.is_relative_to(run.repo) or place == run.repo:
-        raise Refusal("outside-project", f"{given} does not lie in the main checkout", (given,))
-    path = place.relative_to(run.repo).as_posix()
+def _refuse_unfinished(run: Run, notes: list[str]) -> None:
+    """After the freeze commit only the next sprint starts here, from a sprint that is built, checked and judged (L6, L24)."""
+    said = krun_record.last_verdict(run) or {}
+    why, items = "", []
+    if said.get("verdict") not in ("PASS", "UNVERIFIED"):
+        why = f"the last evaluation ended with {said['verdict']}" if said else "it has no finished evaluation"
+    elif items := [task for task in krun_worktree._plan(run).tasks if krun_record.task_state(run, task) != "merged-and-checked"]:
+        why = f"these tasks are not merged and checked: {', '.join(items)}"
+    elif items := _work_since(run, said["tested"]):
+        why = f"these commits came after its evaluation: {', '.join(items)}"
+    if why:
+        raise Refusal("already-frozen", f"the plan is committed, and its work has not passed: {why}. Only a contract commit changes this plan. "
+                      "The plan of a next sprint comes after a sprint that has passed", items)
+    if said["verdict"] == "UNVERIFIED":
+        text = f"the last sprint ended UNVERIFIED, for {', '.join(said['unverified'])}"
+        if not run.record["attended"]:
+            raise Refusal("sprint-unverified", f"{text}. Nobody is there to decide, so the series stops here", said["unverified"])
+        notes.append(f"Attention: {text}. Go on only if the operator has decided that.")
+
+
+def _work_since(run: Run, tested: str) -> list[str]:
+    """The commits of the integration branch since the evaluated one that can hold more than documents."""
+    made = git(run.repo, "rev-list", "--first-parent", f"{tested}..{run.record['integration']['commit']}").out.split()
+    return [commit for commit in made if krun_resume._commit(run, commit).trailers.get("Kata-Kind") not in (["freeze"], ["closeout"])]
+
+
+def _read_plan(run: Run, given: str, root: Path) -> tuple[Plan, bytes]:
+    """The frozen plan in ``root``. It is not committed yet, and its hash ties the freeze commit to it."""
+    place = Path(os.path.normpath(root / given))
+    if not place.is_relative_to(root) or place == root:
+        raise Refusal("outside-project", f"{given} does not lie in {'the main checkout' if root == run.repo else root}", (given,))
+    path = place.relative_to(root).as_posix()
     try:
-        data = krun_env.read_in(run.repo, path)
+        data = krun_env.read_in(root, path)
     except OSError as error:
         raise Refusal("plan-missing", f"the plan {path} cannot be read: {error.strerror or error}", (path,)) from error
     text = data.decode("utf-8", "surrogateescape")

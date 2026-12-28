@@ -8,7 +8,7 @@ description: >-
   branch, commit, push, open or merge a pull request, tag a release, set up a new repository, or undo
   a change that already landed — even if the user only says "ship it", "merge it" or "push this".
 license: Apache-2.0
-version: 0.1.0
+version: 0.2.0
 category: coordinate
 status: beta
 agnostic: true
@@ -55,8 +55,8 @@ A human's earlier "yes" covers the PR it was given for, not the next one.
   Do not check out the default branch in a tree someone else is using — create a worktree
   ([[kata-worktree]]).
 - Name: `<type>/<short-topic>` in lowercase with hyphens — `feat/delta-gate`, `fix/knock-threshold`,
-  `chore/deps`, `docs/readme`. Phase work may use `phase-2/<topic>`. Kata task branches keep their
-  `task/<id>` names.
+  `chore/deps`, `docs/readme`. Phase work may use `phase-2/<topic>`. The branches of a
+  Kata run carry its run id: `kata/<run-id>/integration` and `kata/<run-id>/task/<task>`. `krun` makes and names them; do not rename them.
 - One branch, one purpose. Unrelated fixes found on the way get their own branch.
 
 ```bash
@@ -77,7 +77,7 @@ git worktree add ../<repo>-<topic> -b feat/<topic> origin/master
 
 ## 3. Push the branch
 
-- First push: `git push -u origin <branch>`.
+- First push: `git push -u origin <branch>`. While a Kata run is open, its push block may refuse this (section 10).
 - **Secret scan before the first push of a branch** — the run's scanner if configured, else at least a
   pattern search of the diff against `origin/<default>` for keys, tokens and private keys. Pushed
   secrets must be rotated, not just deleted.
@@ -167,6 +167,19 @@ plan), say so plainly and rely on the local guard below until it can.
 - **Any tool, git-native:** call `python <harness>/tools/git_guard.py pre-commit` from
   `.git/hooks/pre-commit` and `… pre-push` from `.git/hooks/pre-push`. Installing a git hook changes a
   repository's configuration, so the human approves it.
+
+### The push block of an open run
+
+With the operator's agreement, `krun begin` sets a `pre-push` hook for the length of the run. It refuses **every** push from this
+repository, also of branches that have nothing to do with the run, because a worker could otherwise publish unchecked work.
+
+- **A push is refused by it:** wait. `krun close` removes the block; in a sprint series that comes with the final sprint. If the operator needs
+  to push earlier, tell them what the block is and let them decide about the run.
+- **Never** use `--no-verify`, remove the hook or change `core.hooksPath` to get past it. Git would allow that: the block guards
+  against mistakes, it is not a lock.
+- **It is not always there.** Kata never replaces a `pre-push` hook that the project has, and sets none when `core.hooksPath` is
+  set or the operator said no. It then says that no block is active. Push nothing of the run before it is closed, with or without a block.
+- After `krun close`, push the branch and open the pull request as sections 3 and 4 say, each with the approval it needs.
 
 The guard is best-effort command parsing and fails open on its own errors; the platform ruleset is the
 hard layer. There is no agent override: when the default branch truly must be written directly, the
