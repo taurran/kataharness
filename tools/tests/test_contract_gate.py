@@ -806,3 +806,27 @@ def test_l42_an_owned_typescript_provider_is_guarded_end_to_end(tmp_path):
     forbidden = cg.expand_ownership_paths(["web/provider", "contracts/c1"], repo, ("contracts/c1",))
     dependents = cg.find_test_files(cg.expand_ownership_paths(["web/dep"], repo))
     assert ce.edge_honesty(dependents, forbidden, repo) == [{"file": "web/dep/bad.spec.ts", "imported": "web/provider/store.ts"}]
+
+
+def test_l42_an_alias_of_a_referenced_project_into_a_missing_contract_dangles(tmp_path):
+    _put(tmp_path, {
+        "tsconfig.json": '{"files": [], "references": [{"path": "./tsconfig.app.json"}, {"path": "./tsconfig.node.json"}]}',
+        "tsconfig.app.json": '{"compilerOptions": {"paths": {"@c/*": ["./contracts/*"]}}, "include": ["src"]}',
+        "tsconfig.node.json": '{"compilerOptions": {"paths": {"@c/*": ["./other/*"]}}, "include": ["scripts"]}',
+        "other/c2.ts": "", "contracts/c1/index.ts": "",
+        **dict.fromkeys(("src/a.ts", "scripts/a.ts", "tests/a.ts"), "import '@c/c2'; import '@c/c2'; import 'zod';"),
+    })
+    assert cg.dangling_contract_imports(["src/a.ts"], tmp_path)[0] == {"file": "src/a.ts", "import": "@c/c2"}
+    assert cg.dangling_contract_imports(["scripts/a.ts"], tmp_path) == []
+    # One project finds a file, the other a missing contract: reported.
+    assert cg.dangling_contract_imports(["tests/a.ts"], tmp_path)[0] == {"file": "tests/a.ts", "import": "@c/c2"}
+
+
+def test_l42_dangling_fails_when_a_configuration_is_missing(tmp_path):
+    _put(tmp_path, {
+        "tsconfig.json": '{"extends": "@org/config/tsconfig.json"}', "package.json": '{"dependencies": {"zod": "4"}}',
+        "contracts/c1/index.ts": "", "a.ts": "import '@c/c2'; import 'zod';", "b.ts": "import 'zod'; import './contracts/c1';",
+    })
+    with pytest.raises(ValueError, match="a.ts: '@c/c2'.*node_modules/@org/config/tsconfig.json"):
+        cg.dangling_contract_imports(["a.ts"], tmp_path)
+    assert cg.dangling_contract_imports(["b.ts"], tmp_path) == []

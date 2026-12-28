@@ -489,33 +489,26 @@ def _build_typescript(
     files: dict[str, bytes | None],
     hashes: dict[str, str],
     on_disk: set[str],
-    prev: dict,
+    known: dict[str, list[dict]],
 ) -> tuple[list[dict], list[dict], dict]:
     """Return (nodes, edges, meta fields) for the TypeScript files.
 
-    ``files`` maps each path to its content, or None when it cannot be read. A file whose hash is unchanged is
-    not parsed again: its symbols, and the names behind its edges, come from ``prev``. Its edges are resolved
-    again, because the files that they point to may have changed.
+    ``files`` maps each path to its content, or None when it cannot be read. ``known``: ``_previous_symbols``.
     """
     ts_parse.require()
     resolver = ts_graph.Resolver(on_disk | files.keys(), ts_graph.load_tsconfigs(root, files))
-    unparsed = {*resolver.malformed, *(rel for rel, data in files.items() if data is None)}
-    known = _previous_typescript(prev, hashes)
+    unparsed = {*resolver.malformed, *resolver.missing, *(rel for rel, data in files.items() if data is None)}
 
     symbols: dict[str, list[dict]] = {}
-    imports: dict[str, list[str]] = {}      # module names as written
-    reached: dict[str, list[str]] = {}      # files that a reused import edge pointed to
+    imports: dict[str, list[str]] = {}  # module names as written
     references: dict[str, list[str]] = {}
     for rel in sorted(hashes):
-        old = known.get(rel)
-        if old is not None and old["hash"] == hashes[rel]:
-            symbols[rel], imports[rel] = old["symbols"], old["unresolved"]
-            reached[rel], references[rel] = old["imports"], old["references"]
-            continue
         data = files[rel]
-        reached[rel] = []
         try:
-            symbols[rel] = _assign_collision_ids(ts_graph.extract_symbols(data, rel), rel)
+            if rel in known:
+                symbols[rel] = known[rel]
+            else:
+                symbols[rel] = _assign_collision_ids(ts_graph.extract_symbols(data, rel), rel)
             imports[rel] = ts_graph.imports(data, rel)
             references[rel] = ts_graph.references(data, rel)
         except ts_parse.ParseFailed:
@@ -552,14 +545,12 @@ def _build_typescript(
 
     unresolved: set[tuple[str, str]] = set()
     for rel in sorted(hashes):
-        found = list(reached[rel])
         for spec in imports[rel]:
-            target = resolver.resolve(spec, rel)
-            if target in hashes:
-                found.append(target)
-            elif resolver.is_unresolved_alias(spec, rel):
+            # More than one file when several tsconfig files apply and disagree.
+            found = [target for target in resolver.resolve_all(spec, rel) if target in hashes]
+            edges += [{"src": rel, "dst": target, "kind": "import", "weight": 1.0} for target in found]
+            if resolver.is_unresolved_alias(spec, rel) or resolver.is_unexplained(spec, rel):
                 unresolved.add((rel, spec))
-        edges += [{"src": rel, "dst": target, "kind": "import", "weight": 1.0} for target in found]
 
     for rel in sorted(hashes):
         own_names = {sym["name"] for sym in symbols[rel]}
@@ -575,33 +566,25 @@ def _build_typescript(
     }
 
 
-def _previous_typescript(prev: dict, present: dict[str, str]) -> dict[str, dict]:
-    """What an earlier graph knows about each TypeScript file.
+def _previous_symbols(prev: dict | None, hashes: dict[str, str]) -> dict[str, list[dict]]:
+    """The symbols that an earlier graph holds for each file whose content is unchanged.
 
-    Left out, and so parsed again: a file that could not be parsed, and one that imported a file which is gone.
+    Nothing else is reused. An edge depends on the other files too: a new file can give an old import a target, and
+    the graph does not say which imports had none. Left out: a file that could not be parsed, and a graph of another
+    backend.
     """
-    meta = prev.get("meta", {})
-    skip = set(meta.get("unparsedFiles", []))
-    known: dict[str, dict] = {}
-    symbols: dict[str, dict] = {}
-    for node in prev.get("nodes", []):
-        if node.get("kind") == "file" and node.get("lang") == "typescript":
-            known[node["path"]] = {"hash": node["hash"], "symbols": [], "imports": [], "references": [], "unresolved": []}
+    meta = (prev or {}).get("meta", {})
+    if prev is None or meta.get("backend") != "tree-sitter":
+        return {}
+    unparsed = set(meta.get("unparsedFiles", []))
+    known: dict[str, list[dict]] = {
+        node["path"]: [] for node in prev.get("nodes", [])
+        if node.get("kind") == "file" and node.get("hash") == hashes.get(node["path"]) and node["path"] not in unparsed
+    }
     for node in prev.get("nodes", []):
         if node.get("kind") == "symbol" and node["path"] in known:
-            known[node["path"]]["symbols"].append(node)
-            symbols[node["id"]] = node
-    for edge in prev.get("edges", []):
-        if edge["kind"] == "import" and edge["src"] in known:
-            known[edge["src"]]["imports"].append(edge["dst"])
-            if edge["dst"] not in present:
-                skip.add(edge["src"])
-        elif edge["kind"] == "ref" and edge["src"] in symbols and edge["dst"] in symbols:
-            known[symbols[edge["src"]]["path"]]["references"].append(symbols[edge["dst"]]["name"])
-    for entry in meta.get("unresolvedImports", []):
-        if entry["path"] in known:
-            known[entry["path"]]["unresolved"].append(entry["import"])
-    return {rel: old for rel, old in known.items() if rel not in skip}
+            known[node["path"]].append(node)
+    return known
 
 
 # ---------------------------------------------------------------------------
@@ -665,8 +648,8 @@ def build_graph(
     ----------
     root:  Repo root directory.
     files: Optional explicit list of source file paths to include, in place of the walk.
-    prev:  Previously-built graph dict. If provided, reuse nodes/edges for files whose
-           content hash is unchanged; re-parse only changed files.
+    prev:  Previously-built graph dict. If provided, the symbols of files whose content hash is
+           unchanged come from it. The result is the same as without it.
     generated_at: Optional ISO-8601 UTC stamp for ``meta.generatedAt`` (DET-14).
            Injectable clock (DETERMINISM-DOCTRINE law 7): a raw ``datetime.now()`` in
            the durable artifact makes an otherwise-unchanged graph diff-noisy on every
@@ -715,89 +698,22 @@ def build_graph(
 
     all_rel_paths = set(file_hash_map.keys())
 
-    # 3. Build prev lookup by file path
-    prev_file_nodes: dict[str, dict] = {}
-    prev_symbol_nodes: dict[str, dict] = {}
-    prev_edges_by_file: dict[str, list[dict]] = {}  # file path → edges involving it
-
-    if prev is not None:
-        for n in prev.get("nodes", []):
-            if n.get("kind") == "file":
-                prev_file_nodes[n["path"]] = n
-            elif n.get("kind") == "symbol":
-                prev_symbol_nodes[n["id"]] = n
-
-        for e in prev.get("edges", []):
-            # Group edges by src (which is a file or symbol id)
-            src = e.get("src", "")
-            # We'll group by the file path extracted from src
-            file_path = src.split("::")[0] if "::" in src else src
-            prev_edges_by_file.setdefault(file_path, []).append(e)
-
-    # 4. Parse files; reuse from prev when hash unchanged
+    # 3. Symbols, from prev where the content is unchanged
+    known = _previous_symbols(prev, file_hash_map)
     all_nodes: list[dict] = []
     all_edges: list[dict] = []
-
-    # Track which files are reused vs re-parsed
-    reused_file_paths: set[str] = set()
-    new_file_paths: set[str] = set()
-
-    for rel_path, data in file_bytes_map.items():
-        current_hash = file_hash_map[rel_path]
-        prev_node = prev_file_nodes.get(rel_path)
-
-        if prev_node is not None and prev_node.get("hash") == current_hash:
-            # Reuse this file's nodes and edges
-            reused_file_paths.add(rel_path)
+    symbols_by_file: dict[str, list[dict]] = {}
+    # Sorted order everywhere below: it must not depend on how files were found (DET-01).
+    paths = sorted(file_bytes_map)
+    for rel_path in paths:
+        if rel_path in known:
+            symbols_by_file[rel_path] = known[rel_path]
         else:
-            new_file_paths.add(rel_path)
+            raw_syms = _extract_symbols(file_bytes_map[rel_path], rel_path)
+            symbols_by_file[rel_path] = _assign_collision_ids(raw_syms, rel_path)
 
-    # Collect reused nodes/edges from prev for unchanged files
-    if prev is not None:
-        reused_symbol_ids: set[str] = set()
-        for n in prev.get("nodes", []):
-            kind = n.get("kind")
-            if kind == "file" and n["path"] in reused_file_paths:
-                all_nodes.append(n)
-            elif kind == "symbol" and n.get("path") in reused_file_paths:
-                all_nodes.append(n)
-                reused_symbol_ids.add(n["id"])
-
-        for e in prev.get("edges", []):
-            src = e.get("src", "")
-            dst = e.get("dst", "")
-            # Import edges: src is a file id (== path for file nodes)
-            edge_kind = e.get("kind")
-            if edge_kind == "import":
-                # Both endpoints must be reused files (or at least src)
-                if src in reused_file_paths and dst in reused_file_paths:
-                    all_edges.append(e)
-            elif edge_kind == "def":
-                # src is file id, dst is symbol id
-                if src in reused_file_paths:
-                    all_edges.append(e)
-            elif edge_kind in ("ref",):
-                # src and dst are symbol ids
-                src_file_path = src.split("::")[0] if "::" in src else src
-                if src_file_path in reused_file_paths:
-                    all_edges.append(e)
-
-    # 5. Parse new/changed files
-    # We need all symbol names across all files for ref resolution
-    # First pass: collect symbols for new files
-    new_file_symbols: dict[str, list[dict]] = {}  # rel_path → symbol dicts with ids
-
-    # Iterate sets in sorted order everywhere below — set iteration is
-    # PYTHONHASHSEED-dependent and must not drive node/edge order (DET-01).
-    for rel_path in sorted(new_file_paths):
-        data = file_bytes_map[rel_path]
-        raw_syms = _extract_symbols(data, rel_path)
-        syms_with_ids = _assign_collision_ids(raw_syms, rel_path)
-        new_file_symbols[rel_path] = syms_with_ids
-
-    # 6. Build nodes for new files
-    for rel_path in sorted(new_file_paths):
-        data = file_bytes_map[rel_path]
+    # 4. Nodes and def edges
+    for rel_path in paths:
         h = file_hash_map[rel_path]
 
         file_node: dict = {
@@ -810,8 +726,7 @@ def build_graph(
         }
         all_nodes.append(file_node)
 
-        syms_with_ids = new_file_symbols.get(rel_path, [])
-        for sym in syms_with_ids:
+        for sym in symbols_by_file[rel_path]:
             sym_node: dict = {
                 "id": sym["id"],
                 "kind": "symbol",
@@ -834,10 +749,9 @@ def build_graph(
                 "weight": 1.0,
             })
 
-    # 7. Build import edges for new files
-    # (import edges involving changed files; reused import edges already added above)
+    # 5. Import edges
     source_roots = _discover_source_roots(all_rel_paths)  # F2: src-layout, computed once
-    for rel_path in sorted(new_file_paths):
+    for rel_path in paths:
         data = file_bytes_map[rel_path]
         import_pairs = _extract_imports(data, rel_path, all_rel_paths, source_roots)
         for src_path, dst_path in import_pairs:
@@ -848,7 +762,7 @@ def build_graph(
                 "weight": 1.0,
             })
 
-    # 8. Ref edges (best-effort) for new files
+    # 6. Ref edges (best-effort)
     # Build global symbol_id_by_name map from all nodes
     symbol_id_by_name: dict[str, list[str]] = {}
     for n in all_nodes:
@@ -860,12 +774,9 @@ def build_graph(
     for _ids in symbol_id_by_name.values():
         _ids.sort()
 
-    for rel_path in sorted(new_file_paths):
+    for rel_path in paths:
         data = file_bytes_map[rel_path]
-        file_symbol_ids = {
-            n["id"] for n in all_nodes
-            if n["kind"] == "symbol" and n.get("path") == rel_path
-        }
+        file_symbol_ids = {sym["id"] for sym in symbols_by_file[rel_path]}
         ref_pairs = _extract_refs(data, rel_path, symbol_id_by_name, file_symbol_ids)
         for src_id, dst_id in ref_pairs:
             all_edges.append({
@@ -887,12 +798,12 @@ def build_graph(
                 ts_data[_rel(p)] = None
         ts_hashes = {rel: _bytes_hash(data) for rel, data in ts_data.items() if data is not None}
         ts_nodes, ts_edges, ts_meta = _build_typescript(
-            root, ts_data, ts_hashes, {_rel(p) for p in on_disk}, prev or {}
+            root, ts_data, ts_hashes, {_rel(p) for p in on_disk}, _previous_symbols(prev, ts_hashes)
         )
         all_edges += ts_edges
         file_hash_map |= ts_hashes
 
-    # 9. Deduplicate edges
+    # 7. Deduplicate edges
     seen_edges: set[tuple] = set()
     deduped_edges: list[dict] = []
     for e in all_edges:
@@ -902,7 +813,7 @@ def build_graph(
             deduped_edges.append(e)
     all_edges = deduped_edges
 
-    # 10. PageRank
+    # 8. PageRank
     node_ids = [n["id"] for n in all_nodes]
     ranks = _pagerank(node_ids, all_edges)
     # Each language is ranked on its own, so TypeScript files leave every Python rank as it was. A rank starts
@@ -914,7 +825,7 @@ def build_graph(
     for n in all_nodes:
         n["rank"] = ranks.get(n["id"], 0.0)
 
-    # 11. meta
+    # 9. meta
     meta = {
         "backend": "tree-sitter",
         "repoHash": _repo_hash(file_hash_map),

@@ -25,7 +25,9 @@ from pathlib import Path
 import tree_sitter_python as tsp
 from tree_sitter import Language, Parser
 
+import ts_graph
 import ts_surface
+from graph_gen import _all_files, _extract_imports  # the sole import scanner
 
 _PY_LANG = Language(tsp.language())
 _PARSER = Parser(_PY_LANG)
@@ -361,6 +363,35 @@ def surviving_stubs(
     return sorted(found)
 
 
+def script_imports(files: list[str], repo_root: str | Path) -> list[ts_surface.Import]:
+    """``ts_surface.script_imports`` for a gate: every meaning of an import, and no import with an unknown meaning.
+
+    When several tsconfig files may apply to a file and disagree, an import comes back once for each meaning.
+
+    RAISES ``ValueError`` when an import may be an alias of a tsconfig that cannot be read (a missing ``extends``
+    or ``references`` target), as for a malformed tsconfig: it could point to the provider or to a contract. A
+    package that a ``package.json`` declares, or that belongs to Node.js, is never the reason.
+    """
+    root = Path(repo_root)
+    found = ts_surface.script_imports(files, root)
+    if not found:
+        return []
+    resolver = ts_graph.Resolver(
+        (path.relative_to(root).as_posix() for path in _all_files(root)), ts_graph.load_tsconfigs(root, files)
+    )
+    unknown = sorted({(i.file, i.spec) for i in found if resolver.is_unexplained(i.spec, i.file)})
+    if unknown:
+        unread = sorted({name for file, _spec in unknown for name in resolver.unread(file)})
+        raise ValueError(
+            f"{', '.join(f'{file}: {spec!r}' for file, spec in unknown)}: unknown import name, because it may come from "
+            f"{', '.join(unread)}, which cannot be read. Make that file available, or declare the package in package.json."
+        )
+    return [
+        i._replace(resolved=meaning.resolved, targets=meaning.targets)
+        for i in found for meaning in resolver.meanings(i.spec, i.file)
+    ]
+
+
 def edge_honesty(
     dependent_files: list[str],
     provider_paths: list[str],
@@ -372,30 +403,29 @@ def edge_honesty(
 
     Reuses ``graph_gen._extract_imports``/``_resolve_module`` for resolution
     (static ``import``/``from`` forms, including relative and submodule imports).
-    TypeScript and JavaScript files go through ``ts_surface.script_imports``, which
+    TypeScript and JavaScript files go through ``script_imports``, which
     follows relative names, folders, ``.js`` names and tsconfig aliases. A
     violation means the edge should be `depends_on`, not `builds_against` (dispatching
     it early is unsound). Residuals (DESIGN M1-L5, documented — review-backstopped):
     import-surface honesty ≠ semantic honesty — a dependent importing only the
     contract can still lean on provider internals the contract under-specifies; and
     DYNAMIC imports (``importlib.import_module``/``__import__``, and what
-    ``script_imports`` lists) are a mechanical bypass this scan cannot see (adval
+    ``ts_surface.script_imports`` lists) are a mechanical bypass this scan cannot see (adval
     P0-F9). ``provider_paths`` must be exact
     repo-relative FILE paths — a directory entry matches nothing (adval P0-F10);
     the P2 caller expands ``ownership:`` dirs to files before calling.
 
     Fail-closed (M1-L9): an unreadable/absent dependent file RAISES (`OSError`) — a
     file the gate cannot read cannot be certified honest, so it is never silently
-    deemed a non-violation. A TypeScript file that does not parse RAISES ``ValueError``.
+    deemed a non-violation. A TypeScript file that does not parse RAISES ``ValueError``,
+    and so does an import that a tsconfig which cannot be read may define.
     """
-    from graph_gen import _extract_imports  # reuse the sole import scanner
-
     root = Path(repo_root)
     all_rel = {p.relative_to(root).as_posix() for p in root.rglob("*.py")}
     forbidden = {p.replace("\\", "/") for p in provider_paths}
     dependents = [f.replace("\\", "/") for f in dependent_files]
     scripts = [f for f in dependents if ts_surface.reads_imports(f)]
-    found = {(i.file, i.resolved) for i in ts_surface.script_imports(scripts, root) if i.resolved in forbidden}
+    found = {(i.file, i.resolved) for i in script_imports(scripts, root) if i.resolved in forbidden}
     violations = [{"file": file, "imported": imported} for file, imported in found]
     for f_norm in dependents:
         if ts_surface.reads_imports(f_norm):
