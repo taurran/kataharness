@@ -22,9 +22,10 @@ What was seen on each surface is in [`adapters/codex/README.md`](../../adapters/
 **Not verified yet:**
 
 - **Windows and Linux.** On Windows Kata cannot confirm that a stopped Codex worker is gone, so a retry needs a new session, and a Codex that is
-  installed as `codex.cmd` is refused as a worker of Claude Code. On Linux `codex` may look for its sandbox helper on the project's `PATH`.
+  installed as `codex.cmd` is refused as a worker of Claude Code.
 - **Jest.** Its report was checked against samples only, not in a real Jest project.
 - **`ruff`** was not run on the machine where the adapter was built. It runs in CI.
+- **Package installs with a real download**, with npm or `uv`. The tests use stand-ins for both.
 - **The hooks.** They were not installed for the trials, and no Kata hook was seen to run in a Codex session. Kata does not depend on them.
 - **A large plan.** The trials had four small tasks. A long run, a large repository and a project with real dependencies were not tried.
 

@@ -341,11 +341,15 @@ be told apart (AM-46).
 - The app did not take `approvals_reviewer` from the project's `.codex/config.toml`. Kata refused the unattended run, as L35 says. After the operator chose "Approve for me" in the same chat, the same request was accepted.
 
 ## Live acceptance, finished (conductor)
-- All rows Live-1 to Live-7 were run on the surfaces the plan names, with Codex 0.180.0-alpha.5.1 on macOS. Each result was read from the run record and Git. The table is in `adapters/codex/README.md`. The app trials
+- All rows Live-1 to Live-7 were run on the surfaces the plan names, with Codex 0.180.0-alpha.5.1 on macOS. The results were read from the run record and Git; `adapters/codex/README.md` names what was
+  only seen on the screen. The table is in `adapters/codex/README.md`. The app trials
   after AM-87 found no further defect. A compaction of the conductor's own Claude Code session did (AM-88): both hooks looked only in the session's exact folder. The texts now say "verified on macOS in small trials"; `test_text_docs.py` refuses any wider claim.
 - Differences from the plan: the app session of Live-3 was ended by stopping it and opening a new chat, not by closing the window. In Live-2 Codex noticed the conflict with `README.md` itself, so a second trial forced the
   refusal. In the app, the refused commit of Live-4 was tried in a run of its own. For Live-7 the altered file was put back byte for byte and `verify-install` passed; it was not reinstalled.
-- A9.3 was not run as written, in `P1`: the `claude` command on this Mac is not signed in. In a Claude Code session of the desktop app, on this repository, the session-start message after a compaction named `.planning/HANDOFF.md`,
-  and `/kata-status` started.
+- Builds: the `codex exec` run and the CLI trials Live-1, 1b, 1c, 2, the session end of Live-3, and Live-4 used `48574b6`. The later CLI trials and the app trials used `52a71c3`, except the first app run, which was stopped at its
+  starting check and led to AM-86. No complete run has used AM-89.
+- A9.3 was not run as written, in `P1`: the `claude` command on this Mac is not signed in. In a Claude Code session of the desktop app, on this repository, the session-start hook told the session after a compaction to go to the
+  handoff while the session was in the top folder. In the subfolder `tools` it said that there is none (AM-88). The corrected hook was only run by hand. `/kata-status` handed over to `kata-board`; there was no board to show.
+- AM-89 came from the final evaluation, not from a trial. What `codex` looks up on Linux was not observed; the change makes it not matter. On Windows the `PATH` is passed on as before.
 - Known limit: the Git guard hook of Claude Code does not resolve shell variables in a path (`git -C "$dir" commit`), so it does not notice a commit to `main` that is written that way.
 - The base was looked up again after the trials (L45): `origin/master` is still `b09dd90`.

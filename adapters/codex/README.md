@@ -30,8 +30,12 @@ a `kata.config`. Kata does not depend on them: a run is resumed from its saved s
 
 ## What was observed
 
-With Codex 0.180.0-alpha.5.1 on macOS (arm64), December 2026, in disposable projects with a plan of four small tasks, mostly one trial each. Every result was read from
-the run's record and from Git, not from what the session said.
+With Codex 0.180.0-alpha.5.1 on macOS (arm64), December 2026, in disposable projects with a plan of four small tasks, mostly one trial each. The results were read from
+the run's record and from Git, not from what the session said. Some things leave no record there and were only seen on the screen: the list of the skills, the refusal of
+an altered copy, the name of the refused file, the compaction itself, an unclear reply with the question after it, and a refused approval.
+
+The trials used two builds, the first one for `codex exec` and part of the CLI trials. Afterwards the hooks for Claude Code were corrected, and how a check hands its `PATH` to the
+sandbox (AM-88, AM-89). No complete run has used that last change.
 
 | Observed in a Kata run that Codex conducted | `codex exec` | Interactive CLI | App |
 |---|---|---|---|
@@ -57,7 +61,7 @@ Good to know:
 
 - **Hooks:** no Kata hook was seen to run on any surface; they were not installed for the runs above. A project hook without granted trust did not run in `codex exec`, and nothing said so.
 - **An evaluator is not prevented from writing.** A read-only setting for a worker was not enforced in `codex exec`. Kata detects changes afterwards.
-- **Not tested on any surface:** a lost connection, a long run, a large repository, and hooks in a real session.
+- **Not tested on any surface:** a lost connection, a closed window, a long run, a large repository, and hooks in a real session.
 - **Not tested at all:** Windows and Linux. On Windows Kata cannot confirm that a stopped worker is gone, so a replacement needs a new session.
 - At most 3 workers at a time, all Codex, all on the session's model.
 - Kata cannot see what Codex approves for workers in automatic mode, and it cannot verify who typed an answer.

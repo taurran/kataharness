@@ -21,7 +21,7 @@ Verified on macOS in small trials: Codex conducted complete runs from start to c
   `~/.kata-install/` and links the skills into `~/.agents/skills`.
 - **Added:** TypeScript and JavaScript: test runners `vitest` and `jest` (`testRunners` in `kata.config`), code map, contracts and
   ownership checks. Kata itself stays Python.
-- **Added:** package installs during a run with npm and `uv` only, each one shown and approved first.
+- **Added:** package installs during a run with npm and `uv` only, each one shown and approved first. No install with a real download has been tried yet.
 - **Changed:** a finished run removes its worktrees and temporary copies, and names what it kept and why. It deletes no branch.
 - **Changed:** the closeout report is committed on the run's branch in `.planning/specs/<run-id>/`; the HTML is in the run record. Undo means
   leaving that branch unmerged; Kata no longer offers a hard reset.
