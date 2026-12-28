@@ -291,3 +291,17 @@ be told apart (AM-46).
   file is never used (B-B6), so an edit does not stop a commit.
 - Known limits: hooks and checks ran with the stand-in for the sandbox in these tests; signing with a real key and a file system that respects letter case were not tried.
 - Conductor correction: AM-63, test first, also for a killed one.
+
+## T20, the `krun` command
+- Start: `<set>/venv/bin/python -I -S -B <set>/tools/krun.py <operation> --repo <main> --run <run-id> ...`. `verify-install`, `preflight` and `begin` take no `--run`. `krun.operations()` gives
+  every operation with its options. Options cannot be shortened. A value that starts with `-` is written `--answer=-no`. Options for several values take them after one name, or repeat it.
+- Answer: one JSON line with `op, ok, exit, runId, data, refusal {code, message, items}, question {code, text, options, items}, notes`. Exit: 0 done, 1 done with a failure as result, 2 refused,
+  3 question, 4 Git cannot be written, 5 unexplained leftovers, 6 the installed copy or skills are altered or missing, 70 unexpected error.
+- `begin --host --slug --start-commit --approval automatic|on-the-spot (--attended | --unattended) --push-block yes|no [--goal-paused] [--codex-builds] [--add-ignore-line] [--worktree-root]
+  [--accept <code>=<answer>]...`. On Codex `--goal-paused` is required and `--worktree-root` refused. Codes: `copy-size`, `uncovered-folder`, `sandbox-mode`, `push-hook`.
+- **T22 to T24:** after a question of `begin` call it again with `--accept <code>="<the operator's words>"`; when the operator says stop, do not. Codex conducts with `commit` and `task-commit`;
+  Claude Code commits with Git and registers with `record-commit`. `test_codex_bindings.py` fails on an operation or option in a text that `krun` does not have.
+- Known limits: only macOS was run. In the tests with real processes `begin` ran only for Claude Code; for Codex they reach `preflight` and exit 6, and the live acceptance has to show `begin`. A program
+  that changes the installed copy between the comparison and the import is not noticed. The tests with a real copy need `uv` and its cache.
+- Where the host gives no session id, see T17.
+- Conductor correction: AM-67, first sentence.
