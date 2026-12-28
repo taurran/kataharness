@@ -323,11 +323,11 @@ The closeout's output shape — a **concise CLI/GUI summary** (persona voice, go
 with a link** to a **durable in-depth report**. The summary is glanceable; the report is keepable. _Avoid_: a wall
 of chat text; a single dense dump.
 
-**Closeout report** (`.kata/closeout.html` + `.kata/CLOSEOUT.md`):
-The durable in-depth artifact `kata-closeout` writes each run. `.kata/CLOSEOUT.md` is the **Markdown
-source-of-truth**; `.kata/closeout.html` is the **self-contained, on-brand HTML** (rendered by filling the
-template **in-context** — no new Python; `.html`/`.css` aren't code-bearing). Both are run artifacts in `.kata/`
-(gitignored). _Avoid_: committing the rendered artifacts; a server-rendered or external-asset report.
+**Closeout report** (`closeout.html` + `CLOSEOUT.md`):
+The durable in-depth artifact `kata-closeout` writes each run. `CLOSEOUT.md` is the **Markdown
+source-of-truth**, committed on the run's branch in `.planning/specs/<run-id>/`; `closeout.html` is the **self-contained, on-brand HTML** (rendered by filling the
+template **in-context** — no new Python; `.html`/`.css` aren't code-bearing). It stays in the run
+record. A segment without a run record keeps both in `.kata/` (gitignored). _Avoid_: committing the rendered HTML; a server-rendered or external-asset report.
 
 **Closeout report template** (`modules/closeout/resources/closeout-report.template.html`):
 The committed, **self-contained** (inline CSS + inline SVG, no external/CDN/font refs — opens offline) report

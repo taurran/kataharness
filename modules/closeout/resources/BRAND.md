@@ -46,7 +46,7 @@ logo — defined here, reusable elsewhere (favicon, docs, statusline glyph).
 
 Severity tiles break content into legible blocks. Each: rounded, `4px` left accent border, a small mono label.
 - `.tile--warning` (ochre) — risks / cautions. Risks render as one warning tile each (`Watch`).
-- `.tile--error` (rust) — critical errors / NEEDS_WORK, and the **backout** block (`Clean undo · L9 backout`).
+- `.tile--error` (rust) — critical errors / NEEDS_WORK, and the **undo** block (`Undo · leave the branch unmerged`).
 - `.tile--note` (blue) — informational asides.
 - `.tile--ok` (deep) — positive confirmations (e.g. "Goal hit").
 
