@@ -6,13 +6,14 @@
   PLACEHOLDER TOKEN CONTRACT
   --------------------------
   S2 (kata-report) fills content; S3 (kata-closeout) substitutes these tokens at run end.
-  Every token MUST be replaced before writing .kata/closeout.html — no token should remain.
+  Every token MUST be replaced before the report is saved to the run record — no token should remain.
+  Leave this comment out of the result.
 
   TOKEN LIST (in section order):
 
   {{RUN_TITLE}}        plain text — <title> + the report <h1> card header.
   {{VERDICT_BADGE}}    full <span> element: <span class="badge badge--{STATE}">{LABEL}</span>,
-                       STATE ∈ pass | partial | needs-work. e.g. <span class="badge badge--pass">GOAL HIT</span>
+                       STATE ∈ pass | partial | unverified | needs-work. e.g. <span class="badge badge--pass">PASS</span>
   {{GOAL}}             plain-language paragraph(s) (HTML allowed) — §1, restated goal from INTENT.md.
   {{CHANGED_BY_ASPECT}}  REPEATABLE block group — §2. One block per goal-aspect:
                          <div class="aspect-block">
@@ -24,8 +25,8 @@
                          <div class="tile tile--warning"><div class="tile-label">Watch</div><p>{risk}</p></div>
                        Use <div class="tile tile--error">…</div> for any CRITICAL error / NEEDS_WORK item.
   {{EVIDENCE}}         §5 — HTML list of links/paths (linked-not-dumped).
-  {{BACKOUT}}          §6 — plain-language L9 backout sentence + command. It is rendered INSIDE a fixed
-                       error tile by the template; provide just the sentence + <code>command</code>.
+  {{BACKOUT}}          §6 — one or two sentences: leave the named branch unmerged. Rendered INSIDE a fixed
+                       tile by the template; provide just the sentences + <code>branch name</code>.
   {{GATE_NUMBERS}}     footer "gate" slot — pytest + validator results.
   {{SHAS}}             footer "shas" slot — baseline → result SHA.
   {{TIMESTAMP}}        footer "generated" slot — ISO-8601 UTC.
@@ -100,6 +101,7 @@
     }
     .badge--pass { background: rgba(22,58,87,0.10); color: var(--deep); border: 1px solid rgba(22,58,87,0.4); }
     .badge--partial { background: rgba(181,137,75,0.16); color: var(--ochre-ink); border: 1px solid rgba(181,137,75,0.5); }
+    .badge--unverified { background: rgba(181,137,75,0.16); color: var(--ochre-ink); border: 1px solid rgba(181,137,75,0.5); }
     .badge--needs-work { background: rgba(166,83,43,0.13); color: var(--rust); border: 1px solid rgba(166,83,43,0.45); }
 
     /* ── Body & sections ────────────────────────────────────────────────── */
@@ -212,11 +214,11 @@
       <div class="section">
         <div class="section-heading">Your options</div>
         <p>
-          <strong>Keep it</strong> — commit, push, and merge (human-gated git actions, as usual).<br />
+          <strong>Keep it</strong> — push the branch and merge it through a pull request (only on your yes).<br />
           <strong>Iterate</strong> — run again or version-up to refine.
         </p>
         <div class="tile tile--error">
-          <div class="tile-label">Clean undo · L9 backout</div>
+          <div class="tile-label">Undo · leave the branch unmerged</div>
           {{BACKOUT}}
         </div>
       </div>

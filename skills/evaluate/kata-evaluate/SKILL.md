@@ -6,7 +6,7 @@ description: >-
   cannot rubber-stamp the builder's work. Checks acceptance criteria, the green gate, drift against LOCKED
   decisions, and scope.
 license: Apache-2.0
-version: 0.4.0
+version: 0.5.0
 category: evaluate
 status: beta
 agnostic: true
@@ -34,12 +34,56 @@ very different force and are stated separately so no reader mistakes the convent
 **PASS / NEEDS_WORK** with cited evidence. **Default-FAIL: nothing passes until evidence is read and proves
 it.** ([[LESSONS-LEARNED]] L5.)
 
+**On Codex nothing enforces the no-write half.** Kata measures before you start and compares when you are done, so a change is detected, not prevented.
+Change nothing in the project: no edit, no commit, no test run, no install. If you did change a file, say so and do not repair it. The
+conductor restores the files, and a new evaluator starts.
+
 ## Inputs
 The frozen DESIGN + PLAN (acceptance criteria + LOCKED decisions + the file-ownership partition), and the
 integration branch to grade. **On a grill-skip run, the priming prompt IS the frozen spec** (no grill ran, D71);
 also read `ASSUMPTIONS.md` if [[kata-defer]] produced one (the autonomous floor's assumption/ambiguity log).
 
+## On a run with a run record
+The conductor's brief names the run id, the integration worktree, the commit to grade and the number `<N>` of your fingerprint. `<run>` is the run record's
+folder, `<common>/kata/runs/<run-id>/` (`protocol/state.md`, *The run record*). If one of them is missing in the brief, ask for it. Do not guess.
+
+**Read the copies of the run, not the files in the operator's checkout:**
+
+| What | Where |
+|---|---|
+| The intent and the settings | `INTENT.md` and `kata.config` in `<run>/inputs/` |
+| The frozen plan | `git show <plan.commit>:<plan.path>`, with both values from `plan` in `<run>/record.json`. Not `<run>/inputs/PLAN.md`: that copy lacks a contract change made during the run |
+| The gate evidence | `<run>/evidence/<N>/`, a protected copy taken together with your fingerprint. The file names are those in the table of artifacts below |
+| Every check, with its output | `<run>/results/<n>.json` and `<run>/results/<n>.log` |
+| What the operator decided | `choices` in `<run>/record.json` |
+
+**Tests.** This decides how the tests of the rubric are run, also where an item says "run it yourself":
+- **On Codex:** Run no test yourself, and no build. The conductor runs `krun check --level evaluation --fingerprint <N>`, which tests the recorded commit in a new
+  worktree, and gives you the number of the result. Ask for a closer look at single tests with
+  `krun check --level evaluation --fingerprint <N> --select <file>`. Such a result is `partial` and does not count for the overall result.
+  One full check that failed is enough for NEEDS_WORK, also when a later one passes.
+- **On Claude Code:** run the green gate yourself as below. Its output goes to the integration worktree's `.kata/reports/`, never over `.kata/RESULT.json`.
+  The conductor registers it with
+  `krun record-check --level evaluation --result "<integration worktree>/.kata/reports/RESULT.json" --fingerprint <N>`.
+- The security scan is not part of `krun check`, and `startingCheck.scan` in the record is about the starting commit only. Item 2 below still needs a scan of the finished work.
+- If you need something that `krun check` does not run, such as a build, say so in your report. Do not mark it as seen.
+
+**How to read a result:**
+- `exitCode` in `RESULT.json` can be other than 0 although the check passed: a test that is expected to be fixed still failed, and everything else passed.
+  Look at `verdict` and `reasons` of the stored result. Its number is `integration.checkResult` in `record.json`; the runner is then listed once for each start.
+- `expectedToFix` names those tests with their state. At this evaluation each one must have passed. Any other state is NEEDS_WORK. Read every edit to the
+  file of such a test: `git log -p <start.commit>..<commit to grade> -- <test file>`. A test that was weakened, renamed, disabled or deleted is NEEDS_WORK.
+- `notRun` names the tests that the operator skipped (`choices`, kind `skip-test`). `tests` gives the state of every test. A test that the operator skipped is
+  "not run": it is neither a failure nor evidence. Any other skipped test counts as before (item 2).
+- `profile: null` means that Claude Code registered the result. Kata checked its numbers and its commit, not how it was made. A registered mutation result has
+  `commit: null`, so check yourself that the proof belongs to the commit you grade.
+- `withinFootprint` in `footprint.json` covers the plan's files and Kata's own commits. A file outside does not fail the check. You judge it in item 4.
+
 ## Rubric — score each PASS / NEEDS_WORK + a one-line reason with evidence
+An acceptance criterion can get a third mark, **`UNVERIFIED`**: nobody could see it in this run. Use it only when every test that covers it was skipped by
+the operator, or when it needs a surface or a platform that was not used. A criterion that you could check and that is not shown stays NEEDS_WORK. Mark per surface,
+for example "AC-4: CLI seen, app `UNVERIFIED`". One unverified surface makes the criterion unverified.
+
 1. **Acceptance criteria met + mutation proof present (code-bearing runs).** Every criterion in the PLAN's
    tasks and the DESIGN's phase-level acceptance is satisfied — checked against actual files/output, not the
    builder's say-so.  **For any run that introduces or changes executable logic:** `.kata/mutation.json`
@@ -52,7 +96,7 @@ also read `ASSUMPTIONS.md` if [[kata-defer]] produced one (the autonomous floor'
    exempt) — do not apply evaluator discretion to override it.  When the field is **absent** (older runs
    or a gate_emit that pre-dates MAJOR-3), fall back to the explicit-statement behavior above (backward-
    compatible).
-2. **Green gate.** Run it yourself: the project's full test command (count + 0 fail + 0 skip), a deterministic
+2. **Green gate.** Run it yourself: the project's full test command (count + 0 fail + 0 skip; on a run with a run record see *How to read a result* above), a deterministic
    build (identical size on re-run where claimed), and **the security scan** — **tool-agnostic** (whatever
    scanner the project/toolchain provides; never assume a specific vendor). **Delta gate:** you re-run only
    what changed since each check's last full pass ([[kata-orchestrate]] § Final gate); a **carried** result
@@ -235,10 +279,33 @@ rests on orchestrator compliance (an orchestrator that skipped the contract step
 Do not fail a genuinely non-contract run on the absence of this artifact.
 
 ## Output
-A scored line per rubric item, an overall **PASS / NEEDS_WORK**, and — for any NEEDS_WORK — concrete,
+A scored line per rubric item, an overall **PASS / NEEDS_WORK**, the list of unverified criteria (or "none unverified"), and — for any NEEDS_WORK — concrete,
 minimal remediation **targeted at the existing plan** (not a re-plan). Seed the orchestrator's fix loop.
 The output **must** include the consumed `baseline_sha` + `result_sha` and the `RESULT.json` field values
 used for rubric items 1–2 so the record is self-contained.
+
+**Unverified criteria.** Name each one, with its surface or its skipped tests. Kata cannot know which test covers what: if you leave one out, the run gets a
+clean result that it did not earn. Your PASS with such a list is not a pass of the run.
+
+**The conductor** then asks for the overall result, with one `--unverified` for each criterion on the list:
+`krun verdict --fingerprint <N> --evaluator PASS --unverified "<criterion>"`, or `krun verdict --fingerprint <N> --evaluator NEEDS_WORK`.
+
+### What `krun verdict` answers
+Only a clean pass gives exit 0. Exit 1 means one of the other three results. Exit 2 with `no-evaluation-check` means that the full evaluation check of this commit is
+missing: run it, then ask again. The fingerprint stays open until then. Kata keeps the result for the report: the field `verdict` in
+`<run>/fingerprints/<N>.json` holds `verdict`, `reasons`, `tested`, `unverified`, `notRun` and `skippedTests`.
+
+| Field | Meaning |
+|---|---|
+| `verdict` | In this order: `void` (a file changed while you worked, so nothing you said counts), `NEEDS_WORK`, `UNVERIFIED`, `PASS` |
+| `reasons` | Why it is not a pass |
+| `fingerprint`, `tested`, `checks` | The fingerprint, the commit, and the numbers of the full evaluation checks |
+| `unverified` | The criteria given with `--unverified` |
+| `notRun`, `skippedTests` | Tests that the operator skipped, and every test that was reported as skipped. In a run that Claude Code conducts `skippedTests` is empty, because its results name no tests: use `skipped` in `.kata/reports/RESULT.json` |
+| `changed`, `diff` | What changed since the fingerprint, by part, and where in `<run>/` the difference is. `main` and `kept` are only reported |
+| `then` | What follows a changed file: `again` (restore, then a new evaluator), `operator` (an input changed: ask), `stop` (the second time in a row: ask). `accept`: nothing changed that counts |
+| `shown`, `question` | The hash of the changed inputs, for `krun choice --kind accept-inputs --shown <hash> --answer "<the operator's own words>"`, and the number of the question that Kata recorded |
+
 *(In injected-knowledge mode, output is the per-finding GROUND/REJECT/ESCALATE verdict + cited evidence instead.)*
 
 > **Conformance-escape note (observe-only):** Any finding this gate PASSES that the subsequent [[kata-review]]/D98
