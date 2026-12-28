@@ -311,3 +311,10 @@ be told apart (AM-46).
   `krun_resume.follow_freeze` is the only place where a freeze commit changes the plan in the record. `krun_record.last_verdict(run)` is the kept result.
 - Tests: `test_krun_sprints.py`. Known limits: the tests expected to be fixed (`fixes_tests`) have no effect in a later sprint; in an unattended series a hook that fails only for a file type of a
   later sprint stops the series, because no new waiver is accepted; a contract of an earlier sprint can change only through a contract commit, which does not start earlier sprints' tasks again.
+
+## T22 to T24, the texts
+- The tests check order, place, field names and that `krun`'s parser takes each call. They do not show that a session follows the text; only the live acceptance does.
+- Claude Code with Codex workers was not walked through from start to end. `krun commit` has no kind for the test suite that a debug run leaves; the text uses an ordinary, approved commit after the closeout commit.
+- The final security scan of the finished work has no `krun` operation. On Codex the evaluator runs it.
+- `kata-debrief` still names `.kata/CLOSEOUT.md` and `.kata/closeout.html`. `kata-closeout` says which files are meant.
+- Conductor corrections: the texts on sprint series and on the kept verdict (AM-68, AM-69), the order of an install in `BINDINGS.md`, two places in `CONTEXT.md` and `BRAND.md`.

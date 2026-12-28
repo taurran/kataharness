@@ -220,7 +220,7 @@ def test_every_field_of_the_verdict_is_explained():
 
 
 def test_l24_the_texts_name_the_place_where_the_verdict_is_kept():
-    kept = set(ast.literal_eval(re.search(r"for name in (\("verdict".*?\))", inspect.getsource(krun_checks.op_verdict))[1]))
+    kept = set(ast.literal_eval(re.search(r'for name in (\("verdict".*?\))', inspect.getsource(krun_checks.op_verdict))[1]))
     told = _section(EVALUATE, VERDICT).split("| Field")[0].split("Kata keeps")[1]
     assert set(re.findall(r"`(\w+)`", told)) == kept
     for text in (told, _section(REPORT, LIST)):
@@ -280,7 +280,7 @@ def test_l24_every_state_of_the_scan_is_in_the_list():
 
 
 @pytest.mark.parametrize("words", [
-    "`actions.jsonl`", "`notRun`", "`skippedTests`", "`unverified`", "`undeclared`", "`kept`", "`outOfFootprint`", "`sweep.json`", "`beginAnswers`",
+    "`<run>/actions.jsonl`", "`notRun`", "`skippedTests`", "`unverified`", "`undeclared`", "`kept`", "`outOfFootprint`", "`sweep.json`", "`beginAnswers`",
     "`--also-remove-finished`", "expected to be fixed", "parked",
 ])
 def test_pd_2_the_list_leaves_nothing_out(words):
