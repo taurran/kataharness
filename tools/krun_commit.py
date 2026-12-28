@@ -473,7 +473,11 @@ def _told(hooks: HookResult) -> tuple[list[dict], list[str]]:
 
 def _main_text(run: Run, difference: krun_fingerprint.Difference) -> str:
     text = (f"The main checkout changed during the run: {', '.join(difference.files)}. Nothing was reverted. The copy from the start is in "
-            f"{run.dir / 'safety'}. If the operator made these changes: `choice --kind accept-main-change --shown {difference.sha256}`")
+            f"{run.dir / 'safety'}. ")
+    if run.record["attended"]:
+        text += f"If the operator made these changes: `choice --kind accept-main-change --shown {difference.sha256}`"
+    else:  # nobody can be asked, so the caller accepts the present state and only this commit stops
+        text += "The run goes on from the present state, so this needs no `choice`"
     inputs = krun_fingerprint.compare_inputs(run)
     if inputs.files:
         text += (f". For the run to use the new content of {', '.join(inputs.files)} from now on, instead: "

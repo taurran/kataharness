@@ -73,6 +73,7 @@ class GitState:
     planned items whose thing exists. ``commits`` holds the tips of the run's branches. ``plan`` is the frozen plan, or None
     before the freeze commit. ``passed`` are the numbers of stored results that passed, ``messages`` the commit messages
     that Kata stored before it committed, ``fingerprints`` the open ones. ``throwaway`` is the path of a leftover one.
+    ``judged`` is the last overall result, or None when there is none or when work came after it.
     """
 
     refs: Mapping[str, str] = field(default_factory=dict)
@@ -86,6 +87,7 @@ class GitState:
     messages: frozenset[str] = frozenset()
     fingerprints: tuple[Mapping, ...] = ()
     throwaway: str | None = None
+    judged: Mapping | None = None
 
 
 def snapshot(run: Run) -> GitState:
@@ -111,7 +113,19 @@ def snapshot(run: Run) -> GitState:
         messages=_messages(run.dir / "messages"),
         fingerprints=tuple(krun_record.open_fingerprints(run)),
         throwaway=left["name"] if left else None,
+        judged=_judged(run),
     )
+
+
+def _judged(run: Run) -> dict | None:
+    said = krun_record.last_verdict(run)
+    return said if said and said["verdict"] != "void" and not work_since(run, said["tested"]) else None
+
+
+def work_since(run: Run, tested: str) -> list[str]:
+    """The commits of the integration branch since the evaluated one that can hold more than documents."""
+    made = git(run.repo, "rev-list", "--first-parent", f"{tested}..{run.record['integration']['commit']}").out.split()
+    return [commit for commit in made if _commit(run, commit).trailers.get("Kata-Kind") not in (["freeze"], ["closeout"])]
 
 
 def _commit(run: Run, commit: str) -> Commit:
@@ -372,6 +386,10 @@ def run_steps(record: Mapping, git: GitState, *, is_open: bool = True, new_sessi
     elif any(gap.repairable for gap in different):
         steps.append("Run `krun resume`. The last command was interrupted, and it repairs the record.")
     known = record["integration"]
+    removal = {item["state"] for item in record["items"] if item["type"] == "worktree" and item["name"] == known["path"]}
+    # Only ``close`` takes it away. Without its branch it is one that ``begin`` never made.
+    if ("removed" in removal and f"refs/heads/{known['branch']}" in git.refs) or ("removing" in removal and known["path"] in git.folders):
+        return [*steps, "Run `krun close`. An earlier one was not finished."]
     if known["path"] not in git.folders and not any(gap.kind == "planned" for gap in different):
         steps.append("The integration worktree does not exist. Nothing can be built in this run. Tell the operator, then run "
                      "`krun close-old --operator-confirms \"<the operator's own words>\"` and begin again. Every branch is kept.")
@@ -389,18 +407,30 @@ def run_steps(record: Mapping, git: GitState, *, is_open: bool = True, new_sessi
                 f"`krun commit --kind freeze --file {following['path']} --message \"<message>\"`." if record["codexBuilds"] else
                 "commit it, then `krun record-commit --kind freeze --commit <commit>`."))
     elif not record["plan"]["commit"]:
-        steps.append("Make the freeze commit: `krun commit --kind freeze --file <file> --message \"<message>\"`." if record["codexBuilds"] else
+        steps.append("Make the freeze commit: `krun commit --kind freeze --from-main <file> --message \"<message>\"`." if record["codexBuilds"] else
                      "Make the freeze commit, then `krun record-commit --kind freeze --commit <commit>`.")
     steps += [f"The {one['role']} has not finished: fingerprint {one['id']} is open. Finish it with "
-              + (f"`krun verdict --fingerprint {one['id']}`." if one["role"] == "evaluator" else f"`krun fingerprint --compare {one['id']}`.")
+              + (f"`krun verdict --fingerprint {one['id']} --evaluator PASS|NEEDS_WORK`, as the evaluator said. The full evaluation check comes before it." if one["role"] == "evaluator" else f"`krun fingerprint --compare {one['id']}`.")
               for one in git.fingerprints]
     if any(item["state"] == "removing" and item["name"] in git.folders for item in record["items"]):
         steps.append("Run `krun sweep`. An earlier removal was not finished.")
     tasks = git.plan.tasks if git.plan else ()
     if tasks and not record["nextPlan"] and all(record["tasks"].get(task, {}).get("state") == "merged-and-checked" for task in tasks):
-        steps.append("Every task is merged and checked. Go on with the evaluation, the closeout commit, `krun sweep` and `krun close`. "
-                     "In a sprint series the next sprint takes the place of `krun close`: `krun start-checks --plan <its plan in the integration worktree>`.")
+        steps.append(_after_the_last_task(git.judged))
     return steps
+
+
+def _after_the_last_task(judged: Mapping | None) -> str:
+    done, result = "Every task is merged and checked", judged and judged["verdict"]
+    if result == "NEEDS_WORK":
+        return (f"{done}, but the last evaluation ended with NEEDS_WORK: {'; '.join(judged['reasons'])}. Repair it with "
+                "`krun task-start --task <task> --repair \"<reason>\"`, then evaluate again.")
+    rest = ("the closeout commit, `krun sweep` and `krun close`. In a sprint series the next sprint takes the place of `krun close`: "
+            "`krun start-checks --plan <its plan in the integration worktree>`.")
+    if result == "UNVERIFIED":
+        return (f"{done}. The last evaluation ended UNVERIFIED, which is not a pass, for {', '.join([*judged['unverified'], *judged['notRun']])}. "
+                f"Tell the operator. If the operator accepts that, go on with {rest}")
+    return f"{done}, and the evaluation passed. Go on with {rest}" if result else f"{done}. Go on with the evaluation, {rest}"
 
 
 def require_agreement(run: Run) -> None:
