@@ -498,7 +498,8 @@ def _main_changes(run: Run, now: _Main) -> tuple[Changes, list[str]]:
         if name not in known["uncovered"]:
             changes[name] = (known["files"].get(name), UNREADABLE)
     notes = [f"{STEERING} changed. It is not an answer, an approval or a waiver."] if changes.pop(STEERING, None) else []
-    for name, copy in _documents(run).items():  # the run already works with this content
+    first = {run.record["earlierPlans"][0]["path"]: PLAN_INPUT} if run.record["earlierPlans"] else {}
+    for name, copy in {**_documents(run), **first}.items():  # the run already works with this content, or did in its first sprint
         if name in changes and _content(run.repo, name) == _content(run.dir / "inputs", copy):
             del changes[name]
     return changes, notes

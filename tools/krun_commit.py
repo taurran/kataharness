@@ -801,6 +801,7 @@ def _record_kind(run: Run, commit: str, follows: _Follows) -> None:
         krun_resume.follow_freeze(run, follows.freeze, commit)
     if follows.plan:
         run.record["plan"]["commit"] = commit
+        kw.drop_next_plan(run)
     run.record["integration"]["commit"] = commit
 
 

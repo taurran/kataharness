@@ -799,6 +799,62 @@ def test_l17_a_contract_commit_resets_the_task_that_builds_on_it(conduct):
     assert kit.merges() == ["A", "B", "A"]
 
 
+def reads_the_contract(name: str, tax: bool) -> dict[str, str]:
+    """Work that fits only one version of the contract."""
+    return {f"{name}.py": f"TAX = {tax}\n", f"test_{name}.py": f"from pathlib import Path\n\nfrom {name} import TAX\n\n\ndef test_{name}():\n"
+            f"    assert ('tax' in Path('{API}').read_text()) is TAX\n"}
+
+
+@pytest.mark.parametrize("rebuilt", ["before the check", "after the check"])
+@pytest.mark.parametrize("y_after_x", [False, True])
+def test_l17_the_old_work_on_a_contract_fails_the_check_until_every_task_is_built_again(conduct, rebuilt, y_after_x):
+    """The old code of a reset task stays merged. So the check fails until the last one is there, and the steps have to lead to that."""
+    if y_after_x and rebuilt == "before the check":
+        pytest.skip("Y cannot start before X is merged")
+    kit = conduct(files={**FILES, API: PRICES[0]}, tasks={})
+
+    def tasks(value: str) -> dict:
+        on = {"builds_against": [f"api@{value}"]}
+        return {"X": owning("x", **on), "Y": owning("y", **on, depends_on=["X"] if y_after_x else []), "Z": owning("z")}
+
+    write(kit.repo / PLAN_PATH, plan_text(tasks(pin(kit.top / "pin", PRICES[0]))))
+    place = started(kit)
+    for name in ("x", "y"):
+        kit.build(name.upper(), reads_the_contract(name, False))
+    value = pin(kit.top / "pin", PRICES[1])
+    write(place / API, PRICES[1])
+    write(place / PLAN_PATH, plan_text(tasks(value)))
+    kit.do("commit", "--kind", "contract", "--file", API, "--file", PLAN_PATH, "--message",
+           f"feat: tax\n\nKata-Supersede: api@{value}\nKata-Invalidated: X\nKata-Invalidated: Y")
+
+    def rebuild(name: str) -> dict:
+        assert f"krun task-start --task {name.upper()}`" in kit.do("status")["tasks"][name.upper()]["next"]
+        brief = kit.do("task-start", "--task", name.upper())
+        kit.finish(brief, kit.work(brief, {f"{name}.py": "TAX = True\n"}))
+        return brief
+
+    if rebuilt == "before the check":
+        rebuild("x"), rebuild("y")
+        kit.do("integrate", "--task", "X")
+    else:  # another task is merged first, and its check fails because of the old work
+        brief = kit.do("task-start", "--task", "Z")
+        kit.finish(brief, kit.work(brief, code("z", 1)))
+        kit.do("integrate", "--task", "Z")
+        assert kit.failed("integration-check")["tasks"] == {"Z": "merged-check-failed"}
+        rebuild("x")
+        kit.do("integrate", "--task", "X")
+    kit.failed("integration-check")  # Y still has its old work
+    if rebuilt == "after the check":
+        rebuild("y")
+    assert "krun integrate --task Y" in kit.do("status")["tasks"]["Y"]["next"]
+    kit.do("integrate", "--task", "Y")
+    kit.do("integration-check")
+    if rebuilt == "before the check":
+        kit.build("Z", code("z", 1))
+    assert kit.evaluate().json["data"]["verdict"] == "PASS"
+    kit.close_out()
+
+
 def test_l6_close_incomplete_then_resume_in_another_session(conduct):
     """One task is committed and one is unfinished. The other session finishes both."""
     kit = conduct(files=SMALL, tasks={"A": ["a.txt"], "B": ["b.txt"]}, config=QUICK)
@@ -871,6 +927,27 @@ class Claude(Conductor):
         passed = self.gate(Path(self.do("status")["integration"]["path"]), "integration")
         assert passed.exit == 0 and passed.json["data"]["tasks"][task] == "merged-and-checked", passed.text
         return brief
+
+
+def test_l21_a_result_for_an_older_commit_of_a_task_does_not_count(ground, installed, capsys):
+    clear(ground, installed)
+    kit = Claude(ground / "run", installed, capsys, tasks={"A": owning("a")})
+    place = Path(kit.open()["integration"]["path"])
+    kit.do("start-checks", "--plan", PLAN_PATH)
+    write(place / PLAN_PATH, (kit.repo / PLAN_PATH).read_text(encoding="utf-8"))
+    kit.commit(place, "freeze", [PLAN_PATH], FREEZE)
+    brief = kit.do("task-start", "--task", "A")
+    work = Path(brief["path"])
+
+    def commit(files: dict) -> None:
+        plain_git(work, "add", "--", *kit.work(brief, files))
+        plain_git(work, "commit", "-q", "-m", "feat: A", "-m", f"Kata-Run: {kit.run_id}\nKata-Kind: task\nKata-Attempt: A#1")
+
+    commit(code("a", 1))
+    kit.do("task-stopped", "--task", "A", "--host-confirmed")
+    assert kit.gate(work, "task", "--task", "A").exit == 0
+    commit({"a.py": "def a():\n    return 9\n"})
+    kit.refused("record-check", "--level", "task", "--task", "A", "--result", work / ".kata" / "RESULT.json", code="other-commit")
 
 
 def test_c_b1_and_bc_13_a_claude_run_without_codex_walks_every_step(ground, installed, capsys):

@@ -182,6 +182,45 @@ def test_l6_a_sprint_starts_only_from_one_that_has_passed(tmp_path):
     assert kit.start_checks().exit == 0
 
 
+def test_l15_the_first_plan_was_written_after_begin_and_does_not_count_as_an_edit_later(tmp_path):
+    """The run has taken it over long ago. An edit of that file afterwards is reported like any other."""
+    kit = Kit(tmp_path)
+    kit.do(lambda run: run.record["main"]["files"].update({PLAN_PATH: "file 0"}) or run.save())  # as ``begin`` saw it
+    kit.first_sprint()
+    assert not kit.do(krun_fingerprint.compare_main).files
+    text = kit.plan()
+    kit.start_checks()
+    kit.commit("freeze", {SECOND: text})
+    assert not kit.do(krun_fingerprint.compare_main).files and not kit.do(krun_fingerprint.compare_inputs).files
+    kit.write(kit.repo / PLAN_PATH, "edited\n")
+    assert kit.do(krun_fingerprint.compare_main).files == (PLAN_PATH,)
+
+
+@pytest.mark.parametrize("begun", ["checked", "asked"])
+def test_l6_new_work_after_start_checks_makes_the_next_plan_wait_again(tmp_path, begun):
+    """The sprint has not passed any more, so its successor is neither frozen nor offered as the next step."""
+    kit = Kit(tmp_path)
+    kit.first_sprint()
+    text = kit.plan()
+    kit.start_checks()
+    if begun == "asked":
+        kit.do(lambda run: run.record["nextPlan"].update(done=False) or run.save())
+    note = kit.start("T1", repair="the operator wants more").notes
+    assert any(SECOND in one and "start-checks" in one for one in note)
+    assert kit.record["nextPlan"] is None
+    assert not any("start-checks" in step for step in kit.status()[1])
+    before = kit.record["plan"]
+    kit.commit("freeze", {SECOND: text})  # it is only a document now
+    assert (kit.record["plan"]["path"], kit.record["plan"]["sha256"]) == (before["path"], before["sha256"])
+
+
+def test_l18_old_mutation_proofs_do_not_stand_for_a_later_merge(tmp_path):
+    kit = Kit(tmp_path)
+    proofs = kit.write(kit.integration / ".kata" / "mutation.json", '{"records": [], "allNonVacuous": true}')
+    kit.build("T1", {"a.txt": "one\n"})
+    assert not proofs.exists()
+
+
 def test_l24_the_next_step_follows_the_last_evaluation(tmp_path):
     """Another session has only this text. It may neither judge a judged run again nor take NEEDS_WORK for a pass."""
     kit = Kit(tmp_path)
