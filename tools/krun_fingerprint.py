@@ -474,9 +474,12 @@ def _main_now(run: Run) -> _Main:
 
 
 def _documents(run: Run) -> dict[str, str]:
-    """The operator's documents in ``<main>``, each with the name of its copy in ``<run>/inputs/``."""
+    """The operator's documents in ``<main>``, each with the name of its copy in ``<run>/inputs/``.
+
+    The plan of a later sprint never lies in ``<main>``, and the first one no longer counts then.
+    """
     found = {INTENT_INPUT: INTENT_INPUT, CONFIG_INPUT: CONFIG_INPUT}
-    if run.record["plan"]["path"] and os.path.lexists(run.dir / "inputs" / PLAN_INPUT):
+    if run.record["plan"]["path"] and not run.record["earlierPlans"] and os.path.lexists(run.dir / "inputs" / PLAN_INPUT):
         found[run.record["plan"]["path"]] = PLAN_INPUT
     return found
 

@@ -611,10 +611,7 @@ def _start(run: Run, history: Iterable[Mapping]) -> dict:
 
 
 def _plan(run: Run) -> Plan:
-    known = run.record["plan"]
-    if not known["commit"]:
-        raise Refusal("plan-not-committed", "the frozen plan is not committed yet. Make the freeze commit first")
-    return krun_plan.load_plan(run.repo, known["commit"], known["path"], codex_builds=run.record["codexBuilds"])
+    return krun_worktree._plan(run)
 
 
 def _integration(run: Run) -> tuple[Path, str]:
@@ -1069,7 +1066,8 @@ def op_verdict(run: Run, args: Namespace) -> OpResult:
 
     ``data["verdict"]`` is ``void``, ``NEEDS_WORK``, ``UNVERIFIED`` or ``PASS``, in this order of precedence. Only ``PASS`` exits 0. Each of the four
     closes the fingerprint; a refusal leaves it open. ``notRun`` and ``skippedTests`` name every test that did not run: a criterion that only
-    such a test covers must be given with ``--unverified``, because Kata cannot know which test covers what.
+    such a test covers must be given with ``--unverified``, because Kata cannot know which test covers what. The result is kept with the
+    fingerprint (``krun_record.last_verdict``).
     """
     if args.evaluator not in ("PASS", "NEEDS_WORK"):
         raise Refusal("bad-arguments", "--evaluator is PASS or NEEDS_WORK")
@@ -1107,6 +1105,9 @@ def op_verdict(run: Run, args: Namespace) -> OpResult:
         "checks": [result["id"] for result in full], "changed": found.changed, "then": found.then, "diff": closed["diff"],
         "shown": found.inputs.sha256 if found.inputs.files else None, "question": closed.get("question"), "commit": None, "files": [],
     }
+    # A command killed before this leaves an evaluation without a result, which counts as none.
+    kept = {name: data[name] for name in ("verdict", "reasons", "tested", "unverified", "notRun", "skippedTests")}
+    write_in(run.dir, f"fingerprints/{number}.json", (json.dumps({**closed, "verdict": kept}, sort_keys=True, indent=2) + "\n").encode())
     return OpResult(data, 0 if verdict == "PASS" else 1, found.notes)
 
 

@@ -305,3 +305,9 @@ be told apart (AM-46).
   that changes the installed copy between the comparison and the import is not noticed. The tests with a real copy need `uv` and its cache.
 - Where the host gives no session id, see T17.
 - Conductor correction: AM-67, first sentence.
+
+## Sprint series in one run (AM-68, conductor)
+- Reported by T24. `krun_worktree._plan(run)` gives the current plan together with the tasks of earlier sprints; its `path`, `commit` and `sha256` are the current plan's. `_plans(run)` gives each one.
+  `krun_resume.follow_freeze` is the only place where a freeze commit changes the plan in the record. `krun_record.last_verdict(run)` is the kept result.
+- Tests: `test_krun_sprints.py`. Known limits: the tests expected to be fixed (`fixes_tests`) have no effect in a later sprint; in an unattended series a hook that fails only for a file type of a
+  later sprint stops the series, because no new waiver is accepted; a contract of an earlier sprint can change only through a contract commit, which does not start earlier sprints' tasks again.

@@ -382,6 +382,12 @@ def run_steps(record: Mapping, git: GitState, *, is_open: bool = True, new_sessi
     if not record["startingCheck"]["done"]:
         steps.append(f"Run `krun start-checks --plan {record['plan']['path'] or '<plan>'}` and repeat it after each answer until it exits 0. "
                      "Give the project's security scan with `--scan \"<command>\"`, the same one each time.")
+    elif following := record["nextPlan"]:
+        steps.append(
+            f"Run `krun start-checks --plan {following['path']}` and repeat it after each answer until it exits 0." if not following["done"] else
+            f"Start the next sprint with the freeze commit of {following['path']}: " + (
+                f"`krun commit --kind freeze --file {following['path']} --message \"<message>\"`." if record["codexBuilds"] else
+                "commit it, then `krun record-commit --kind freeze --commit <commit>`."))
     elif not record["plan"]["commit"]:
         steps.append("Make the freeze commit: `krun commit --kind freeze --file <file> --message \"<message>\"`." if record["codexBuilds"] else
                      "Make the freeze commit, then `krun record-commit --kind freeze --commit <commit>`.")
@@ -391,8 +397,9 @@ def run_steps(record: Mapping, git: GitState, *, is_open: bool = True, new_sessi
     if any(item["state"] == "removing" and item["name"] in git.folders for item in record["items"]):
         steps.append("Run `krun sweep`. An earlier removal was not finished.")
     tasks = git.plan.tasks if git.plan else ()
-    if tasks and all(record["tasks"].get(task, {}).get("state") == "merged-and-checked" for task in tasks):
-        steps.append("Every task is merged and checked. Go on with the evaluation, the closeout commit, `krun sweep` and `krun close`.")
+    if tasks and not record["nextPlan"] and all(record["tasks"].get(task, {}).get("state") == "merged-and-checked" for task in tasks):
+        steps.append("Every task is merged and checked. Go on with the evaluation, the closeout commit, `krun sweep` and `krun close`. "
+                     "In a sprint series the next sprint takes the place of `krun close`: `krun start-checks --plan <its plan in the integration worktree>`.")
     return steps
 
 
@@ -611,12 +618,32 @@ def _adopt_task_commit(run: Run, gap: Gap) -> str:
     return "It is recorded now."
 
 
-def freeze_hash(run: Run) -> str | None:
-    """The hash of the only plan that a ``freeze`` commit may bring: the checked one, and later the committed one.
+def follow_freeze(run: Run, tree: str, commit: str) -> None:
+    """Let the record follow a ``freeze`` commit with the content of ``tree``, or refuse it. Not saved.
 
-    After the first freeze no ``start-checks`` runs any more, so another plan could only get in unchecked.
+    It may bring only a plan that ``start-checks`` has checked: that of the start, and later that of the next sprint. Otherwise
+    the committed plan must be unchanged.
     """
-    return kw._plan(run).sha256 if run.record["plan"]["commit"] else run.record["plan"]["sha256"]
+    known, following = run.record["plan"], run.record["nextPlan"]
+    if following and following["done"] and plan_hash(run, tree, following["path"]) == following["sha256"]:
+        run.record["earlierPlans"].append(dict(known))
+        known.update(path=following["path"], sha256=following["sha256"])
+        run.record["nextPlan"] = None
+    else:
+        want = kw._plan(run).sha256 if known["commit"] else known["sha256"]
+        if not known["path"] or krun_plan.load_plan(run.repo, tree, known["path"], codex_builds=run.record["codexBuilds"]).sha256 != want:
+            why = ("the committed one. Only a contract commit changes that, and the plan of a next sprint needs start-checks first"
+                   if known["commit"] else "the one that start-checks checked. Run start-checks again")
+            raise Refusal("other-plan", f"the plan in this freeze commit is not {why}", (known["path"] or commit,))
+    known["commit"] = commit
+
+
+def plan_hash(run: Run, tree: str, path: str) -> str | None:
+    """The hash of a plan as a commit or tree holds it. None when it holds none that can be read."""
+    try:
+        return krun_plan.load_plan(run.repo, tree, path, codex_builds=run.record["codexBuilds"]).sha256
+    except Refusal:
+        return None
 
 
 def _adopt_kind_commit(run: Run, gap: Gap) -> str:
@@ -624,9 +651,7 @@ def _adopt_kind_commit(run: Run, gap: Gap) -> str:
     known, trailers = run.record["plan"], _commit(run, gap.commit).trailers
     kind = trailers["Kata-Kind"][0]
     if kind == "freeze":
-        if not known["path"] or krun_plan.load_plan(run.repo, gap.commit, known["path"], codex_builds=True).sha256 != freeze_hash(run):
-            raise Refusal("other-plan", "the plan in this freeze commit is not the one that start-checks checked", (gap.commit,))
-        known["commit"] = gap.commit
+        follow_freeze(run, gap.commit, gap.commit)
     elif kind == "contract":
         plans = [krun_plan.load_plan(run.repo, commit, known["path"], codex_builds=True) for commit in (known["commit"], gap.commit)]
         for task in trailers.get("Kata-Invalidated", []):

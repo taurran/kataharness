@@ -658,8 +658,9 @@ def _blob(run: Run, tree: str, name: str) -> bytes | None:
 
 @dataclass(frozen=True)
 class _Follows:
-    """What the record must take over with a commit: whether it brings the plan, and the tasks that start again."""
+    """What the record must take over with a commit: the content of a freeze, whether a contract changed the plan, and the tasks that start again."""
 
+    freeze: str | None = None
     plan: bool = False
     invalidated: tuple[str, ...] = ()
 
@@ -686,11 +687,7 @@ def _judge_freeze(run: Run, parent: str, tree: str, changed: list[str], trailers
         old, new = ((_blob(run, one, ".gitignore") or b"").decode("utf-8", "surrogateescape").splitlines() for one in (parent, tree))
         if [line for line in new if line not in _KATA_LINES or line in old] != old:
             raise Refusal("gitignore-line", "a freeze commit may add the line for .kata to .gitignore, and change nothing else in it", (".gitignore",))
-    if krun_plan.load_plan(run.repo, tree, known["path"], codex_builds=run.record["codexBuilds"]).sha256 != krun_resume.freeze_hash(run):
-        why = ("the committed one, and after the first freeze only a contract commit changes it" if known["commit"] else
-               "the one that start-checks checked. Run start-checks again")
-        raise Refusal("other-plan", f"the plan in this freeze commit is not {why}", (known["path"],))
-    return _Follows(plan=True)
+    return _Follows(freeze=tree)  # ``_record_kind`` looks at the plan in it
 
 
 def _judge_contract(run: Run, parent: str, tree: str, changed: list[str], trailers: Mapping, message: str) -> _Follows:
@@ -796,6 +793,8 @@ def _record_kind(run: Run, commit: str, follows: _Follows) -> None:
     for task in follows.invalidated:
         if krun_record.task_state(run, task) != "not-started":
             move(run, task, "not-started")
+    if follows.freeze:
+        krun_resume.follow_freeze(run, follows.freeze, commit)
     if follows.plan:
         run.record["plan"]["commit"] = commit
     run.record["integration"]["commit"] = commit

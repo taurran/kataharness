@@ -11,8 +11,8 @@ from __future__ import annotations
 import hashlib
 import os
 import re
-from collections.abc import Hashable, Iterable
-from dataclasses import dataclass
+from collections.abc import Hashable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
 
 import yaml
 
@@ -79,6 +79,23 @@ def load_plan(repo: str | os.PathLike[str], commit: str, path: str, *, codex_bui
     if done.exit != 0:
         raise Refusal("plan-missing", f"commit {commit} holds no plan {name}", (name,))
     return parse_plan(done.out, name, commit, codex_builds=codex_builds)
+
+
+def join(earlier: Sequence[Plan], current: Plan) -> Plan:
+    """``current`` with the tasks of the ``earlier`` sprints of its run before its own (L6). No task id is used twice in a run."""
+    plans = [*earlier, current]
+
+    def together(field: str) -> dict:
+        return {task: value for plan in plans for task, value in getattr(plan, field).items()}
+    return replace(
+        current, tasks=tuple(task for plan in plans for task in plan.tasks), installs=frozenset().union(*(plan.installs for plan in plans)),
+        **{field: together(field) for field in ("ownership", "depends_on", "builds_against", "verify", "build_outputs", "fixes_tests")},
+    )
+
+
+def load_all(repo: str | os.PathLike[str], known: Iterable[Mapping], *, codex_builds: bool = False) -> list[Plan]:
+    """The plans of ``known``, each ``{path, commit, sha256}`` as the run record has them, from their commits."""
+    return [load_plan(repo, one["commit"], one["path"], codex_builds=codex_builds) for one in known]
 
 
 def parse_plan(text: str, path: str, commit: str | None = None, *, codex_builds: bool = False) -> Plan:

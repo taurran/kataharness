@@ -118,7 +118,7 @@ def made_up(state: str = "not-started", *, host: str = "codex", worker: str | No
     return {
         "runId": RUN_ID, "host": host, "codexBuilds": host == "codex", "sessions": [{"id": SESSION, "from": NOW.isoformat()}],
         "integration": {"branch": INTEGRATION, "path": "/w/integration", "commit": MERGE if merged else BASE, "check": check},
-        "plan": {"path": PLAN_PATH, "commit": BASE, "sha256": "x"}, "startingCheck": {"done": True}, "items": [],
+        "plan": {"path": PLAN_PATH, "commit": BASE, "sha256": "x"}, "nextPlan": None, "earlierPlans": [], "startingCheck": {"done": True}, "items": [],
         "questions": [{"id": 1, "scope": "task", "task": "T1", "text": "Which one?", "options": [], "answer": None}] if state == "parked" else [],
         "tasks": tasks,
     }
