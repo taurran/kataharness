@@ -93,6 +93,11 @@ def _start(run: Run, plan: Plan, data: bytes, scan: str | None, notes: list[str]
     if conducts or run.record["codexBuilds"]:
         _raise(run, _check_commits(run, plan, notes))
     run.record["startingCheck"]["done"] = True
+    commit = run.record["integration"]["commit"]
+    if krun_resume.plan_hash(run, commit, plan.path) == plan.sha256:
+        krun_resume.follow_freeze(run, commit, commit)
+        notes.append(f"The plan is already committed, in {commit[:12]}, so it is frozen now. Make a freeze commit only for its documents, contracts "
+                     "and package seeds that are not committed yet, and leave the plan out of it.")
     run.save()
 
 

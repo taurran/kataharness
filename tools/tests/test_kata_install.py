@@ -20,6 +20,7 @@ Coverage:
 
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import shlex
@@ -597,6 +598,39 @@ def kata(tmp_path, user_home, monkeypatch, capsys):
 
 def _copies(monkeypatch):
     monkeypatch.setattr(ki.os, "symlink", _deny_symlink)
+
+
+@needs_links
+def test_l30_settings_of_the_installed_copy_lie_beside_it_and_survive_the_next_version(kata, monkeypatch):
+    """The skills write settings during a run. In the copy itself that would count as an altered file."""
+    monkeypatch.delenv("KATA_HOME", raising=False)
+    (kata.home / ".kata-settings.json").write_text(json.dumps({"parentDir": "/work", "vaultDir": "/vault", "confirmedPlatforms": ["claude"]}))
+    assert kata.run()[0] == 0
+    ks = importlib.import_module("kata_settings")
+    monkeypatch.setattr(ks, "__file__", str(kata.set() / "tools" / "kata_settings.py"))
+    assert (ks.read_settings()["parentDir"], ks.read_settings()["vaultDir"]) == ("/work", "/vault")  # known from the checkout
+    assert "confirmedPlatforms" not in ks.read_settings()
+    assert ks.first_run_required()["required"] is True
+    ks.record_first_run(COMMIT)
+    ks.record_vault_decline()
+    assert ks.settings_path() == ks.settings_path(ks.harness_home()) == kata.root / ".kata-settings.json"
+    assert kata.findings() == [] and install_set.verify(kata.set()) == []
+    assert ks.first_run_required()["required"] is False
+
+    assert kata.run(commit=OTHER)[0] == 0
+    monkeypatch.setattr(ks, "__file__", str(kata.set(OTHER) / "tools" / "kata_settings.py"))
+    assert ks.first_run_required()["reason"] == "sha-mismatch"  # a new version asks again
+    assert ks.read_settings()["acceptedDefaults"]["vault-recommendation"]["v"] == COMMIT
+    before = (kata.home / ".kata-settings.json").read_bytes()
+    assert kata.run("--uninstall", commit=None, source=None)[0] == 0
+    assert not kata.root.exists() and (kata.home / ".kata-settings.json").read_bytes() == before
+
+
+@needs_links
+def test_l30_a_parent_folder_given_for_codex_is_kept_for_codex(kata, tmp_path):
+    assert kata.run("--parent-dir", str(tmp_path))[0] == 0
+    assert json.loads((kata.root / ".kata-settings.json").read_text())["parentDir"] == str(tmp_path.resolve())
+    assert not (kata.home / ".kata-settings.json").exists()
 
 
 @needs_links

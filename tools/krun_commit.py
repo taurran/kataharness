@@ -274,7 +274,9 @@ class _Work:
         if unlisted := sorted(changed - set(self.files)):
             raise Refusal("unlisted-file", f"changed, but not listed with --file: {', '.join(unlisted)}", unlisted)
         if same := sorted(set(self.files) - changed):
-            raise Refusal("nothing-staged", f"listed, but nothing about them changed: {', '.join(same)}", same)
+            hint = (". They are in the commit that the run starts from. Leave them out. A plan that is committed already needs no freeze commit"
+                    if self.kind == "freeze" else "")
+            raise Refusal("nothing-staged", f"listed, but nothing about them changed: {', '.join(same)}{hint}", same)
         if ignored := self._ignored():
             raise Refusal("ignored-file", "Git ignores these files, so they would be missing in the commit. List each with --file, let the plan "
                           f"declare it in build_outputs, or remove it: {', '.join(ignored)}", ignored)

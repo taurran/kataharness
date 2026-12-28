@@ -249,6 +249,28 @@ def test_a1_1_a_then_b_then_c_with_d_beside_them_and_a12_1_nothing_left(conduct)
     assert all(call[0] in ("sandbox", "--version") for call in codex_calls(kit.fake))
 
 
+@pytest.mark.parametrize("contract", [False, True], ids=["everything committed", "contract not yet"])
+def test_l17_a_plan_that_the_starting_commit_holds_already_is_frozen(conduct, contract):
+    kit = conduct(tasks={"A": owning("a")})
+    plain_git(kit.repo, "add", "--", PLAN_PATH)
+    plain_git(kit.repo, "commit", "-q", "-m", "docs: plan")
+    kit.head = plain_git(kit.repo, "rev-parse", "HEAD")
+    if contract:
+        write(kit.repo / "contracts" / "money" / "money.md", "# Money\n")
+    kit.open()
+    answer = kit.ask("start-checks", "--plan", PLAN_PATH)
+    assert answer.exit == 0 and answer.json["data"]["plan"]["commit"] == kit.head, answer.text
+    assert any("already committed" in note for note in answer.json["notes"])
+    said = kit.do("status")
+    assert "krun task-start --task A" in said["tasks"]["A"]["next"] and not any("freeze commit" in step for step in said["next"])
+    refusal = kit.refused("commit", "--kind", "freeze", "--from-main", PLAN_PATH, "--message", FREEZE, code="nothing-staged")
+    assert "needs no freeze commit" in refusal["message"]
+    if contract:
+        kit.do("commit", "--kind", "freeze", "--from-main", "contracts/money/money.md", "--message", "docs: contract")
+    kit.build("A", code("a", 1))
+    assert kit.evaluate().json["data"]["verdict"] == "PASS"
+
+
 # --------------------------------------------------------------------------- #
 # A command that is killed, and the step texts of ``status`` and ``resume`` afterwards (A4.1)
 # --------------------------------------------------------------------------- #
