@@ -1263,7 +1263,7 @@ def claude_run(kit: Fresh, done: set[str]) -> None:
     write(task / "app.py", "x = 2\n")
     plain_git(task, "commit", "-q", "-a", "-m", f"work\n\nKata-Run: {kit.run_id}\nKata-Kind: task\nKata-Attempt: T1#1")
     do("task-stopped", "--task", "T1", "--host-confirmed")
-    result = {"exitCode": 0, "resultSha": "0" * 40, "passed": 1, "failed": 0, "skipped": 0, "command": "x", "stdoutTail": ""}
+    result = {"exitCode": 0, "resultSha": plain_git(task, "rev-parse", "HEAD"), "passed": 1, "failed": 0, "skipped": 0, "command": "x", "stdoutTail": ""}
     write(task / ".kata" / "RESULT.json", json.dumps(result))
     do("record-check", "--level", "task", "--task", "T1", "--result", task / ".kata" / "RESULT.json")
     commit = plain_git(task, "rev-parse", "HEAD")

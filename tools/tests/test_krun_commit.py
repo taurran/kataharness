@@ -200,8 +200,8 @@ class Kit:
 
     def record_check(self, task: str = "T1", exit: int = 0) -> OpResult:
         """A task check that Claude Code ran as usual, registered."""
-        value = {"exitCode": exit, "resultSha": plain_git(self.path(task), "rev-parse", "HEAD"), "passed": 1, "failed": int(exit != 0), "skipped": 0, "command": "x",
-                 "stdoutTail": ""}
+        value = {"exitCode": exit, "resultSha": plain_git(self.path(task), "rev-parse", "HEAD"), "passed": 1, "failed": int(exit != 0),
+                 "skipped": 0, "command": "x", "stdoutTail": ""}
         write(self.path(task) / ".kata" / "RESULT.json", json.dumps(value))
         given = Namespace(level="task", task=task, result=str(self.path(task) / ".kata" / "RESULT.json"), fingerprint=None)
         return self.do(krun_checks.op_record_check, given)
