@@ -201,6 +201,7 @@ def test_bc_14_session_start_output_is_unchanged(case: str, repository: bool, tm
     source, handoff = SESSION_CASES[case]
     if repository:
         subprocess.run(["git", "init", "-q", "-b", "main", str(tmp_path)], check=True)
+    (tmp_path / "kata.config").write_text("{}\n", encoding="utf-8")  # a project without Kata hears nothing since AM-87
     expected = json.loads(_golden_text("session_start.json"))[case]
     assert session_start_output(tmp_path, source, handoff=handoff) == expected
 

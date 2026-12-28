@@ -334,3 +334,8 @@ be told apart (AM-46).
   changes only letter case, made by an evaluator, is not detected on a file system that ignores it; an answer like "maybe" is stored by `krun answer` as it is, so the text tells the conductor to ask again first.
 - TypeScript (AM-84): gates call `contract_edges.script_imports`, not the one of `ts_surface`, which gives only the first meaning of an import. Still passed in silence: aliases that only `vite.config`, Jest or `imports` in
   `package.json` define, `jsconfig.json`, a workspace package imported by its declared name, and a `tsconfig.json` that is a link out of the repository. The layouts were tested as samples, not against TypeScript's compiler.
+
+## Live trials (AM-85 to AM-87, conductor)
+- The first runs that Codex conducted, in the CLI and in the app, showed what stand-ins had not. An interrupted worker left an empty worktree that stayed for good (AM-85). In the app `python` was not on `PATH` (AM-86):
+  the CLI trials had passed only because the script that started them put the project's `.venv` on `PATH`, as an activated terminal does. The hooks were tried in a project without Kata (AM-87).
+- The app did not take `approvals_reviewer` from the project's `.codex/config.toml`. Kata refused the unattended run, as L35 says. After the operator chose "Approve for me" in the same chat, the same request was accepted.

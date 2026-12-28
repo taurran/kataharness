@@ -470,8 +470,10 @@ def remove(run: Run, item: Mapping) -> Removal:
     if os.path.lexists(path) or str(path) in worktrees(run.repo):
         return _still_there(run, item, f"still in use. {_reason(done)}", size)
     _finish(run, item)
-    return Removal(True, "its work is merged and checked" if _attempt_at(run, path) else "it is clean and at its recorded commit",
-                   size, undeclared)
+    owner = _attempt_at(run, path)
+    why = "it is clean and at its recorded commit" if owner is None else (
+        "its work is merged and checked" if owner[1]["mergedAs"] else "it held no work, and a later attempt is merged and checked")
+    return Removal(True, why, size, undeclared)
 
 
 def _finish(run: Run, item: Mapping) -> None:
@@ -490,7 +492,7 @@ def _attempt_at(run: Run, path: Path) -> tuple[str, dict] | None:
 def _head(run: Run, path: Path) -> str:
     """The recorded commit of a worktree that belongs to a task or to the integration branch."""
     owner = _attempt_at(run, path)
-    return owner[1]["tip"] if owner else run.record["integration"]["commit"]
+    return owner[1]["tip"] or owner[1]["base"] if owner else run.record["integration"]["commit"]
 
 
 def _reasons_to_keep(run: Run, item: Mapping, path: Path) -> tuple[list[str], tuple[str, ...]]:
@@ -537,7 +539,7 @@ def _listed(names: list[str]) -> str:
 def _unmerged(run: Run, attempt: Mapping) -> list[str]:
     """Why an attempt does not count as merged and checked. Git's own list of merged branches is not used."""
     if not attempt["mergedAs"]:
-        return ["its work is not merged"]
+        return [] if _replaced(run, attempt) else ["its work is not merged"]
     known = refs(run.repo)
     tip, top = known.get(f"refs/heads/{attempt['branch']}"), known.get(f"refs/heads/{run.record['integration']['branch']}")
     if tip is None or tip != attempt["tip"]:
@@ -545,6 +547,17 @@ def _unmerged(run: Run, attempt: Mapping) -> list[str]:
     if top is None or not all(_is_ancestor(run.repo, commit, top) for commit in (tip, attempt["mergedAs"])):
         return ["the integration branch does not contain its work"]
     return [] if _checked(run, attempt) else ["no integration check has passed since its merge"]
+
+
+def _replaced(run: Run, attempt: Mapping) -> bool:
+    """True for a stopped attempt without a commit of its own, when a later attempt of its task is merged and checked."""
+    if attempt["tip"] or attempt["stop"] not in krun_record.SETTLED:
+        return False
+    if refs(run.repo).get(f"refs/heads/{attempt['branch']}") != attempt["base"]:
+        return False
+    later = next((entry["attempts"][index + 1:] for entry in run.record["tasks"].values()
+                  for index, known in enumerate(entry["attempts"]) if known["path"] == attempt["path"]), [])
+    return any(known["mergedAs"] and not _unmerged(run, known) for known in later)
 
 
 def _checked(run: Run, attempt: Mapping) -> bool:
@@ -640,11 +653,11 @@ def _save_own_files(run: Run, item: Mapping, path: Path) -> None:
 
 
 def _remove_finished(run: Run) -> dict:
-    """Remove the worktree of each attempt that is merged and checked (``--also-remove-finished``)."""
+    """Remove the worktree of each attempt that is merged and checked, or replaced by one (``--also-remove-finished``)."""
     removed, kept = [], []
     for item in list(run.record["items"]):
         owner = _attempt_at(run, Path(item["name"])) if item["type"] == "worktree" else None
-        if owner is None or item["state"] in ("planned", "removed") or not _checked(run, owner[1]):
+        if owner is None or item["state"] in ("planned", "removed") or not (_checked(run, owner[1]) or _replaced(run, owner[1])):
             continue
         outcome = remove(run, item)
         facts = {"path": item["name"], "why": outcome.why, "size": outcome.size}

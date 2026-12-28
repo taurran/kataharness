@@ -1117,6 +1117,7 @@ def test_l4_codex_hooks_are_added_below_the_users_own_folder_only(kata):
     code, result, err = _hooks(kata, "--install-hooks", "--yes")
     hooks = json.loads(place.read_text(encoding="utf-8"))["hooks"]
     assert code == 0 and result["path"] == str(place) and "GLOBAL Codex hooks" in err
+    assert "do nothing in a project without Kata" in err and "default branch" not in err  # Codex gets no Git guard
     assert hooks["SessionStart"][0] == own["hooks"]["SessionStart"][0] and len(hooks["SessionStart"]) == 2
     command = hooks["PreCompact"][0]["hooks"][0]["command"]
     assert command.startswith(f'"{kata.set().as_posix()}/venv/') and " -B " in command

@@ -802,6 +802,25 @@ def test_check_env_finds_the_environment_that_the_runner_folder_uses(tmp_path):
     assert krun_env.check_env(record_of(repo), repo, runner, environ={})[name] == str(repo / "member" / ".venv")
 
 
+def test_l23_the_programs_of_the_environment_come_first_on_the_path(tmp_path):
+    """``python -m pytest`` must work in a session that has not activated the environment, such as one in the Codex app."""
+    repo = make_repo(tmp_path / "main", files={"pyproject.toml": "[project]\n"})
+    folder = ("Scripts" if os.name == "nt" else "bin")
+
+    def path(**packages) -> str:
+        return krun_env.check_env(record_of(repo, packages=packages or None), repo, {"kind": "pytest", "cwd": "."}, environ={"PATH": "/p"})["PATH"]
+
+    assert path() == "/p"  # no environment yet
+    (repo / ".venv" / folder).mkdir(parents=True)
+    assert path() == "/p"  # one without a Python is none
+    Path(environment_python(repo / ".venv")).touch()
+    assert path() == os.pathsep.join([str(repo / ".venv" / folder), "/p"])
+    approved = tmp_path / "set" / "env"
+    (approved / folder).mkdir(parents=True)
+    Path(environment_python(approved)).touch()
+    assert path(python=str(approved), set=str(tmp_path / "set")) == os.pathsep.join([str(approved / folder), "/p"])
+
+
 def test_check_env_without_python_names_no_environment(repo):
     env = krun_env.check_env(record_of(repo), repo, {"kind": "vitest", "cwd": "."}, environ={"PYTHONPATH": "x"})
     assert not {"UV_PROJECT_ENVIRONMENT", "KATA_CHECK_PYTHON", "PYTHONPATH"} & set(env)
