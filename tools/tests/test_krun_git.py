@@ -525,15 +525,18 @@ def test_a3_14_settings_files_inside_the_project_are_refused(repo, tree, own_hom
 
 @posix_only
 def test_l31_lfs_settings_need_a_git_lfs_outside_the_project(repo, tmp_path, monkeypatch):
-    plain_git(repo, "config", "filter.lfs.clean", "git-lfs clean -- %f")
+    # All three, because some computers set up Git LFS for everyone. The result is the same there.
+    for key, value in {"clean": "git-lfs clean -- %f", "process": "git-lfs filter-process", "smudge": "git-lfs smudge -- %f"}.items():
+        plain_git(repo, "config", f"filter.lfs.{key}", value)
+    keys = ("filter.lfs.clean", "filter.lfs.process", "filter.lfs.smudge")
     tools = tmp_path / "tools"
     tools.mkdir()
     (tools / "git").symlink_to(shutil.which("git"))
     monkeypatch.setenv("PATH", str(tools))
-    assert codes(krun_git.vet_settings(repo, None)) == [("program-missing", ("filter.lfs.clean",))]
+    assert codes(krun_git.vet_settings(repo, None)) == [("program-missing", (key,)) for key in keys]
     program(repo / "bin" / "git-lfs")
     (tools / "git-lfs").symlink_to(repo / "bin" / "git-lfs")
-    assert codes(krun_git.vet_settings(repo, None)) == [("program-in-project", ("filter.lfs.clean",))]
+    assert codes(krun_git.vet_settings(repo, None)) == [("program-in-project", (key,)) for key in keys]
 
 
 # --------------------------------------------------------------------------- #
