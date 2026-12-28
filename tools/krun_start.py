@@ -148,7 +148,7 @@ def _refuse_unfinished(run: Run, notes: list[str]) -> None:
         why = f"the last evaluation ended with {said['verdict']}" if said else "it has no finished evaluation"
     elif items := [task for task in krun_worktree._plan(run).tasks if krun_record.task_state(run, task) != "merged-and-checked"]:
         why = f"these tasks are not merged and checked: {', '.join(items)}"
-    elif items := _work_since(run, said["tested"]):
+    elif items := krun_resume.work_since(run, said["tested"]):
         why = f"these commits came after its evaluation: {', '.join(items)}"
     if why:
         raise Refusal("already-frozen", f"the plan is committed, and its work has not passed: {why}. Only a contract commit changes this plan. "
@@ -158,12 +158,6 @@ def _refuse_unfinished(run: Run, notes: list[str]) -> None:
         if not run.record["attended"]:
             raise Refusal("sprint-unverified", f"{text}. Nobody is there to decide, so the series stops here", said["unverified"])
         notes.append(f"Attention: {text}. Go on only if the operator has decided that.")
-
-
-def _work_since(run: Run, tested: str) -> list[str]:
-    """The commits of the integration branch since the evaluated one that can hold more than documents."""
-    made = git(run.repo, "rev-list", "--first-parent", f"{tested}..{run.record['integration']['commit']}").out.split()
-    return [commit for commit in made if krun_resume._commit(run, commit).trailers.get("Kata-Kind") not in (["freeze"], ["closeout"])]
 
 
 def _read_plan(run: Run, given: str, root: Path) -> tuple[Plan, bytes]:

@@ -318,3 +318,10 @@ be told apart (AM-46).
 - The final security scan of the finished work has no `krun` operation. On Codex the evaluator runs it.
 - `kata-debrief` still names `.kata/CLOSEOUT.md` and `.kata/closeout.html`. `kata-closeout` says which files are meant.
 - Conductor corrections: the texts on sprint series and on the kept verdict (AM-68, AM-69), the order of an install in `BINDINGS.md`, two places in `CONTEXT.md` and `BRAND.md`.
+
+## T25, the whole flow
+- `test_krun_flow.py` drives `krun.main` from `preflight` to `close` on both hosts and kills it with SIGKILL at every kind of fault point. It takes about four minutes. After a kill a scripted conductor follows
+  the texts of `status` and `resume` word for word, half of the time as another session.
+- It found six wrong step texts (AM-71). Four more breaks were planted in copies, and it caught them.
+- Limits: workers, `codex` and its sandbox are stand-ins, and so is the list of running programs. A kill between making a thing and recording it is only tried for the merge.
+- Speed: `krun_env.program_path` looks at every folder of `PATH` for each Git call. With a long `PATH` that is about a quarter of the time of a call. Not changed.

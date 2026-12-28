@@ -692,7 +692,19 @@ def test_unattended_an_edit_in_main_parks_one_task(tmp_path):
     refused(kit, "main-changed", lambda: kit.task_commit("a.txt"), "b.txt")
     [question] = kit.record["questions"]
     assert kit.state("T1") == "parked" and question["task"] == "T1" and "b.txt" in question["text"]
+    assert "accept-main-change" not in question["text"]  # the run went on with the edited file, so that would be refused
     assert kit.task_commit("b.txt", task="T2").exit == 0
+
+
+def test_unattended_the_parked_task_names_an_answer_that_works(tmp_path):
+    kit = Kit(tmp_path, files={".gitignore": ".kata/\n"}, attended=False)
+    write(kit.path() / "a.txt", "better\n")
+    write(kit.repo / "kata.config", '{"mode": "standard"}\n')
+    refused(kit, "main-changed", lambda: kit.task_commit("a.txt"), "kata.config")
+    [question] = kit.record["questions"]
+    [(kind, shown)] = re.findall(r"--kind (\S+) --shown ([0-9a-f]+)", question["text"])
+    assert kind == "accept-inputs"
+    accept(kit, kind, shown)
 
 
 @pytest.mark.parametrize("kind", ["accept-main-change", "accept-inputs"])
@@ -1168,7 +1180,7 @@ def test_an_edit_in_main_stops_one_commit_of_the_conductor(tmp_path):
     kit = Kit(tmp_path / "unattended", attended=False)
     write(kit.integration / HANDOFF, "next\n")
     write(kit.repo / "b.txt", "an edit\n")
-    refused(kit, "main-changed", lambda: kit.commit("closeout", HANDOFF), "b.txt")
+    assert "accept-main-change" not in refused(kit, "main-changed", lambda: kit.commit("closeout", HANDOFF), "b.txt").message
     assert kit.commit("closeout", HANDOFF).exit == 0 and kit.record["questions"] == []
 
 

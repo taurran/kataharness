@@ -182,6 +182,28 @@ def test_l6_a_sprint_starts_only_from_one_that_has_passed(tmp_path):
     assert kit.start_checks().exit == 0
 
 
+def test_l24_the_next_step_follows_the_last_evaluation(tmp_path):
+    """Another session has only this text. It may neither judge a judged run again nor take NEEDS_WORK for a pass."""
+    kit = Kit(tmp_path)
+    kit.build("T1", {"a.txt": "one\n"})
+
+    def step() -> str:
+        [text] = kit.status()[1]
+        return text
+
+    assert "Go on with the evaluation" in step()
+    kit.judge("NEEDS_WORK")
+    assert "NEEDS_WORK" in step() and "--repair" in step() and "closeout" not in step()
+    kit.judge("PASS", "AC-3")
+    assert "UNVERIFIED" in step() and "AC-3" in step() and "closeout" in step()
+    kit.judge()
+    for turn in range(2):
+        assert "the evaluation passed" in step() and "closeout" in step() and "Go on with the evaluation" not in step()
+        kit.commit("closeout", {".planning/HANDOFF.md": f"next {turn}\n"})
+    kit.build("T1", {"a.txt": "two\n"}, repair="the evaluator wants more")
+    assert "Go on with the evaluation" in step()  # the verdict is older than the merge
+
+
 @pytest.mark.parametrize("attended", [True, False])
 def test_l24_nobody_goes_past_unverified_without_the_operator(tmp_path, attended):
     kit = Kit(tmp_path, attended=attended)
