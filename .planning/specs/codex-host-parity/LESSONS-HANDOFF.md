@@ -1,13 +1,13 @@
 # Lessons of the Codex host parity run, for later synthesis
 
-Written at the end of the run of 2026-12-27. The run had no vault (ledger D2): the operator's vault is on another computer. Whoever works there next
-turns these entries into notes. Nothing here changes a skill yet; that is work for `kata-improve`.
+Written at the end of the run of 2026-12-27. The run had no vault (ledger D2). The operator
+turns these entries into notes later. Nothing here changes a skill yet; that is work for `kata-improve`.
 
 ## What happened, and what follows from it
 
 | # | What happened | What it cost | Rule to keep |
 |---|---|---|---|
-| 1 | Several builders ran the full test suite at the same time in their own worktrees. The laptop stood on a soft surface and overheated | The build stopped; the operator did not know how long it had run hot | Limit parallel work by measured load and heat, not by a fixed number of builders. Builders differ: one that edits text costs nothing, one that runs a suite uses every core. The conductor runs the full suite once, after a merge |
+| 1 | Several builders ran the full test suite at the same time in their own worktrees, and the computer overheated | The build stopped | Limit parallel work by measured load and heat, not by a fixed number of builders. Builders differ: one that edits text costs nothing, one that runs a suite uses every core. The conductor runs the full suite once, after a merge |
 | 2 | A test command ended in a pipe, so its exit code was that of `tail`. A failing test was merged | One bad merge | Write the output to a file, read the exit code of the test program, then show the file |
 | 3 | `set -e` did not stop a chain of commands in `zsh`, and a pattern without a match ended a whole command line. A commit was made although no test had run | One commit without proof | Before a commit, look for the line that gives the number of tests. No line, no commit |
 | 4 | A new test failed because of a typing error in the test, not because of the defect | A fix that proved nothing | Read why a test is red before writing the fix |
@@ -22,14 +22,15 @@ turns these entries into notes. Nothing here changes a skill yet; that is work f
 
 ## About Codex, as seen with 0.180.0-alpha.5.1
 
-- The app ignores `approvals_reviewer` in the project's settings. The operator chooses in the chat, and it counts from the next message.
+- In these trials the app ignored `approvals_reviewer` in the project's settings. The operator chooses in the chat, and it counts from the next message.
 - Stopping a worker leaves its programs running. Kata has to look for them itself.
-- A read-only setting for a worker was not enforced. An evaluator's edits can only be detected.
+- In `codex exec` a read-only setting for a worker was not enforced. An evaluator's edits can only be detected.
 - After an interruption a new chat knows nothing. Everything that a run needs has to be in files.
 
 ## Left for later
 
 - Kata Notify: https://github.com/taurran/kataharness/issues/80.
 - A model ladder for Codex (D13), the mapping of plain JavaScript (D17), runs in the app's own worktree mode (D20).
+- Codex workers of Claude Code get the unfiltered `PATH` (`tools/kata_dispatch.py`), see the closeout report.
 - The Git guard hook does not resolve shell variables in a path.
 - An operation for the final security scan on Codex.

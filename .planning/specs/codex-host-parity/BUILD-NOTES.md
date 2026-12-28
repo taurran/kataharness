@@ -69,7 +69,7 @@ Facts from finished tasks that later tasks need. The conductor keeps this file. 
 - T17: a crash during a proof can leave `.kata-probe-<16 hex>/` beside the root, with at most one empty file. It is not a run item. `sweep` removes
   it when it holds nothing else, and names it otherwise.
 - Tests with a fake `codex` put only the fake's folder on `PATH`. Otherwise the real program can start with the user's real settings.
-- T21 states these limits: Linux and Windows are unverified. On Linux, `codex` may look for its sandbox helper on the project's `PATH`. On Windows a
+- T21 states these limits: Linux and Windows are unverified. On Linux, `codex` may look for its sandbox helper on `PATH`; since AM-89 that has no project folder. On Windows a
   `codex.cmd` is refused, because it needs a shell outside the sandbox.
 
 ## T10, TypeScript contracts
@@ -350,6 +350,6 @@ be told apart (AM-46).
   starting check and led to AM-86. No complete run has used AM-89.
 - A9.3 was not run as written, in `P1`: the `claude` command on this Mac is not signed in. In a Claude Code session of the desktop app, on this repository, the session-start hook told the session after a compaction to go to the
   handoff while the session was in the top folder. In the subfolder `tools` it said that there is none (AM-88). The corrected hook was only run by hand. `/kata-status` handed over to `kata-board`; there was no board to show.
-- AM-89 came from the final evaluation, not from a trial. What `codex` looks up on Linux was not observed; the change makes it not matter. On Windows the `PATH` is passed on as before.
+- AM-89 came from the final evaluation, not from a trial. By design no project folder is on the `PATH` of `codex` itself any more. What it looks up on Linux was not observed. On Windows the `PATH` is passed on as before.
 - Known limit: the Git guard hook of Claude Code does not resolve shell variables in a path (`git -C "$dir" commit`), so it does not notice a commit to `main` that is written that way.
 - The base was looked up again after the trials (L45): `origin/master` is still `b09dd90`.
