@@ -1497,7 +1497,7 @@ def _hooks_verb(args, use_json: bool, auto_compact_window: int | None = None) ->
 
     Consent flow (CG-L2, FROZEN): print the unified settings diff + the explicit
     disclosure that these are GLOBAL hooks affecting every Claude Code session on the
-    machine (containment = each hook's F-3 kata-scope gate), then require interactive
+    machine, and which of them act outside Kata projects (AM-87), then require interactive
     confirmation or ``--yes``.  ``--dry-run`` prints the diff and writes nothing.
     Headless ``--json``: machine JSON report to stdout, human notes to stderr.
 
@@ -1624,9 +1624,11 @@ def _hooks_verb(args, use_json: bool, auto_compact_window: int | None = None) ->
         )
     _emit(
         f"DISCLOSURE: these are GLOBAL {host} hooks — once installed they run in "
-        f"EVERY {host} session on this machine, not only kata runs. Containment: "
-        "each hook's kata-scope gate exits silently unless the session's cwd shows "
-        "kata-run evidence (a .kata/ dir or kata.config file).",
+        f"EVERY {host} session on this machine, not only kata runs. "
+        + ("One of them acts in EVERY repository: the Git guard refuses an agent's commits, merges and pushes "
+           "to the default branch. The others " if host != "Codex" else "They ")
+        + "do nothing in a project without Kata (no .kata folder, kata.config or .planning/HANDOFF.md). "
+        f"To undo: the same command with --uninstall-hooks instead of --install-hooks.",
         as_json=use_json,
     )
 

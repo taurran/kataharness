@@ -1143,6 +1143,57 @@ def test_a12_2_unmerged_and_unchecked_worktrees_are_kept(tmp_path):
     keep(kit, path, "no integration check has passed")
 
 
+def replaced(tmp_path: Path, spoil: Callable[[Path], None] = lambda path: None, finish: bool = True) -> tuple[Kit, Path]:
+    """A task whose first worker was stopped, and whose second attempt is merged and checked when ``finish`` is true."""
+    kit = Kit(tmp_path)
+    kit.start()
+    path = kit.path()
+    spoil(path)
+    kit.stop_check()
+    kit.start(retry=True)
+    if finish:
+        kit.commit()
+        kit.integrate()
+        kit.check()
+    return kit, path
+
+
+def test_l19_an_empty_worktree_of_a_replaced_attempt_is_removed(tmp_path):
+    kit, path = replaced(tmp_path)
+    write(path / ".kata" / "reports" / "T1.json", "{}\n")
+    branches = kit.branches()
+    removal = kit.remove(path)
+    assert removal.removed and "a later attempt" in removal.why and not path.exists() and f"{path}\n" not in kit.listed()
+    assert kit.branches() == branches
+    assert everything(kit.dir / "diffs" / f"worktree-{kit.item(path)['id']}") == {".kata/reports/T1.json": "{}\n"}
+
+
+def test_l19_a_replaced_attempt_goes_with_also_remove_finished(tmp_path):
+    kit, path = replaced(tmp_path)
+    data = kit.start("T2", also_remove_finished=True)
+    assert not path.exists() and str(path) in str(data)
+
+
+def own_commit(path: Path) -> None:
+    write(path / "own.txt", "own\n")
+    plain_git(path, "add", "-A")
+    plain_git(path, "commit", "-q", "-m", "own work")
+
+
+@pytest.mark.parametrize("spoil, word", [
+    (lambda path: write(path / "a.txt", "unfinished\n"), "a.txt"),
+    (own_commit, "not merged"),
+])
+def test_l19_a_replaced_attempt_with_work_in_it_is_kept(tmp_path, spoil, word):
+    kit, path = replaced(tmp_path, spoil)
+    keep(kit, path, word)
+
+
+def test_l19_a_replaced_attempt_is_kept_until_the_later_one_is_merged_and_checked(tmp_path):
+    kit, path = replaced(tmp_path, finish=False)
+    keep(kit, path, "not merged")
+
+
 @pytest.mark.parametrize("result", [
     {"level": "task"}, {"level": "integration", "verdict": "FAIL"}, {"level": "integration", "partial": True},
     {"level": "integration", "commit": None}, {"level": "integration", "commit": "start"}, {"level": "integration", "commit": "0" * 40},

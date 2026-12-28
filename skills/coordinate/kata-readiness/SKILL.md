@@ -30,7 +30,7 @@ each a checklist; report PASS / WARN / BLOCK per item and an overall verdict.
 ## Scope 1 — harness health
 - Skills tree present and the validator is green (`tools/` → `uv run python validate_skills.py`, exit 0). On Codex the skills
   come from Kata's installed copy, so the next item takes the place of this one.
-- **Kata's installed copy is whole:** `krun verify-install --platform codex`, or `--platform claude`, exits 0. ([[kata-orient]],
+- **Kata's installed copy is whole:** `krun verify-install --repo <main checkout> --platform codex`, or `--platform claude`, exits 0. ([[kata-orient]],
   *Resume flow*, says how to start `krun`.) Exit 6, or no copy: on Codex **BLOCK**; on Claude Code **WARN**, because the run can be
   planned, but no worktree can be created. The refusal names the install command.
 - Required host tools on PATH for the chosen run (e.g. `git`, the test runner, `uv`/language toolchain). When Codex builds and the

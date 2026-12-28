@@ -755,7 +755,7 @@ uses a shell. A runner's `cwd` is applied inside the sandbox, by a wrapper that 
 `/bin/sh -c 'cd "$1" && shift && exec "$@"' sh <cwd> <argv>`. The sandbox root stays the worktree root.
 
 **L23. Check environment. (D34, D39)** `krun_env.check_env(record, root, runner) -> dict` starts from the operator's
-environment as it was before L12 changed Kata's own, keeps the project's normal `PATH`, removes inherited `GIT_*`, `PYTEST_ADDOPTS`, `UV_*`, `VIRTUAL_ENV`,
+environment as it was before L12 changed Kata's own, keeps the project's normal `PATH` (behind the environment's own programs, AM-86), removes inherited `GIT_*`, `PYTEST_ADDOPTS`, `UV_*`, `VIRTUAL_ENV`,
 `PYTHONHOME`, `PYTHONPATH` and `PYTHONSTARTUP`, and sets:
 
 | Variable | Value |
@@ -1339,7 +1339,7 @@ Each claim is checked by a test named in section 7 or by an existing test that m
 | BC-11 | `shell=True` stays confined to `mutation_run.py` and `run_result.py` | `tools/tests/test_exec_safety.py:33` list unchanged |
 | BC-12 | `resolve_roles` with the default host gives the same result for every valid input | Existing `test_kata_roles.py`, except the message text |
 | BC-13 | A Claude Code run without Codex workers still commits, checks and gates with ordinary Git and `gate_emit` | A scripted Claude-host run in a temporary repository |
-| BC-14 | The Claude slash commands, hooks and status line keep their files and names, and hook output is unchanged when no run record exists | Existing `test_claude_hooks.py`, `test_install_commands.py` |
+| BC-14 | The Claude slash commands, hooks and status line keep their files and names, and hook output is unchanged when no run record exists, except that the session-start hook is silent in a project without Kata (AM-87) | Existing `test_claude_hooks.py`, `test_install_commands.py` |
 | BC-15 | No tracked `.ts`, `.tsx`, `.js` or `package.json` exists outside `tools/tests/fixtures/`. The base commit has none | A test over `git ls-files` with an empty exception list |
 
 **Intended changes, not regressions.** Tests that pin the old behaviour are edited, and the pull request lists each one:
@@ -1636,4 +1636,7 @@ offline experiment before it was written.
 | AM-82 | L27 | The skip for one commit exists also for a `freeze`, `contract` or `closeout` commit: `commit:<kind>#<n>`, where `<n>` is its place on the integration branch. The question names the scope | L27 promises it for every commit; only task commits had it | T13, T6, T19 |
 | AM-83 | 2.4, L19, L21, L23, L24, AM-68 | On Claude Code the evaluator runs the evaluation check, into `.kata/reports/evaluation/`, and the conductor registers it; on Codex the conductor runs it before the evaluator starts. On Codex there is no `concurrency.json`. A proof whose test fails before the line is removed gets its own reason. The copies of a check lie in `.kata/copies` of the worktree that is checked, as L23 says, not L19. AM-68 replaces the first sentence of AM-62, not its last one | The texts named two owners and two places; a wrong path in `test_cmd` looked like a weak test; two references in this document were wrong | T16, T22, T24 |
 | AM-84 | L41, L42 | Aliases are read from every tsconfig that can apply to a file: the nearest one, the projects that it references, `tsconfig.*.json` beside or above it, and what they extend, also from an installed package. Where several apply and disagree, each answer counts. A configuration that is named but missing is listed in `unparsedFiles`. An import that it may define, and that is neither a declared package nor part of Node.js, is listed in `unresolvedImports`, and the two import checks raise on it. An incremental map is the same as a full one | With aliases in `tsconfig.app.json`, the usual layout of Vite, both checks passed what they have to refuse. A file that was added later got no edges | T2, T10 |
+| AM-85 | L19 | The worktree of a stopped attempt that holds no commit and no other file goes with the sweep or `--also-remove-finished`, once a later attempt of the task is merged and checked. With any work in it, it is kept as before | In a live run a worker whose session had ended left an empty worktree that no later sweep would have removed | T11 |
+| AM-86 | L23, L29 | A check puts the program folder of the approved or the project's environment first on `PATH`, when that environment has a Python. Kata's own programs are still looked up without it | The Codex app does not activate an environment. `python -m pytest` was not found there, and in an activated terminal it would have used the project's environment instead of a newly approved one | T1 |
+| AM-87 | L4, BC-14 | On Claude Code the session-start hook prints nothing in a project without `.kata`, `kata.config` or a handoff. The text shown before hooks are installed says that the Git guard acts in every repository | After a compaction the hook told sessions in unrelated projects to rebuild Kata's context, and the text said that no hook acts there | T5, T18 |
 | AM-38 | Front text, sections 6 and 13 | Stale text corrected | Consistency | C-m7 |

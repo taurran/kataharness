@@ -14,7 +14,9 @@ Contract (DESIGN CA-L18; protocol/handoff.md:7):
   own ``.planning/HANDOFF.md`` is used and the output is the same as before.
 - The instruction carries the CA-L19 staleness rule pointer (defined in protocol/handoff.md
   + kata-orient; this hook only references it) and the kata-orient 3-tier rebuild.
-- Absent ``.planning/HANDOFF.md`` ⇒ the injected context says so and points at a kata-orient
+- A project with neither a handoff nor a ``.kata`` folder or ``kata.config`` at or above the session's
+  folder does not use Kata: nothing is printed (AM-87). The hook runs in every session on the machine.
+- Absent ``.planning/HANDOFF.md`` in a Kata project ⇒ the injected context says so and points at a kata-orient
   full 3-tier rebuild (degradation §4 row 8).
 - The matcher set (which SessionStart sources fire this hook) lives in the settings snippet;
   this hook additionally guards on ``source`` so a non-anchor source (startup/clear) is a
@@ -76,6 +78,16 @@ def _run_handoff(base: Path) -> str | None:
         return None
 
 
+def _uses_kata(base: Path) -> bool:
+    """True when the session's folder, or one above it, shows that Kata is used there."""
+    tools_dir = str(Path(__file__).resolve().parents[3] / "tools")
+    if tools_dir not in sys.path:
+        sys.path.insert(0, tools_dir)
+    import kata_scope  # noqa: PLC0415  (path must be set first)
+
+    return kata_scope.is_kata_scope(base.resolve())
+
+
 def _describe(location: str) -> str:
     """How the agent reaches a handoff that ``find_handoff`` returned."""
     if os.path.isabs(location):
@@ -122,6 +134,8 @@ def _main() -> None:
     base = _resolve_base(payload)
     location = _run_handoff(base)
     handoff_exists = location is not None or (base / _HANDOFF_REL).is_file()
+    if not handoff_exists and not _uses_kata(base):
+        return
     context = _build_context(handoff_exists=handoff_exists, location=location)
 
     print(

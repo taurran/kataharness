@@ -780,7 +780,7 @@ def check_env(
     """The environment of a check that runs in ``root`` (L23).
 
     ``runner`` is one entry of ``testRunners``, or None for a plain command. The project's own ``PATH``
-    stays. ``UV_PROJECT_ENVIRONMENT`` and ``KATA_CHECK_PYTHON`` are left out only when the project has
+    stays, behind the programs of the environment (AM-86). ``UV_PROJECT_ENVIRONMENT`` and ``KATA_CHECK_PYTHON`` are left out only when the project has
     no ``pyproject.toml`` and no approved environment.
     """
     runner = runner or {}
@@ -802,7 +802,10 @@ def check_env(
     environment = packages.get("python") or _project_environment(main, runner.get("cwd") or ".")
     if environment:
         env["UV_PROJECT_ENVIRONMENT"] = str(environment)
-        env["KATA_CHECK_PYTHON"] = str(Path(environment, *_ENVIRONMENT_PYTHON))
+        python = Path(environment, *_ENVIRONMENT_PYTHON)
+        env["KATA_CHECK_PYTHON"] = str(python)
+        if python.is_file():  # as activating it would: `python` and `pytest` mean this environment in every session
+            env["PATH"] = os.pathsep.join([str(python.parent), *filter(None, [env.get("PATH")])])
     folders = source_folders(root)
     if runner.get("kind") == "pytest":
         folders.append(str(Path(__file__).resolve().parent / "pytest_plugin"))

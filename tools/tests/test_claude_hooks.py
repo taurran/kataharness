@@ -122,7 +122,16 @@ class TestSessionStartSubprocess:
         assert out["hookSpecificOutput"]["hookEventName"] == "SessionStart"
         assert ".planning/HANDOFF.md" in ctx
 
-    def test_compact_without_handoff_points_at_rebuild(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize("source", ["compact", "resume"])
+    def test_a_project_without_kata_hears_nothing(self, tmp_path: Path, source: str) -> None:
+        """The hook is installed for every session on the machine (AM-87)."""
+        cp = self._emit(source, tmp_path)
+        assert (cp.returncode, cp.stdout, cp.stderr) == (0, "", "")
+
+    @pytest.mark.parametrize("evidence", [".kata/", "kata.config"])
+    def test_compact_without_handoff_points_at_rebuild(self, tmp_path: Path, evidence: str) -> None:
+        place = tmp_path / evidence
+        place.mkdir() if evidence.endswith("/") else place.write_text("{}", encoding="utf-8")
         cp = self._emit("compact", tmp_path)  # no HANDOFF.md written
         assert cp.returncode == 0
         ctx = json.loads(cp.stdout)["hookSpecificOutput"]["additionalContext"]

@@ -608,6 +608,13 @@ class TestInstallCliWiring:
         result = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
         assert result["dryRun"] is True
 
+    def test_the_disclosure_says_which_hook_acts_in_every_repository(self, tmp_path, monkeypatch, capsys):
+        """AM-87: the Git guard is not limited to Kata projects, and the text must not say that it is."""
+        assert self._run(tmp_path, "--install-hooks", "--dry-run", "--yes") == 0
+        printed = "".join(capsys.readouterr())
+        assert "in EVERY repository" in printed and "default branch" in printed and "--uninstall-hooks" in printed
+        assert "each hook's kata-scope gate" not in printed
+
     def test_install_hooks_headless_without_yes_refused(self, tmp_path: Path, capsys) -> None:
         # pytest's stdin is not a TTY and --yes is absent ⇒ consent REFUSED, exit 2 USAGE
         rc = self._run(tmp_path, "--install-hooks")
