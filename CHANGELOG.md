@@ -10,6 +10,25 @@ semver is tracked independently in each skill's frontmatter `version` field — 
 
 ## [Unreleased]
 
+### Added — Codex can conduct a Kata run (2026-12-27)
+
+Built, not yet verified: the tests use stand-ins for Codex and its workers. No complete run has been conducted by a real Codex session yet.
+
+- **Added:** `krun` (`tools/krun.py` and the `krun_*` modules), one command for the steps that must not depend on a session's memory: begin,
+  starting checks, task worktrees, commits, integration, checks, evaluation, resume, sweep and close. A run has a record in the common Git
+  folder, so another session can go on with it. One run at a time for each repository when Codex takes part.
+- **Added:** `adapters/codex/` with `BINDINGS.md` and two optional hooks. `install.sh --platform codex` makes a hashed copy of one commit in
+  `~/.kata-install/` and links the skills into `~/.agents/skills`.
+- **Added:** TypeScript and JavaScript: test runners `vitest` and `jest` (`testRunners` in `kata.config`), code map, contracts and
+  ownership checks. Kata itself stays Python.
+- **Added:** package installs during a run with npm and `uv` only, each one shown and approved first.
+- **Changed:** a finished run removes its worktrees and temporary copies, and names what it kept and why. It deletes no branch.
+- **Changed:** the closeout report is committed on the run's branch in `.planning/specs/<run-id>/`; the HTML is in the run record. Undo means
+  leaving that branch unmerged; Kata no longer offers a hard reset.
+- **Changed:** an evaluation can end `UNVERIFIED`: not a pass, not a failure. Tests that the operator skips are reported as "not run".
+- **Claude Code** works as before with ordinary Git and `gate_emit.py`; `krun` keeps the record.
+- Design, amendments and limits: `.planning/specs/codex-host-parity/`.
+
 ### Added — delta gate: never test unchanged code twice (2026-12-02)
 
 Owner rule from a real run, where a planned two-day serial gate re-ran every planted-break list and
