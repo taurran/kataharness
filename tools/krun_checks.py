@@ -769,7 +769,9 @@ def _why_not_proved(ran: _Ran, records: list[dict] | None) -> list[str]:
         reasons.append(f"the proofs were stopped after {TIMEOUT:g} seconds")
     if records is None:
         return reasons or ["nothing was proved"]
-    return reasons + [f"record {number} proves nothing: its test does not fail without the line"
+    return reasons + [f"record {number} proves nothing: its test " + (
+        "does not fail without the line" if record.get("baselinePassed", True) else
+        "fails already with the line in place. Look at test_cmd first: it runs in the nearest folder above the source file with a pyproject.toml")
                       for number, record in enumerate(records, 1) if not record["nonVacuous"]]
 
 
@@ -1119,6 +1121,8 @@ def op_verdict(run: Run, args: Namespace) -> OpResult:
 def _reasons_for_work(run: Run, evaluator: str, full: Iterable[Mapping]) -> list[str]:
     """Why the result is ``NEEDS_WORK``. One failed full check is enough, also when a later one passed."""
     reasons = ["the evaluator says NEEDS_WORK"] if evaluator != "PASS" else []
+    if left := krun_worktree.unfinished(run):
+        reasons.append(f"planned, but not merged and checked: {', '.join(left)}")
     expected = sorted(_expected(run.record["choices"]))
     for result in full:
         if result["verdict"] != PASS:

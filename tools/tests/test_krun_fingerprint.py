@@ -1135,3 +1135,18 @@ def test_l32_the_operation_takes_one_of_its_two_arguments(world):
 def test_l18_kata_says_detected():
     text = Path(fp.__file__).read_text(encoding="utf-8").lower()
     assert "detects" in text and "prevent" not in text
+
+
+def test_l15_an_edit_that_git_was_told_to_overlook_is_copied_and_watched(world):
+    """Such files hold local settings, and nobody would hear that they are missing in the run."""
+    for option, name in (("--skip-worktree", "a.txt"), ("--assume-unchanged", "b.txt")):
+        plain_git(world.repo, "update-index", option, name)
+    assert not {"a.txt", "b.txt"} & set(measure_main(world.repo).files)
+    write(world.repo, "a.txt", "local\n")
+    write(world.repo, "b.txt", "local\n")
+    state = measure_main(world.repo)
+    assert {"a.txt", "b.txt"} <= set(state.files) and {"a.txt", "b.txt"} <= set(state.copies)
+    (world.repo / "a.txt").unlink()  # with this mark a missing file is what the operator asked Git for
+    (world.repo / "b.txt").unlink()
+    found = measure_main(world.repo).files
+    assert "a.txt" not in found and found["b.txt"] == "deleted"

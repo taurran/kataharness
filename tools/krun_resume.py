@@ -427,7 +427,7 @@ def _after_the_last_task(judged: Mapping | None) -> str:
     done, result = "Every task is merged and checked", judged and judged["verdict"]
     if result == "NEEDS_WORK":
         return (f"{done}, but the last evaluation ended with NEEDS_WORK: {'; '.join(judged['reasons'])}. Repair it with "
-                "`krun task-start --task <task> --repair \"<reason>\"`, then evaluate again.")
+                "`krun task-start --task <task> --repair \"<reason>\"`, then evaluate again. If the operator has settled it with a choice, only evaluate again.")
     rest = ("the closeout commit, `krun sweep` and `krun close`. In a sprint series the next sprint takes the place of `krun close`: "
             "`krun start-checks --plan <its plan in the integration worktree>`.")
     if result == "UNVERIFIED":

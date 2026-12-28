@@ -188,6 +188,10 @@ class Kit:
             write(self.repo / path, plan_text(tasks, **more))
         return (self.repo / path).read_text(encoding="utf-8")
 
+    def revise(self) -> None:
+        """The plan in ``<main>`` is no longer the committed one, so it waits for its freeze commit."""
+        write(self.repo / PLAN_PATH, self.plan() + "\nRevised.\n")
+
     # the operations
 
     def start(self, scan: str | None = None, plan: str = PLAN_PATH, fault: Callable[[str], None] | None = None) -> OpResult:
@@ -294,6 +298,7 @@ def test_negative_done_stays_false_while_a_recorded_question_is_open(tmp_path):
 @posix
 def test_negative_a_repeat_that_finds_something_new_takes_done_back(tmp_path):
     kit = Kit(tmp_path, GATE)
+    kit.revise()
     assert kit.start().exit == 0 and kit.check["done"] is True
     kit.accept_config({**GATE, "target": {"baselineGate": "exit 4"}})
     kit.asked("starting-check-failed")
@@ -401,6 +406,7 @@ def every_start(monkeypatch, kit: Kit) -> list[list[str]]:
 @posix
 def test_c_b1_claude_alone_saves_the_plan_and_starts_nothing_but_git(tmp_path, monkeypatch):
     kit = Kit(tmp_path, host="claude", builds=False, hooks=FAILING_HOOK, codex=False)
+    kit.revise()
     started = every_start(monkeypatch, kit)
     items = kit.record["items"]
     done = kit.start("exit 1")
@@ -510,6 +516,7 @@ def test_c_b5_claude_alone_has_no_such_rule(tmp_path):
 @posix
 def test_a_plan_that_cannot_be_used_is_refused_and_changes_nothing(tmp_path):
     kit = Kit(tmp_path, GATE, files=PASSING)
+    kit.revise()
     assert kit.start().exit == 0
     before = kit.record
     for tasks, more, code in (({"T1": ["a"], "T2": ["a"]}, {}, "plan-invalid"), (TASKS, {"status": "draft"}, "plan-not-frozen"),
@@ -697,6 +704,7 @@ def test_l24_a_required_scan_asks_and_goes_on_after_the_setting_was_accepted(tmp
 @pytest.mark.parametrize("edited", ["plan", "config", "intent"])
 def test_an_accepted_plan_or_config_is_not_checked_yet(tmp_path, edited):
     kit = Kit(tmp_path, GATE, files={**PASSING, "INTENT.md": "one\n"})
+    kit.revise()
     kit.start("true")
     assert kit.check["done"] is True
     path = {"plan": PLAN_PATH, "config": "kata.config", "intent": "INTENT.md"}[edited]
@@ -737,6 +745,22 @@ def test_l24_an_unknown_scan_setting_is_refused(tmp_path):
 # --------------------------------------------------------------------------- #
 # Signing (L25)
 # --------------------------------------------------------------------------- #
+
+@posix
+def test_l25_a_file_that_git_would_store_differently_is_named_at_the_start(tmp_path):
+    """Its own attribute says so. Otherwise it would count as changed in every worktree, and every commit would be refused."""
+    kit = Kit(tmp_path, GATE, files=PASSING)
+    (kit.repo / "old.txt").write_bytes(b"one\r\ntwo\r\n")
+    plain_git(kit.repo, "add", "old.txt")
+    write(kit.repo / ".gitattributes", "*.txt text\n")
+    plain_git(kit.repo, "add", ".gitattributes")
+    plain_git(kit.repo, "commit", "-q", "-m", "crlf")
+    commit = plain_git(kit.repo, "rev-parse", "HEAD")
+    kit.do(lambda run: (run.record["start"].update(commit=commit), run.save()))
+    with pytest.raises(Refusal, match="git add --renormalize") as caught:
+        kit.start()
+    assert (caught.value.code, caught.value.items) == ("not-normalized", ("old.txt",)) and kit.nothing_left()
+
 
 SIGNS = "cat >/dev/null; echo '[GNUPG:] SIG_CREATED x' >&2; echo '-----BEGIN PGP SIGNATURE-----'; echo '-----END PGP SIGNATURE-----'"
 
@@ -867,6 +891,7 @@ def test_a12_10_a_kill_before_any_question_is_asked_leaves_it_unanswered(tmp_pat
 @posix
 def test_a_kill_while_the_plan_is_saved_never_leaves_a_plan_that_counts_as_checked(tmp_path):
     kit = Kit(tmp_path, GATE, files=PASSING)
+    kit.revise()
     kit.start()
     kit.plan({"T1": ["app.py"]})
     with pytest.raises(Killed):
@@ -888,6 +913,7 @@ def test_a12_10_one_worktree_at_a_time(tmp_path):
 @posix
 def test_a12_10_a_worktree_that_cannot_be_deleted_is_said_and_stays_recorded(tmp_path, monkeypatch):
     kit = Kit(tmp_path, host="claude", tasks=TASKS)
+    kit.revise()
     monkeypatch.setattr(krun_worktree, "_delete_all", lambda root, rel: [rel])  # as when a program of the machine holds a file open
     done = kit.start()
     assert done.exit == 0 and any(str(kit.throwaways[0]) in note and "krun sweep" in note for note in done.notes)

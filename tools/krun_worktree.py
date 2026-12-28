@@ -713,6 +713,13 @@ def op_task_start(run: Run, args: Namespace) -> OpResult:
     return OpResult({**_brief(own, task, attempt), "mode": mode, "state": "running", "commit": None, "files": [], **finished}, notes=tuple(notes))
 
 
+def unfinished(run: Run) -> list[str]:
+    """The tasks of the current plan whose work is not merged and checked, each with its state."""
+    tasks = _plan(run).tasks if run.record["plan"]["commit"] else ()
+    states = {task: krun_record.task_state(run, task) for task in tasks}
+    return [f"{task} ({state})" for task, state in states.items() if state != "merged-and-checked"]
+
+
 def is_built_again(entry: Mapping) -> bool:
     """True for a task that a contract commit reset after its work was merged, until its new work is merged (L17).
 
@@ -975,7 +982,7 @@ def op_integrate(run: Run, args: Namespace) -> OpResult:
 def _merge(run: Run, path: Path, old: str, tip: str, task: str, number: int) -> str:
     """Make the merge commit and return it. A conflict is taken back and refused, never resolved."""
     message = f"Merge task {task}, attempt {number}\n\nKata-Run: {run.dir.name}\nKata-Kind: merge\nKata-Task: {task}\n"
-    options = ["--no-ff", "--no-verify", "--no-edit", "--no-autostash", "--no-log", "--cleanup=verbatim", "-m", message]
+    options = ["--no-ff", "--no-verify", "--no-edit", "--no-autostash", "--no-log", "--no-verify-signatures", "--cleanup=verbatim", "-m", message]
     if run.record["startingCheck"]["signing"] == "unsigned":  # the operator's choice of L25
         options.append("--no-gpg-sign")
     run.deps.fault("merge-started")

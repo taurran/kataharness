@@ -169,7 +169,7 @@ def test_l6_a_sprint_starts_only_from_one_that_has_passed(tmp_path):
     not_yet()  # nothing is built
     kit.build("T1", {"a.txt": "one\n"})
     kit.judge()
-    not_yet("T2")
+    not_yet()  # T2 is not built, so the result is NEEDS_WORK
     kit.build("T2", {"b.txt": "two\n"})
     not_yet()  # the verdict is older than the merge
     assert kit.judge("NEEDS_WORK")["verdict"] == "NEEDS_WORK"

@@ -89,8 +89,8 @@ On Codex the environment is the one of the installed copy: `"<set>/venv/bin/pyth
 options (`adapters/codex/BINDINGS.md`). It stops with exit 1 when the TypeScript parser is missing; it never leaves those files out silently.
 
 **What the map lacks** is written in `meta`, each field only when it is not empty: `unmappedFiles` (source files in other
-languages, counted by extension; JavaScript is one of them), `unparsedFiles` (files with syntax that the parser rejects) and `unresolvedImports` (imports whose alias leads to
-no file). `protocol/graph.md` defines them. Tell the reader of the map about them: such a file is not unused, the map just does not know it.
+languages, counted by extension; JavaScript is one of them), `unparsedFiles` (files with syntax that the parser rejects, and tsconfig files that are missing) and `unresolvedImports` (imports whose
+alias leads to no file, or that a missing tsconfig may define). `protocol/graph.md` defines them. Tell the reader of the map about them: such a file is not unused, the map just does not know it.
 
 **API:** `from graph_gen import build_graph; g = build_graph(root, files=None, prev=None) -> dict`
 

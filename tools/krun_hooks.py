@@ -27,6 +27,7 @@ from typing import NamedTuple
 
 import krun_env
 import krun_git
+import krun_pushblock
 import krun_record
 import krun_sandbox
 from krun_env import Question, Refusal
@@ -270,12 +271,23 @@ def changed_hooks(run: Run, worktree: str | os.PathLike[str], plan: Plan | None,
             same = _in_project(folder) and name not in tracked
         else:
             same = files.get(rel) == file.digest and not (modes and rel in copy and copy[rel].executable != file.executable)
-        if same or (push_block and Path(push_block) == base / rel):
+        if same or (push_block and Path(push_block) == base / rel) or _is_only_a_push_block(run, base, rel):
             continue
         if _in_project(folder) and _is_entry(run, rel, hooks["hooksDir"]) and _may_differ(run, plan, task, name, file, modes):
             continue
         changed.append(name)
     return changed
+
+
+def _is_only_a_push_block(run: Run, base: Path, rel: str) -> bool:
+    """Whether nothing but Kata's own block for some run came, went or was exchanged here. Kata never runs this hook."""
+    if base / rel != run.common / "hooks" / krun_pushblock.NAME:
+        return False
+    found = [place / rel for place in (base, run.dir / "hooks") if os.path.lexists(place / rel)]
+    try:
+        return all(krun_pushblock.is_block(run.repo, krun_env.read_in(path.parent, path.name)) for path in found)
+    except (OSError, Refusal):
+        return False
 
 
 def _may_differ(run: Run, plan: Plan | None, task: str | None, name: str, file: _File | None, modes: bool) -> bool:
@@ -449,7 +461,7 @@ def run_hooks(
 
     ``tree`` is the tree id of its index; another one is refused. ``message_file`` is a file directly in ``<run>/messages/``. When
     every hook passed and a message hook edited its copy, that text replaces it; otherwise it stays as it was. ``attempt`` is
-    ``"<task>#<n>"`` for a task commit, and makes a waiver of scope ``commit:<task>#<n>`` count. ``changed_hooks`` is the
+    ``"<task>#<n>"`` for a task commit or ``"<kind>#<n>"`` for one of the conductor, and makes a waiver of scope ``commit:<attempt>`` count. ``changed_hooks`` is the
     caller's to ask first.
 
     A failing hook gives ``ok`` false. When the sandbox cannot be used, ``Refusal`` comes through. The run is not saved here.
@@ -481,7 +493,7 @@ def skip_question(run: Run, entry: dict) -> Question:
     """What to ask about one hook that failed or was not tested. ``entry`` is from ``run_hooks`` or ``test_hooks``.
 
     The only options are to stop, and to skip this hook, which is left out where ``choice skip-hook`` would refuse it: later than
-    the start for the whole run, for a commit that belongs to no task, and during unattended work.
+    the start for the whole run, and during unattended work.
     """
     hook, attempt = entry["hook"], entry["attempt"]
     options = ["stop"]
@@ -497,6 +509,8 @@ def skip_question(run: Run, entry: dict) -> Question:
     lines.append("Kata does not know whether the sandbox or the hook's own check is the reason.")
     if len(options) > 1:
         lines.append(f"Skipping {hook} skips everything inside it, such as a secret scan.")
+        lines.append(f"To record that the operator chose it: `krun choice --kind skip-hook --name {hook} --scope "
+                     f"{'run' if entry['when'] == 'start' else f'commit:{attempt}'} --answer \"<the operator's own words>\"`.")
     return Question("hook-not-passed", "\n".join(lines), options, (hook,))
 
 

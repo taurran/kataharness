@@ -20,7 +20,7 @@ import os
 import re
 from argparse import Namespace
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 
 import krun_env
@@ -602,6 +602,13 @@ def op_close(run: Run, args: Namespace) -> OpResult:
                 or (entry.get("parkedFrom") == "running" and entry["attempts"][-1]["stop"] not in krun_record.SETTLED)]
         if busy:
             raise Refusal("still-running", f"these tasks still have a worker: {', '.join(busy)}. Stop them first, or use --incomplete", busy)
+        try:
+            left = kw.unfinished(run)
+        except Refusal as refusal:  # a plan that cannot be read does not keep a run open
+            left = [f"unknown, because {refusal.message}"]
+        if left:
+            done = _close(run, "close", incomplete=False)
+            return replace(done, notes=(f"The run ends without all of its planned work. Not merged and checked: {', '.join(left)}. Say so in the closeout.", *done.notes))
     return _close(run, "close", incomplete=args.incomplete)
 
 

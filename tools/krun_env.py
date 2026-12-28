@@ -178,11 +178,7 @@ def run(
         raise Refusal("cannot-start", f"{command[0]} could not be started: {why}", (command[0],)) from error
     timed_out = False
     try:
-        out, err = proc.communicate(data, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        timed_out = True
-        stop_group(proc, os.name)
-        out, err = _last_output(proc)
+        out, err, timed_out = _wait(proc, data, timeout)
     except BaseException:
         stop_group(proc, os.name)
         raise
@@ -190,6 +186,24 @@ def run(
     if timed_out:
         code = code or TIMEOUT_EXIT
     return Completed(command, code, _text(out), _text(err), timed_out)
+
+
+def _wait(proc: subprocess.Popen, data: bytes | None, timeout: float) -> tuple[bytes, bytes, bool]:
+    """The output, and whether the time was up. A program that the ended command left behind is stopped when it holds the output open."""
+    deadline, ended = time.monotonic() + timeout, None
+    while True:
+        now = time.monotonic()
+        try:
+            return *proc.communicate(data, timeout=max(0.0, min(deadline - now, 1.0))), False
+        except subprocess.TimeoutExpired:
+            data = None  # it is on its way already
+        now = time.monotonic()
+        if proc.poll() is not None:
+            ended = ended or now
+        late = ended is None and now >= deadline
+        if late or (ended is not None and now - ended >= STOP_WAIT):
+            stop_group(proc, os.name)
+            return *_last_output(proc), late
 
 
 def _last_output(proc: subprocess.Popen) -> tuple[bytes, bytes]:
@@ -730,6 +744,16 @@ def own_environment(
         for name, value in before.items():
             if environ.get(name) != value:
                 environ[name] = value
+
+
+#: What decides about the name and the signature of a commit.
+_IDENTITY = re.compile(r"GIT_(?:(?:AUTHOR|COMMITTER)_(?:NAME|EMAIL)|CONFIG(?:_.*)?)")
+
+
+def operator_identity(environ: Mapping[str, str] = os.environ) -> dict[str, str]:
+    """The ``GIT_*`` variables of the operator that decide about the name and signature of a commit. Kata's own calls do not see them."""
+    found = next((before for changed, before in _changed if changed is environ), environ)
+    return {name: value for name, value in found.items() if _IDENTITY.fullmatch(name)}
 
 
 def operator_environ(environ: Mapping[str, str] = os.environ) -> dict[str, str]:

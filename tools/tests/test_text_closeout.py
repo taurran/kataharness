@@ -183,7 +183,7 @@ def test_l24_on_codex_only_the_conductors_command_tests():
 def test_l24_claude_code_keeps_its_evaluation_apart_from_the_gate_result():
     section = _section(EVALUATE, INPUTS)
     [record] = [call for call in _ops(section) if call.op == "record-check"]
-    assert "--level evaluation " in record.text and "/.kata/reports/RESULT.json" in record.text
+    assert "--level evaluation " in record.text and "/.kata/reports/evaluation/RESULT.json" in record.text
     assert "never over .kata/RESULT.json" in _flat(section)
 
 

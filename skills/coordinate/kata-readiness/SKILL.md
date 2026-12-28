@@ -70,7 +70,8 @@ each a checklist; report PASS / WARN / BLOCK per item and an overall verdict.
   fallback for version-up.
 - **Gaps in the code map.** When a `kata.graph.json` was built, read its `meta`. Each of these three fields is written only when something
   is missing from the map ⇒ **WARN**, with the numbers and names: `unmappedFiles` (source files in languages that the map does not
-  read, by extension), `unparsedFiles` (files with syntax that the parser rejects), `unresolvedImports` (imports whose alias leads to no file).
+  read, by extension), `unparsedFiles` (files with syntax that the parser rejects, and missing tsconfig files), `unresolvedImports` (imports whose alias
+  leads to no file, or that a missing tsconfig may define).
   The plan must not treat those files as unused or unconnected.
 - **Sprint-progression detection (sprint-cadence D81, T5).** For an incremental run
   (`delivery.shape == "incremental"`, `protocol/config.md`), detect where the run stands: is there an **open

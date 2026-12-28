@@ -347,7 +347,7 @@ def _mac_table() -> dict[Entry, bool]:
     if done.exit != 0:
         raise CannotInspect(f"{_PS[0]} failed with exit code {done.exit}")
     listed = {}
-    for line in done.out.splitlines():
+    for line in done.out.rstrip("\n").split("\n") if done.out else []:  # a command line can hold other characters that end a line for Python
         row = _PS_ROW.fullmatch(line)
         if row is None:
             raise CannotInspect(f"{_PS[0]} gave a line that cannot be read")
@@ -364,7 +364,7 @@ def _mac_inspect(pids: list[int]) -> _Inspected:
     folders: dict[int, str] = {}
     files: dict[int, list[str]] = {}
     pid, kind = 0, ""
-    for line in _ask((*_LSOF, ",".join(map(str, pids)))).out.splitlines():
+    for line in _ask((*_LSOF, ",".join(map(str, pids)))).out.split("\n"):
         field, value = line[:1], line[1:]
         if field == "p":
             pid = int(value)

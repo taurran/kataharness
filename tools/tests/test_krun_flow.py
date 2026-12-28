@@ -271,6 +271,19 @@ def test_l17_a_plan_that_the_starting_commit_holds_already_is_frozen(conduct, co
     assert kit.evaluate().json["data"]["verdict"] == "PASS"
 
 
+def test_l24_a_planned_task_that_was_not_built_is_no_pass_and_no_silent_end(conduct):
+    kit = conduct(tasks={"A": owning("a"), "B": owning("b")})
+    kit.open()
+    kit.do("start-checks", "--plan", PLAN_PATH)
+    kit.freeze()
+    kit.build("A", code("a", 1))
+    said = kit.evaluate()
+    assert (said.exit, said.json["data"]["verdict"]) == (1, "NEEDS_WORK")
+    assert said.json["data"]["reasons"] == ["planned, but not merged and checked: B (not-started)"]
+    ended = kit.ask("close")
+    assert ended.exit == 0 and any("B (not-started)" in note for note in ended.json["notes"])
+
+
 # --------------------------------------------------------------------------- #
 # A command that is killed, and the step texts of ``status`` and ``resume`` afterwards (A4.1)
 # --------------------------------------------------------------------------- #

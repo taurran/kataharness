@@ -711,6 +711,36 @@ def fresh(tmp_path, installed, capsys) -> Fresh:
     return Fresh(tmp_path, installed, capsys)
 
 
+def test_l25_a_sparse_checkout_is_refused_before_the_run(fresh):
+    plain_git(fresh.repo, "sparse-checkout", "set", "--no-cone", "/*")
+    for answer in (fresh.main("preflight", "--repo", str(fresh.repo), "--host", fresh.host), fresh.begin()):
+        assert (answer.exit, answer.code) == (2, "sparse-checkout") and "git sparse-checkout disable" in answer.text
+    plain_git(fresh.repo, "sparse-checkout", "disable")
+    assert fresh.begin().exit == 0
+
+
+@pytest.mark.parametrize("name", ["GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_COUNT"])
+def test_l12_an_identity_that_kata_would_not_use_is_named_before_the_run(fresh, tmp_path, monkeypatch, name):
+    """Kata leaves out every GIT_ variable. Commits under another name than the operator's own must not come as a surprise."""
+    write(tmp_path / "other", "[user]\n\temail = other@example.com\n[commit]\n\tgpgSign = true\n")
+    if name == "GIT_CONFIG_COUNT":
+        monkeypatch.setenv("GIT_CONFIG_KEY_0", "commit.gpgSign")
+        monkeypatch.setenv("GIT_CONFIG_VALUE_0", "true")
+    monkeypatch.setenv(name, {"GIT_CONFIG_GLOBAL": str(tmp_path / "other"), "GIT_CONFIG_COUNT": "1"}.get(name, "other@example.com"))
+    seen = fresh.main("preflight", "--repo", str(fresh.repo), "--host", fresh.host)
+    assert seen.exit == 0 and any(name in note for note in seen.json["notes"])
+    answer = fresh.begin()
+    assert (answer.exit, answer.code) == (2, "git-variables") and name in answer.text and "other@example.com" not in answer.text
+    monkeypatch.delenv(name)
+    assert fresh.begin().exit == 0
+
+
+def test_l12_variables_that_change_nothing_do_not_stop_a_run(fresh, monkeypatch):
+    monkeypatch.setenv("GIT_AUTHOR_NAME", plain_git(fresh.repo, "config", "user.name"))
+    monkeypatch.setenv("GIT_PAGER", "cat")
+    assert fresh.begin().exit == 0
+
+
 @pytest.fixture
 def claude(tmp_path, installed, capsys) -> Fresh:
     return Fresh(tmp_path, installed, capsys, host="claude")
