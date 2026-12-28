@@ -27,6 +27,23 @@ runner, module system (ESM vs CJS), and whether types are checked before assumin
 - For the **characterization suite**, snapshot testing (`toMatchSnapshot` / `toMatchInlineSnapshot`) pins
   complex output well; `it.each` / `test.each` parametrizes input→output pairs.
 
+## Runners and packages in a Kata run
+- **Declare the runner.** With an entry in `testRunners` of `kata.config`, Kata reads the runner's report and knows the result of each
+  test. Only Vitest and Jest are read this way; any other runner gets `kind` `other`, and only its exit code counts. For
+  `vitest` and `jest`, `command` is a list. `cwd` is the package's folder, and is left out at the top of the project:
+
+  ```json
+  {"testRunners": [{"id": "web", "kind": "vitest", "command": ["npx", "vitest", "run"], "cwd": "web"}]}
+  ```
+
+  Give the command that runs once and ends, not a watch mode. Kata never installs a runner; it must be in the project already. The Jest
+  reader was checked with sample reports only, so compare its first result with Jest's own output.
+- **`node_modules` in a task's worktree holds links** to the packages of the main checkout or of the integration worktree. A change inside it changes the
+  packages of every other worktree. Never edit, patch or delete anything in there.
+- **Do not start an install in a task** unless the plan lists the task under `installs`. Even then Kata runs it, with npm, and only after the operator
+  approved exactly what was shown. With pnpm, Yarn or Bun the operator installs, and Kata checks the result and links it.
+  Yarn's Plug'n'Play has no `node_modules` folder that could be linked.
+
 ## Common failure modes (diagnosis hooks)
 - **`this` binding** — lost in callbacks, differs between arrow and function expressions.
 - **Floating-point** (`0.1 + 0.2`), and `Number` vs `BigInt`.
