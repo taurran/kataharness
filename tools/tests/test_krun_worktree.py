@@ -552,7 +552,7 @@ def test_a2_5_while_the_check_is_failed_only_repairs_and_tasks_that_go_on_start(
     data = kit.start("T1", repair="the check needs another a.txt")
     assert (data["attempt"], data["repair"]) == (2, {"reason": "the check needs another a.txt", "whileFailed": True})
     assert data["base"] == kit.record["integration"]["commit"]
-    assert data["path"].endswith("/T1-attempt2") and data["branch"] == f"kata/{RUN_ID}/task/T1-attempt2"
+    assert Path(data["path"]).name == "T1-attempt2" and data["branch"] == f"kata/{RUN_ID}/task/T1-attempt2"
     kit.commit("T1", {"a.txt": "repaired\n"})
     kit.integrate("T1")
     assert kit.record["integration"]["check"] == "pending"
@@ -1169,7 +1169,7 @@ def test_l19_an_empty_worktree_of_a_replaced_attempt_is_removed(tmp_path):
 def test_l19_a_replaced_attempt_goes_with_also_remove_finished(tmp_path):
     kit, path = replaced(tmp_path)
     data = kit.start("T2", also_remove_finished=True)
-    assert not path.exists() and str(path) in str(data)
+    assert not path.exists() and str(path) in [each["path"] for each in data["removed"]]
 
 
 def own_commit(path: Path) -> None:

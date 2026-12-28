@@ -97,3 +97,23 @@ def test_a_process_stops_itself_and_what_it_started(tmp_path, ending):
             os.kill(pid, signal.SIGKILL)
         parent.kill()
         parent.communicate()
+
+
+def test_a_long_run_goes_on_and_a_test_that_hangs_is_named_and_stopped(tmp_path):
+    """In a real pytest, which keeps what a test prints. The first five tests take longer together than one may."""
+    real = Path(HERE, "conftest.py").read_text(encoding="utf-8")
+    (tmp_path / "conftest.py").write_text(real + "\n\nkata_limits.TIMEOUT = 3\n", encoding="utf-8")
+    (tmp_path / "test_slow.py").write_text(
+        "import pytest, time\n"
+        "@pytest.mark.parametrize('n', range(5))\n"
+        "def test_short(n):\n"
+        "    time.sleep(1)\n"
+        "def test_hangs():\n"
+        "    time.sleep(60)\n", encoding="utf-8")
+    env = {name: value for name, value in os.environ.items() if name != "KATA_TEST_LIMITED"}
+    env.update(TMPDIR=str(tmp_path), TEMP=str(tmp_path), TMP=str(tmp_path), PYTHONPATH=HERE)
+    done = subprocess.run([sys.executable, "-B", "-m", "pytest", "-v", "-p", "no:cacheprovider", "--rootdir", str(tmp_path), str(tmp_path)],
+                          env=env, cwd=tmp_path, capture_output=True, text=True, timeout=50)
+    assert done.stdout.count("PASSED") == 5, done.stdout + done.stderr
+    assert done.returncode == kata_limits.EXIT_STOPPED
+    assert "stops itself, because test_slow.py::test_hangs worked longer than 3 seconds" in done.stderr

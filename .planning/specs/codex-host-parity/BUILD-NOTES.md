@@ -361,7 +361,9 @@ be told apart (AM-46).
   errors. One was a fault in Kata, how it finds the Python behind an environment (AM-90). The 258 tests got past this cause in the next run.
 - **Second run:** Linux passed whole, 8,777 tests and the two integration tests. On Windows 194 failed and one error, all in tests that work in a copy of a prepared run. Git writes a path
   with "/" there and JSON doubles each "\\", so the copies still named their model. The five helpers that made such copies are now one, which knows all three spellings.
-- **Coverage on Windows** was 84 percent in that run, below the floor of 90. About 1,140 tests are skipped there by design (a POSIX shell, a stand-in for `codex` that is a shell script), so `krun_start`, `krun_commit`,
+- **Third run, Windows:** the 98 tests of `krun_sweep` and `krun_resume` that had failed passed. Two tests of `krun_worktree` failed on how they compare a path. Then the run ended without a summary: `tests/kata_limits.py`
+  stops a test process after 1,800 seconds, and with those tests at work the whole run needs longer there. The limit now counts for one test, not for all together. The message names the test, and pytest no longer hides it.
+- **Coverage on Windows** was 84 percent in the second run, below the floor of 90. About 1,140 tests are skipped there by design (a POSIX shell, a stand-in for `codex` that is a shell script), so `krun_start`, `krun_commit`,
   `krun_checks` and `krun` are hardly run. The floor was not changed. How it applies to Windows is open.
 - **A real project:** a small calculator for macOS, conducted in the Codex app with build `5bf1659`, unattended, from `kata-initiate` to `krun close` in ten minutes with one message at the start. Three tasks at the same time, four merges,
   one of them the repair of a fault that the review had found. Verdict `UNVERIFIED`, because two criteria need a window. The self-test in a real window passed afterwards.

@@ -13,4 +13,4 @@ def pytest_configure(config):
 @pytest.hookimpl(tryfirst=True)
 def pytest_runtest_setup(item):
     if _limits:
-        _limits.before_test()
+        _limits.before_test(item.nodeid)

@@ -9,7 +9,8 @@ whoever starts it and in whichever checkout:
 - One process, the first, goes on even then, so that tests still finish while the operator's own programs keep the machine busy.
 - When macOS reports heat, all but that one wait. When it reports heavy heat, all wait.
 - They run with low priority.
-- A process stops itself and everything it started after ``TIMEOUT`` seconds of work, or when the program that started it is gone.
+- A process stops itself and everything it started when one test works longer than ``TIMEOUT`` seconds, or when the program that
+  started it is gone. How long all tests take together does not count, as slower machines need more.
 
 ``KATA_TEST_BUSY`` sets another percentage. ``python tests/kata_limits.py`` prints the present load and heat.
 ``run_all.py`` runs the whole suite. Where the load cannot be read, only the last two rules apply.
@@ -144,21 +145,21 @@ class Limits:
         self.gauge = Gauge()
         self.limit = float(os.environ.get("KATA_TEST_BUSY") or BUSY)
         self.first = False
-        self.waited = 0.0
+        self._test = "the start"
         self._began = time.monotonic()
         self._parent = os.getppid()
+        self._screen = os.dup(2)  # pytest keeps to itself what is written to 2 during a test
         threading.Thread(target=self._watch, daemon=True).start()
 
-    def before_test(self) -> None:
-        """Wait while the machine is busy or warm."""
-        started = time.monotonic()
+    def before_test(self, name: str = "a test") -> None:
+        """Wait while the machine is busy or warm. Then the time of this test begins."""
         while True:
             self.first = self.first or try_lock("first")
             if not must_wait(self.gauge.busy, self.gauge.heat, self.first, self.limit):
+                self._began, self._test = time.monotonic(), name
                 return
             time.sleep(random.uniform(0.3, 1.5))  # not all at the same moment
-            self.waited += time.monotonic() - started
-            started = time.monotonic()
+            self._began = time.monotonic()
 
     def _watch(self) -> None:
         while True:
@@ -167,10 +168,10 @@ class Limits:
             if os.name != "nt" and os.getppid() != self._parent:
                 why = "the program that started it is gone"
                 break
-            if time.monotonic() - self._began - self.waited > TIMEOUT:
-                why = f"it worked longer than {TIMEOUT} seconds"
+            if time.monotonic() - self._began > TIMEOUT:
+                why = f"{self._test} worked longer than {TIMEOUT} seconds"
                 break
-        print(f"kata tests: process {os.getpid()} stops itself, because {why}", file=sys.stderr, flush=True)
+        os.write(self._screen, f"\nkata tests: process {os.getpid()} stops itself, because {why}\n".encode())
         stop_children(os.getpid())
         os._exit(EXIT_STOPPED)
 
