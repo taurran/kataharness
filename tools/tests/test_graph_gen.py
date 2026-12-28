@@ -998,3 +998,83 @@ def test_a11_1_incremental_build_follows_files_that_come_and_go(tmp_path):
     ids = {n["id"] for n in second["nodes"]}
     assert all(e["src"] in ids and e["dst"] in ids for e in second["edges"])
     assert second == _graph(root)
+
+
+def _write_all(root, files):
+    for rel, text in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text, encoding="utf-8")
+
+
+def test_a11_1_aliases_of_referenced_projects(tmp_path):
+    _write_all(tmp_path, {
+        "tsconfig.json": '{"files": [], "references": [{"path": "./tsconfig.app.json"}, {"path": "./tsconfig.node.json"}]}',
+        "tsconfig.app.json": '{"compilerOptions": {"paths": {"@/*": ["./src/*"]}}, "include": ["src"]}',
+        "tsconfig.node.json": '{"compilerOptions": {"paths": {"@/*": ["./scripts/*"]}}, "include": ["vite.config.ts"]}',
+        "src/a.ts": "import '@/b'; import '@/gone'; import 'react';", "src/b.ts": "", "scripts/b.ts": "", "tests/a.ts": "import '@/b';",
+    })
+    graph = _graph(tmp_path)
+    assert _edges(graph, "import") == {("src/a.ts", "src/b.ts"), ("tests/a.ts", "src/b.ts"), ("tests/a.ts", "scripts/b.ts")}
+    assert graph["meta"]["unresolvedImports"] == [{"path": "src/a.ts", "import": "@/gone"}]
+    assert "unparsedFiles" not in graph["meta"]
+
+
+def test_a11_1_a_missing_configuration_is_listed_with_what_it_leaves_open(tmp_path):
+    _write_all(tmp_path, {
+        "tsconfig.json": '{"extends": "@org/config/tsconfig.json"}', "package.json": '{"dependencies": {"react": "19"}}',
+        "a.ts": "import '@/b'; import 'react'; import 'node:fs'; import './b';", "b.ts": "",
+    })
+    graph = _graph(tmp_path)
+    assert graph["meta"]["unparsedFiles"] == ["node_modules/@org/config/tsconfig.json"]
+    assert graph["meta"]["unresolvedImports"] == [{"path": "a.ts", "import": "@/b"}]
+    assert _edges(graph, "import") == {("a.ts", "b.ts")}
+
+
+# --- an incremental build gives the same map as a full one ---------------------
+
+_BEFORE = {
+    "a.ts": "import './b'; import './gone'; import '@/c';\nexport function useA() { late(); early(); }\n",
+    "gone.ts": "export function early() {}\n", "z.ts": "export function early() {}\nexport function late() {}\n",
+    "tsconfig.json": '{"compilerOptions": {"paths": {"@/*": ["./lib/*"]}}}', "broken.ts": "function (",
+    "a.py": "import b\nimport gone\nfrom pkg import mod\n\ndef use_a():\n    late()\n    early()\n",
+    "gone.py": "def early():\n    pass\n", "z.py": "def early():\n    pass\n\ndef late():\n    pass\n\ndef late():\n    pass\n",
+}
+_ADDED = {
+    "b.ts": "export function late() {}\n", "lib/c.ts": "", "b.py": "def late():\n    pass\n", "pkg/__init__.py": "", "pkg/mod.py": "import z\n",
+}
+
+
+@pytest.mark.parametrize("change", ["nothing", "added", "deleted", "renamed", "edited", "configured"])
+@pytest.mark.parametrize("suffix", [".ts", ".py", ""])
+def test_a11_2_incremental_build_equals_a_full_one(tmp_path, change, suffix):
+    def write(files):
+        _write_all(tmp_path, {rel: text for rel, text in files.items() if rel.endswith((suffix, ".json"))})
+
+    write(_BEFORE)
+    first = _graph(tmp_path)
+    before = json.dumps(first)
+    if change == "added":
+        write(_ADDED)
+    elif change == "configured":
+        write({**_ADDED, "tsconfig.json": '{"compilerOptions": {"paths": {"@/*": ["./*"]}}}'})
+        first = _graph(tmp_path)
+        before = json.dumps(first)
+        write({"tsconfig.json": _BEFORE["tsconfig.json"]})
+    elif change == "edited":
+        write({"z.ts": "export function late() {}\n", "z.py": "def late():\n    pass\n"})
+    elif change != "nothing":
+        for path in list(tmp_path.glob("gone.*")):
+            path.unlink() if change == "deleted" else path.rename(path.with_stem("b"))
+    second = _graph(tmp_path, prev=json.loads(before))
+    assert json.dumps(second) == json.dumps(_graph(tmp_path))  # order and ranks too
+    assert (_edges(second, "import") == _edges(first, "import")) == (change in ("nothing", "edited") or (change, suffix) == ("configured", ".py"))
+    _graph(tmp_path, prev=first)
+    assert json.dumps(first) == before  # the earlier map is only read
+
+
+def test_a11_2_a_map_from_another_backend_is_not_reused(tmp_path):
+    _write_all(tmp_path, _BEFORE)
+    first = _graph(tmp_path)
+    first["meta"]["backend"] = "grep-reduced"
+    first["nodes"] = [n for n in first["nodes"] if n["kind"] == "file"]
+    assert _graph(tmp_path, prev=first) == _graph(tmp_path, prev={}) == _graph(tmp_path)
