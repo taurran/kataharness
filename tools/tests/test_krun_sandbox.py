@@ -245,6 +245,39 @@ def test_l31_codex_is_asked_for_its_version_without_the_projects_folders(project
     assert runner.options[0]["env"] == {"PATH": str(program.parent)} and runner.options[0]["cwd"] == run.common
 
 
+@posix_only
+def test_l22_codex_never_looks_for_its_own_helper_in_the_project(tmp_path):
+    """AM-89. The check's PATH starts with an environment that a worker can write in. Only the check may use it."""
+    run, worktree = make_run(tmp_path, kit.make_deps())
+    program = kit.fake_codex(tmp_path / "bin")
+    inside = run.repo / "a=b" / "bin"
+    inside.mkdir(parents=True)
+    tool = inside / "tool"
+    tool.write_text('#!/bin/sh\nprintf "%s|%s|%s" "$PATH" "$KEEP" "$1"\n', encoding="utf-8")
+    tool.chmod(0o755)
+    seen = []
+
+    def watching(argv, **options):
+        seen.append((list(argv), options["env"]["PATH"]))
+        return krun_env.run(argv, **options)
+
+    path = os.pathsep.join([str(inside), str(program.parent), "/usr/bin", "/bin"])
+    run.deps = kit.make_deps(run=watching, environ={"PATH": path})
+    for command in ("tool", str(tool)):
+        done = krun_sandbox.confined(run, "checks", worktree, [command, "$x y"], {"PATH": path, "KEEP": "k"}, 60, deps=run.deps)
+        assert (done.exit, done.out) == (0, f"{path}|k|$x y"), done.err
+    assert len(seen) == 6  # the version twice, two proofs and two checks
+    for argv, used in seen:
+        assert argv[0] == str(program) and str(inside) not in used.split(os.pathsep), argv
+
+
+def test_l22_a_check_with_an_ordinary_path_is_started_as_it_is(project, runner):
+    run, worktree, _ = project
+    krun_sandbox.confined(run, "checks", worktree, ["npm", "test"], {"PATH": run.deps.environ["PATH"]}, 9, deps=run.deps)
+    (command,) = runner.commands
+    assert command[command.index("--") + 1:] == ("npm", "test")
+
+
 @pytest.mark.parametrize("answer", [
     Completed((), 1, "codex-cli 1.0", ""), Completed((), 0, " \n", ""), Completed((), 124, "codex-cli 1.0", "", True),
 ])
@@ -804,6 +837,19 @@ def test_l22_real_profiles_are_proved_and_hold(real):
             assert done.exit != 0 and not (place / "written").exists()
         done = in_sandbox(run, worktree, 'echo x > "$1"; exit 5', kind, f"{kind}.txt")
         assert done.exit == 5 and (worktree / f"{kind}.txt").read_text(encoding="utf-8") == "x\n"
+
+
+@pytest.mark.codex_local
+@posix_only
+def test_l22_a_real_check_uses_the_path_that_it_was_given(real):
+    run, worktree, _ = real
+    inside = run.repo / "bin"
+    inside.mkdir()
+    (inside / "tool").write_text('#!/bin/sh\necho "$PATH"\n', encoding="utf-8")
+    (inside / "tool").chmod(0o755)
+    path = os.pathsep.join([str(inside), run.deps.environ["PATH"]])
+    done = krun_sandbox.confined(run, "checks", worktree, ["tool"], {**run.deps.environ, "PATH": path}, 60, deps=run.deps)
+    assert (done.exit, done.out) == (0, f"{path}\n"), done.err
 
 
 @pytest.mark.codex_local

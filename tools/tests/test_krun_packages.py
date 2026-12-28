@@ -220,7 +220,7 @@ def test_l29_the_look_up_runs_in_the_strict_sandbox(make):
     project = make()
     assert project.problems() == []
     [command] = project.runner.commands
-    before, after = command[:command.index("--")], command[command.index("--") + 1:]
+    before, after = command[:command.index("--")], kit.confined_command(command)
     assert before[1:] == ["sandbox", "-C", str(project.root), "-P", ":workspace"]
     assert after[:5] == [project.env()["KATA_CHECK_PYTHON"], "-E", "-S", "-B", "-c"]
     assert after[6:] == [str(project.main), str(project.root), "pkg", "single"]
@@ -448,7 +448,7 @@ def test_l29_many_modules_are_asked_in_several_calls(make, monkeypatch):
     project = make({"pyproject.toml": "", **{f"src/{name}.py": MARKED for name in ("a" * 20, "bbbbb", "cccccc", "ddddd")}})
     project.editable()
     assert set(project.found(PYTHONPATH=None)) == {"a" * 20, "bbbbb", "cccccc", "ddddd"}
-    asked = [command[command.index("-c") + 4:] for command in project.runner.commands]
+    asked = [kit.confined_command(command)[8:] for command in project.runner.commands]
     assert asked == [["a" * 20], ["bbbbb", "cccccc"], ["ddddd"]]
 
 
