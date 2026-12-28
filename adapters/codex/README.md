@@ -30,23 +30,34 @@ a `kata.config`. Kata does not depend on them: a run is resumed from its saved s
 
 ## What was observed
 
-With Codex 0.180.0-alpha.5.1 on macOS (arm64), in small disposable projects, mostly one trial each. **No complete Kata run has been conducted by Codex yet.**
+With Codex 0.180.0-alpha.5.1 on macOS (arm64), December 2026, in disposable projects with a plan of four small tasks, mostly one trial each. Every result was read from
+the run's record and from Git, not from what the session said.
 
-| Observed | `codex exec` | Interactive CLI | App |
+| Observed in a Kata run that Codex conducted | `codex exec` | Interactive CLI | App |
 |---|---|---|---|
-| Skills in `.agents/skills` are found | yes | not tested | yes |
-| Workers start; a dependent one waits, an independent one overlaps | yes | yes | yes |
-| A commit from inside the sandbox is blocked | yes | not tested | yes |
-| A command is approved to run outside the sandbox | yes, by Codex's automatic reviewer | yes, automatically, with no prompt shown | yes, with a prompt that names the command |
-| Interrupting a worker leaves its programs running; asking the worker ends them | yes | yes | yes |
-| A plain-text question; an unclear reply is asked again | not tested | yes | yes |
-| Going on from saved files in a new chat | yes | yes | yes |
+| From start to closeout without a message in between: four tasks merged in the right order, an independent one beside the others, `main` not moved, nothing left behind | yes | yes | yes |
+| A task whose check fails is parked, and no task that needs it starts | not tried | yes | yes |
+| The same with TypeScript and Vitest | not tried | yes | not tried |
+| A file outside the task is refused by name, and does not reach a commit | not tried | yes | yes |
+| The session ends in the middle; a new one asks first, then finishes, and repeats no merged task | not tried | yes | yes |
+| `/compact` in the middle, then "Continue the run." | not tried | yes | yes |
+| Approval on the spot; an unclear reply is asked again; a refused commit is not made in another way | not tried | yes | yes |
+| An evaluator that edits a file: the edit is detected and taken back, and the evaluation repeated | not tried | yes | yes |
+| A worker is stopped and replaced, and leaves no program running | not tried | yes | yes |
+| Every skill is found; an altered installed file stops the start | not tried | yes | yes |
+
+Good to know:
+
+- **Unattended in the app:** choose "Approve for me" in the chat. The app did not take `approvals_reviewer` from the project's `.codex/config.toml`, and Kata refuses an unattended run without it.
+- **Stopping a session** in the app took Escape twice. The CLI refuses `/compact` while Codex works, so stop it first, then compact, then say "Continue the run."
+- **Approval on the spot** asks often: Kata estimated about 24 requests for a plan of four tasks. "Allow similar commands" adds rules to `~/.codex/rules/` that stay after the run.
+- Name the starting commit in the request, for example "Start from the current main commit." Otherwise Codex may stop to ask, also in an unattended run.
 
 ## Limits
 
-- **Hooks:** no Kata hook was seen to run on any surface. A project hook without granted trust did not run in `codex exec`, and nothing said so.
+- **Hooks:** no Kata hook was seen to run on any surface; they were not installed for the runs above. A project hook without granted trust did not run in `codex exec`, and nothing said so.
 - **An evaluator is not prevented from writing.** A read-only setting for a worker was not enforced in `codex exec`. Kata detects changes afterwards.
-- **Not tested on any surface:** approval stops, resuming, compaction and a lost connection in a real Kata run.
+- **Not tested on any surface:** a lost connection, a long run, a large repository, and hooks in a real session.
 - **Not tested at all:** Windows and Linux. On Windows Kata cannot confirm that a stopped worker is gone, so a replacement needs a new session.
 - At most 3 workers at a time, all Codex, all on the session's model.
 - Kata cannot see what Codex approves for workers in automatic mode, and it cannot verify who typed an answer.

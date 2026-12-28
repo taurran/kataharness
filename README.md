@@ -279,8 +279,8 @@ for the cheap parts — so a gated or renamed model never breaks the loop, and n
 ### 🌐 Platform compatibility
 One shared core, delivered per platform at three honest levels. **Claude Code** is the proven,
 dogfooded home — KataHarness builds itself on it (hooks, statusline bridge, slash-commands). **Codex**
-has an adapter that lets a Codex session conduct a run (`--platform codex`): built, not yet verified in the CLI,
-`codex exec` or the app; Windows, Linux and Jest are unverified there too ([limits](./docs/platforms/codex-cli.md)).
+has an adapter that lets a Codex session conduct a run (`--platform codex`): verified on macOS in small trials, in the CLI,
+`codex exec` and the app; not on Windows or Linux, and not with Jest ([limits](./docs/platforms/codex-cli.md)).
 **Kiro** is installer-supported (`--platform kiro`). **Gemini CLI, GitHub Copilot, and Cursor** ship
 **recommended-config guides** (`docs/platforms/`) that map each host onto the harness contract — the
 fixed-rotation fallback is built exactly for hosts with no gauge. A platform earns "supported" by live
@@ -479,7 +479,7 @@ Restart your agent so it loads the skills, then use a slash-command (Claude Code
 ## Docs / status
 
 **v0.3.0, beta.** The single-model Claude core is the proven path. The Codex adapter is
-built, not yet verified on any surface; the Kiro adapter is install-supported;
+verified on macOS in small trials; the Kiro adapter is install-supported;
 Gemini CLI / Copilot / Cursor ship as config guides; the live
 host-fired-compaction leg of context autonomy (R6) and the adaptive-vs-static live A/B are queued, in
 that order; L2 acceptance routing ships activation-OFF pending run volume; IaC *apply* is gated and not

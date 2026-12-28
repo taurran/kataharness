@@ -12,7 +12,7 @@ semver is tracked independently in each skill's frontmatter `version` field — 
 
 ### Added — Codex can conduct a Kata run (2026-12-27)
 
-Built, not yet verified: the tests use stand-ins for Codex and its workers. No complete run has been conducted by a real Codex session yet.
+Verified on macOS in small trials: Codex conducted complete runs from start to closeout in the CLI, in `codex exec` and in the app. Not on Windows or Linux. What was seen: `adapters/codex/README.md`.
 
 - **Added:** `krun` (`tools/krun.py` and the `krun_*` modules), one command for the steps that must not depend on a session's memory: begin,
   starting checks, task worktrees, commits, integration, checks, evaluation, resume, sweep and close. A run has a record in the common Git
@@ -26,6 +26,7 @@ Built, not yet verified: the tests use stand-ins for Codex and its workers. No c
 - **Changed:** the closeout report is committed on the run's branch in `.planning/specs/<run-id>/`; the HTML is in the run record. Undo means
   leaving that branch unmerged; Kata no longer offers a hard reset.
 - **Changed:** an evaluation can end `UNVERIFIED`: not a pass, not a failure. Tests that the operator skips are reported as "not run".
+- **Fixed:** on Claude Code the session-start and pre-compaction hooks find the handoff and the board when the session is in a subfolder.
 - **Claude Code** works as before with ordinary Git and `gate_emit.py`; `krun` keeps the record.
 - Design, amendments and limits: `.planning/specs/codex-host-parity/`.
 

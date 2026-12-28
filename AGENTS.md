@@ -65,8 +65,8 @@ existing`; bootstrap sets `runShape: debug` + module `kata/module/debug`. To sta
 3. **Agnostic via adapters.** An agnostic **core** (protocol + file conventions + skills + planning
    engine + quality loop) plus thin **per-tool adapters** (`adapters/claude`, `codex`, `kiro`,
    `acp-quick`). Adapters normalize the two real cross-tool differences: **skill-definition format**
-   and the **AGENTS.md vs CLAUDE.md** instruction-file standard. The Codex adapter is built, not yet verified
-   on any surface: a Codex conductor starts at `adapters/codex/BINDINGS.md`; limits are in `docs/platforms/codex-cli.md`.
+   and the **AGENTS.md vs CLAUDE.md** instruction-file standard. The Codex adapter is
+   verified on macOS in small trials: a Codex conductor starts at `adapters/codex/BINDINGS.md`; limits are in `docs/platforms/codex-cli.md`.
 4. **Default-FAIL quality loop.** Nothing is "done" until evidence is *read* and passes:
    tests/lint/security green **+** a **fresh-context, no-write evaluator** returns PASS. (Anthropic.)
 5. **Two-way, file-based handoff.** Handoffs flow both directions — session↔session, agent↔agent,

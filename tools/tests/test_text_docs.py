@@ -1,4 +1,4 @@
-"""The protocol files and documents say what the code does, and claim nothing about Codex that nobody saw (T21).
+"""The protocol files and documents say what the code does, and claim no more about Codex than was seen (T21).
 
 DESIGN section 2.4 (rows for ``protocol/`` and ``docs/``), L5, L17, L37, L41, L43. When a surface has been
 verified in a real run, the documents and ``STATUS`` change together.
@@ -18,7 +18,8 @@ import validate_skills
 
 ROOT = Path(__file__).resolve().parents[2]
 TS_MAP = Path(__file__).parent / "fixtures" / "ts" / "map"
-STATUS = "built, not yet verified"
+#: What the live trials of 2026-12-27 showed, and no more (PLAN section 9). Any other claim about Codex is refused below.
+STATUS = "verified on macos in small trials"
 
 
 def _text(rel: str) -> str:
@@ -184,7 +185,8 @@ def _claims(text: str) -> list[str]:
         units += rows + re.split(r"(?<=[.!?:;])\s+(?=\W*[A-Z0-9])|\n(?=\s*(?:[-*]|\d+\.) )", rest)
     found = []
     for unit in map(_flat, units):
-        if "codex" in unit.lower() and re.search(rf"\b(?:{_CLAIM})\b", _NEGATED.sub("", unit), re.I):
+        rest = re.sub(STATUS, "", unit, flags=re.I)
+        if "codex" in unit.lower() and re.search(rf"\b(?:{_CLAIM})\b", _NEGATED.sub("", rest), re.I):
             found.append(unit.strip())
     return found
 
@@ -197,7 +199,7 @@ def _documents() -> list[str]:
 
 
 @pytest.mark.parametrize("rel", _documents())
-def test_no_document_calls_codex_verified_on_a_surface(rel):
+def test_no_document_claims_more_than_the_status_of_codex(rel):
     text = _text(rel)
     if rel in _HISTORY:
         text = text.replace(_section(rel, _HISTORY[rel]), "")
@@ -211,6 +213,8 @@ def test_no_document_calls_codex_verified_on_a_surface(rel):
     "Kata works on the **Codex CLI**.",
     "- Kiro: not verified\n- Codex: verified",
     "Not verified on Windows; verified in the Codex app.",
+    "Codex: verified on macOS in small trials, and verified on Linux.",
+    "Codex: verified on macOS.",
 ])
 def test_the_claim_check_finds_a_claim(claim):
     assert _claims(claim)
@@ -218,6 +222,7 @@ def test_the_claim_check_finds_a_claim(claim):
 
 @pytest.mark.parametrize("honest", [
     "| **Codex** | Built, not yet verified | links the skills |",
+    "| **Codex** | Verified on macOS in small trials | links the skills |",
     "Kata has never been verified in the Codex app.",
     "No Codex surface is verified.",
     "Codex support is unverified.",
@@ -239,17 +244,17 @@ def _flat_lines(rel: str) -> str:
 
 def test_context_heading_gives_the_status():
     [heading] = [line for line in _text("CONTEXT.md").splitlines() if line.startswith("## Codex host parity")]
-    assert STATUS in heading and "NOT BUILT" not in heading
+    assert STATUS in heading.lower() and "NOT BUILT" not in heading
 
 
 @pytest.mark.parametrize("surface", ["Codex CLI, interactive", "Codex CLI, `codex exec`", "Codex app"])
 def test_each_surface_has_its_own_status(surface):
-    assert _row("docs/platforms/codex-cli.md", surface).split("|")[2].strip() == STATUS
+    assert _row("docs/platforms/codex-cli.md", surface).split("|")[2].strip().lower() == STATUS
 
 
 def test_the_unverified_parts_are_named():
     section = _section("docs/platforms/codex-cli.md", "## Status and limits of the Codex adapter")
     unverified = section.partition("**Not verified yet:**")[2].partition("**Limits:**")[0]
     leads = " ".join(re.findall(r"^- \*\*(.+?)\*\*", unverified, re.MULTILINE))
-    for part in ("Windows", "Linux", "Jest", "ruff"):
+    for part in ("Windows", "Linux", "Jest", "ruff", "hooks"):
         assert part in leads, part

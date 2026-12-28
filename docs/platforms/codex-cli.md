@@ -9,15 +9,15 @@
 ## Status and limits of the Codex adapter
 
 The adapter lets a Codex session conduct a Kata run. Skills are installed to `~/.agents/skills` ([`docs/SETUP.md`](../SETUP.md)). A surface counts as
-verified only after a complete Kata run on it. No surface has had one.
+verified only after a complete Kata run on it. The trials were small, on one Mac, mostly once each.
 
 | Surface | Status |
 |---|---|
-| Codex CLI, interactive | built, not yet verified |
-| Codex CLI, `codex exec` | built, not yet verified |
-| Codex app | built, not yet verified |
+| Codex CLI, interactive | verified on macOS in small trials |
+| Codex CLI, `codex exec` | verified on macOS in small trials |
+| Codex app | verified on macOS in small trials |
 
-What was seen in small trials is in [`adapters/codex/README.md`](../../adapters/codex/README.md).
+What was seen on each surface is in [`adapters/codex/README.md`](../../adapters/codex/README.md).
 
 **Not verified yet:**
 
@@ -25,10 +25,13 @@ What was seen in small trials is in [`adapters/codex/README.md`](../../adapters/
   installed as `codex.cmd` is refused as a worker of Claude Code. On Linux `codex` may look for its sandbox helper on the project's `PATH`.
 - **Jest.** Its report was checked against samples only, not in a real Jest project.
 - **`ruff`** was not run on the machine where the adapter was built. It runs in CI.
-- **The hooks.** No Kata hook was seen to run in a Codex session. Kata does not depend on them.
+- **The hooks.** They were not installed for the trials, and no Kata hook was seen to run in a Codex session. Kata does not depend on them.
+- **A large plan.** The trials had four small tasks. A long run, a large repository and a project with real dependencies were not tried.
 
 **Limits:**
 
+- For an unattended run in the app, choose "Approve for me" in the chat itself. The app did not take that setting from the project's
+  `.codex/config.toml`. Codex applies a changed permission only from the next message on.
 - At most 3 workers at a time, all Codex, all on the session's model. Kata has no model ladder for Codex.
 - A run starts only from the main checkout. Submodules cannot be edited. A project with Git LFS filters but without `git-lfs` is refused.
 - An evaluator's changes are detected, not prevented. Changes inside installed packages are not detected.

@@ -339,3 +339,13 @@ be told apart (AM-46).
 - The first runs that Codex conducted, in the CLI and in the app, showed what stand-ins had not. An interrupted worker left an empty worktree that stayed for good (AM-85). In the app `python` was not on `PATH` (AM-86):
   the CLI trials had passed only because the script that started them put the project's `.venv` on `PATH`, as an activated terminal does. The hooks were tried in a project without Kata (AM-87).
 - The app did not take `approvals_reviewer` from the project's `.codex/config.toml`. Kata refused the unattended run, as L35 says. After the operator chose "Approve for me" in the same chat, the same request was accepted.
+
+## Live acceptance, finished (conductor)
+- All rows Live-1 to Live-7 were run on the surfaces the plan names, with Codex 0.180.0-alpha.5.1 on macOS. Each result was read from the run record and Git. The table is in `adapters/codex/README.md`. The app trials
+  after AM-87 found no further defect. A compaction of the conductor's own Claude Code session did (AM-88): both hooks looked only in the session's exact folder. The texts now say "verified on macOS in small trials"; `test_text_docs.py` refuses any wider claim.
+- Differences from the plan: the app session of Live-3 was ended by stopping it and opening a new chat, not by closing the window. In Live-2 Codex noticed the conflict with `README.md` itself, so a second trial forced the
+  refusal. In the app, the refused commit of Live-4 was tried in a run of its own. For Live-7 the altered file was put back byte for byte and `verify-install` passed; it was not reinstalled.
+- A9.3 was not run as written, in `P1`: the `claude` command on this Mac is not signed in. In a Claude Code session of the desktop app, on this repository, the session-start message after a compaction named `.planning/HANDOFF.md`,
+  and `/kata-status` started.
+- Known limit: the Git guard hook of Claude Code does not resolve shell variables in a path (`git -C "$dir" commit`), so it does not notice a commit to `main` that is written that way.
+- The base was looked up again after the trials (L45): `origin/master` is still `b09dd90`.

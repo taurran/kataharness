@@ -168,6 +168,22 @@ def _repository(base: Path) -> tuple[Path | None, Path]:
     return None, base
 
 
+def nearest_file(base: str | Path, relative: str) -> Path | None:
+    """The file *relative* in *base* or in the closest folder above it, up to the top of the checkout.
+
+    A session's folder follows its shell, so a hook is often started below the project's top folder.
+    Outside a repository only *base* counts.
+    """
+    start = Path(base).resolve()
+    top = next((folder for folder in (start, *start.parents) if (folder / ".git").exists()), start)
+    for folder in (start, *start.parents):
+        if (folder / relative).is_file():
+            return folder / relative
+        if folder == top:
+            return None
+    return None
+
+
 def _newest_run(common: Path) -> dict | None:
     """The record of the run with the latest first session, then the higher run id."""
     newest: tuple[datetime, str] | None = None
