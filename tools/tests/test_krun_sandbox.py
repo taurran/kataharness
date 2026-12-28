@@ -80,7 +80,7 @@ class Runner:
 
 def program_in(folder: Path, name: str = "codex") -> Path:
     folder.mkdir(parents=True, exist_ok=True)
-    program = folder / (name + (".exe" if os.name == "nt" else ""))
+    program = folder / (name + (".EXE" if os.name == "nt" else ""))  # spelled as in the usual PATHEXT
     program.write_text("never started\n", encoding="utf-8")
     program.chmod(0o755)
     return program
@@ -624,10 +624,10 @@ def test_l22_the_fake_program_of_the_testkit_fits(tmp_path, fails, profile):
     (PermissionError(errno.EACCES, "x"), "refused"),
     (OSError(10013, "WSAEACCES"), "refused"),
     (TimeoutError("timed out"), "nothing proved (TimeoutError)"),
-    (TimeoutError(errno.ETIMEDOUT, "x"), "nothing proved (ETIMEDOUT)"),
-    (OSError(errno.ENETUNREACH, "x"), "nothing proved (ENETUNREACH)"),
-    (OSError(errno.EHOSTUNREACH, "x"), "nothing proved (EHOSTUNREACH)"),
-    (ConnectionRefusedError(errno.ECONNREFUSED, "x"), "nothing proved (ECONNREFUSED)"),
+    (TimeoutError(errno.ETIMEDOUT, "x"), f"nothing proved ({errno.errorcode[errno.ETIMEDOUT]})"),
+    (OSError(errno.ENETUNREACH, "x"), f"nothing proved ({errno.errorcode[errno.ENETUNREACH]})"),
+    (OSError(errno.EHOSTUNREACH, "x"), f"nothing proved ({errno.errorcode[errno.EHOSTUNREACH]})"),
+    (ConnectionRefusedError(errno.ECONNREFUSED, "x"), f"nothing proved ({errno.errorcode[errno.ECONNREFUSED]})"),
     (OSError(errno.EROFS, "x"), "nothing proved (EROFS)"),
     (OSError("odd"), "nothing proved (OSError)"),
 ])

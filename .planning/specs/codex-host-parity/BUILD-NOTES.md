@@ -347,9 +347,18 @@ be told apart (AM-46).
 - Differences from the plan: the app session of Live-3 was ended by stopping it and opening a new chat, not by closing the window. In Live-2 Codex noticed the conflict with `README.md` itself, so a second trial forced the
   refusal. In the app, the refused commit of Live-4 was tried in a run of its own. For Live-7 the altered file was put back byte for byte and `verify-install` passed; it was not reinstalled.
 - Builds: the `codex exec` run and the CLI trials Live-1, 1b, 1c, 2, the session end of Live-3, and Live-4 used `48574b6`. The later CLI trials and the app trials used `52a71c3`, except the first app run, which was stopped at its
-  starting check and led to AM-86. No complete run has used AM-89.
+  starting check and led to AM-86. Until the closeout no complete run had used AM-89.
 - A9.3 was not run as written, in `P1`: the `claude` command on this Mac is not signed in. In a Claude Code session of the desktop app, on this repository, the session-start hook told the session after a compaction to go to the
   handoff while the session was in the top folder. In the subfolder `tools` it said that there is none (AM-88). The corrected hook was only run by hand. `/kata-status` handed over to `kata-board`; there was no board to show.
 - AM-89 came from the final evaluation, not from a trial. By design no project folder is on the `PATH` of `codex` itself any more. What it looks up on Linux was not observed. On Windows the `PATH` is passed on as before.
 - Known limit: the Git guard hook of Claude Code does not resolve shell variables in a path (`git -C "$dir" commit`), so it does not notice a commit to `main` that is written that way.
 - The base was looked up again after the trials (L45): `origin/master` is still `b09dd90`.
+
+## After the closeout: first run of CI, first real project (conductor)
+- **`ruff`:** nine points of style, settled.
+- **Linux:** 8,775 tests passed, one failed. The runner has Git LFS in its system settings, which Kata reports too. The test expected only its own setting.
+- **Windows:** 267 failed and 3 errors, 7,386 passed. 258 had one cause: a test helper wrote over the `.git` file of a worktree, which Git hides there. Most of the others were expectations about spelling, separators and the names of
+  errors. One was a fault in Kata, how it finds the Python behind an environment (AM-90). What the 258 tests say about Windows is known only after the next run.
+- **A real project:** a small calculator for macOS, conducted in the Codex app with build `5bf1659`, unattended, from `kata-initiate` to `krun close` in ten minutes with one message at the start. Three tasks at the same time, four merges,
+  one of them the repair of a fault that the review had found. Verdict `UNVERIFIED`, because two criteria need a window. The self-test in a real window passed afterwards.
+- One thing to know from it: after the closeout Codex switched the main checkout to the integration branch. Its instructions asked only to leave the work there. `krun` had no part in it.

@@ -20,7 +20,7 @@ from types import SimpleNamespace
 
 import pytest
 from krun_runkit import RUN_ID, SESSION, make_run, put_in_state
-from krun_testkit import codex_calls, fake_codex, make_deps, plain_git
+from krun_testkit import codex_calls, fake_codex, make_deps, plain_git, put_text
 
 import gate_emit
 import krun_checks as kc
@@ -61,8 +61,7 @@ def refused(code: str, *items: str):
 
 
 def write(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8", newline="\n")
+    put_text(path, text)
 
 
 def choice(kind: str, name: str, **more) -> dict:

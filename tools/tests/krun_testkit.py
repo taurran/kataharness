@@ -36,6 +36,14 @@ def plain_git(folder: Path, *args: str, check: bool = True) -> str:
     return done.stdout.strip()
 
 
+def put_text(path: Path, text: str) -> None:
+    """Write a file with its folders. On Windows Git hides the ``.git`` file of a worktree, and a hidden file can only be written over in place."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("r+" if path.exists() else "w", encoding="utf-8", newline="\n") as file:
+        file.write(text)
+        file.truncate()
+
+
 def make_repo(tmp_path: Path, name: str = "main", files: Mapping[str, str] | None = None) -> Path:
     """A repository on branch ``main`` with one commit that ignores ``.kata/``. The path has no link in it."""
     repo = Path(os.path.realpath(tmp_path)) / name

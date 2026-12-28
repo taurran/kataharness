@@ -1114,7 +1114,10 @@ def _base_of(environment: Path, os_name: str) -> str | None:
     if not os.path.isabs(home):
         return None
     names = ["python.exe"] if os_name == "nt" else [f"python{'.'.join(version.split('.')[:2])}", "python3", "python"]
-    for candidate in (settings.get("executable", ""), *(os.path.join(home, name) for name in names)):
+    candidates = [settings.get("executable", ""), *(os.path.join(home, name) for name in names)]
+    if os_name == "nt":  # there ``executable`` can be the starter of another environment
+        candidates.append(candidates.pop(0))
+    for candidate in candidates:
         if os.path.isabs(candidate) and os.path.isfile(candidate):
             return os.path.realpath(candidate)
     return None

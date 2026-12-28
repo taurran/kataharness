@@ -35,7 +35,8 @@ the run's record and from Git, not from what the session said. Some things leave
 an altered copy, the name of the refused file, the compaction itself, an unclear reply with the question after it, and a refused approval.
 
 The trials used two builds, the first one for `codex exec` and part of the CLI trials. Afterwards the hooks for Claude Code were corrected, and how a check hands its `PATH` to the
-sandbox (AM-88, AM-89). No complete run has used that last change.
+sandbox (AM-88, AM-89). One complete run in the app has used that last change: a small calculator for macOS, from `kata-initiate` to closeout with one message at the
+start. Three tasks were built at the same time, the review found a fault, and its repair was merged after a new evaluation. What needs a window was reported as unverified.
 
 | Observed in a Kata run that Codex conducted | `codex exec` | Interactive CLI | App |
 |---|---|---|---|

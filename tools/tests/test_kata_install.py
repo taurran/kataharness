@@ -182,7 +182,8 @@ def test_codex_is_not_installed_from_a_checkout(fake_home, tmp_path):
     host = tmp_path / "dot-codex"
     res = ki.install("codex", harness_home=fake_home, host_dir=host)
     assert res["platform"] == "codex" and res["ok"] is False and "bestEffort" not in res
-    assert "--platform codex" in res["notes"][0] and "unknown platform" not in res["notes"][0]
+    # PowerShell gets each word in quotes.
+    assert "--platform codex" in res["notes"][0].replace("'", "") and "unknown platform" not in res["notes"][0]
     assert not host.exists()
 
 

@@ -16,7 +16,7 @@ from types import SimpleNamespace
 
 import pytest
 from krun_runkit import PLAN_PATH, RUN_ID, SESSION, make_run, plan_text
-from krun_testkit import make_deps, plain_git
+from krun_testkit import make_deps, plain_git, put_text
 
 import krun_env
 import krun_fingerprint
@@ -198,8 +198,7 @@ def item_of(run: Run, number: int) -> dict:
 
 
 def write(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8", newline="\n")
+    put_text(path, text)
 
 
 def everything(top: Path) -> dict[str, str]:

@@ -1379,6 +1379,16 @@ def test_am_41_links_are_resolved_and_an_exposed_python_is_kept_for_the_refusal(
     assert base_pythons(main) == {".": str(planted)}
 
 
+def test_am_90_on_windows_the_home_folder_counts_first(checkout):
+    """There ``venv`` writes the Python that ran it as ``executable``, which can be the starter of another environment."""
+    main = checkout / "main"
+    base, starter = put(checkout / "base" / "python.exe"), put(checkout / "other" / "Scripts" / "python.exe")
+    put(main / ".venv" / "pyvenv.cfg", f"home = {base.parent}\nversion = 3.13.2\nexecutable = {starter}\n")
+    assert base_pythons(main, kit.make_deps(os_name="nt")) == {".": str(base)}
+    base.unlink()
+    assert base_pythons(main, kit.make_deps(os_name="nt")) == {".": str(starter)}
+
+
 def test_am_41_a_real_environment(checkout):
     venv.create(checkout / "main" / ".venv", with_pip=False, symlinks=os.name != "nt")
     assert base_pythons(checkout / "main") == {".": os.path.realpath(sys._base_executable)}

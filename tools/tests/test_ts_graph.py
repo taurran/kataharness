@@ -366,7 +366,8 @@ def test_a11_1_tsconfig_comments_and_strings():
     assert resolver.resolve("@/a,]", "b.ts") == "src/a.ts"
 
 
-@pytest.mark.parametrize("data", [b"{", b"[]", b"\xff\xfe{", b"[" * 200_000, b'{"a": 1 /* open'])
+@pytest.mark.parametrize("data", [b"{", b"[]", b"\xff\xfe{", b"[" * 200_000, b'{"a": 1 /* open'],
+                         ids=["cut", "list", "not-utf-8", "too-deep", "open-comment"])
 def test_a11_1_malformed_tsconfig_is_reported(data):
     resolver = ts_graph.Resolver(["b.ts"], {"tsconfig.json": data})
     assert resolver.malformed == ["tsconfig.json"]

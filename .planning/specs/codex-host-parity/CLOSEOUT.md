@@ -58,7 +58,7 @@ board that it could show.
 
 - **Not tried at all:** Windows, Linux, Jest in a real project, package installs with a real download, a long run, a large repository, and Kata's hooks in a real Codex session.
 - **Two builds were tried.** `codex exec` and part of the CLI trials used `48574b6`, the later ones `52a71c3`.
-- **The last change to the sandbox call (AM-89) was tested alone,** with the real Codex sandbox, not in a complete run.
+- **The last change to the sandbox call (AM-89) was used in one complete run,** in the app, after the evaluation (`BUILD-NOTES.md`, last section).
 - **The design review was ended by the operator (D40).** Kata's rule, two clean rounds in a row, was not met. Independent reviews of the plan and of the finished build followed.
 - **No security scanner was available,** so no scan was made. `ruff` was not run before the pull request; its first run there found nine points of style, all settled.
 - **The Git guard hook of Claude Code** does not resolve shell variables in a path, so it misses a commit to `main` that is written that way.
@@ -75,7 +75,7 @@ board that it could show.
   only show that a function is used, not that a rule is guarded.
 - Base `b09dd90`, still the public `master`. About 200 files.
 - Trials: table and notes in `adapters/codex/README.md`; differences from the plan in `BUILD-NOTES.md`, last section. The projects are on the operator's computer, not in the repository.
-- Decisions: `GRILL-LEDGER.md` (D1 to D40, EV-1). Changes to the frozen design: `DESIGN.md`, section 13 (AM-1 to AM-89).
+- Decisions: `GRILL-LEDGER.md` (D1 to D40, EV-1). Changes to the frozen design: `DESIGN.md`, section 13 (AM-1 to AM-90; AM-90 came after the evaluation, from the first run of CI on Windows).
 - Lessons for later: `LESSONS-HANDOFF.md`.
 
 ## Undo

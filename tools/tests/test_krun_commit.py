@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 from krun_runkit import PLAN_PATH, RUN_ID, SESSION, make_run, plan_text
-from krun_testkit import codex_calls, fake_codex, make_deps, plain_git
+from krun_testkit import codex_calls, fake_codex, make_deps, plain_git, put_text
 
 import krun_checks
 import krun_commit as kc
@@ -48,8 +48,7 @@ class Stop(BaseException):
 
 
 def write(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8", newline="\n")
+    put_text(path, text)
 
 
 @pytest.fixture(autouse=True)

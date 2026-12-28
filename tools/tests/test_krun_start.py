@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 from krun_runkit import PLAN_PATH, RUN_ID, SESSION, attempt, make_run, plan_text
-from krun_testkit import codex_calls, fake_codex, make_deps, plain_git
+from krun_testkit import codex_calls, fake_codex, make_deps, plain_git, put_text
 
 import krun_checks
 import krun_env
@@ -62,8 +62,7 @@ def killed_at(point: str) -> Callable[[str], None]:
 
 
 def write(path: Path, text: str, mode: int = 0o644) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8", newline="\n")
+    put_text(path, text)
     path.chmod(mode)
 
 

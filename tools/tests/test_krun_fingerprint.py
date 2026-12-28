@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 from krun_runkit import PLAN_PATH, attempt, make_run, plan_text, put_in_state
-from krun_testkit import NOW, make_deps, make_repo, plain_git
+from krun_testkit import NOW, make_deps, make_repo, plain_git, put_text
 
 import krun_env
 import krun_fingerprint as fp
@@ -47,8 +47,7 @@ def refused(code: str, *items: str):
 
 def write(root: Path, rel: str, text: str = "new\n") -> Path:
     place = root / rel
-    place.parent.mkdir(parents=True, exist_ok=True)
-    place.write_text(text, encoding="utf-8", newline="\n")
+    put_text(place, text)
     return place
 
 

@@ -716,7 +716,7 @@ def test_own_environment_leaves_out_temporary_folders(repo, tmp_path):
     for name in ("bin", "temporary/bin"):
         (tmp_path / name).mkdir(parents=True)
     (tmp_path / "linked").symlink_to(tmp_path / "temporary" / "bin")
-    environ = {"PATH": f"{tmp_path}/temporary/bin:{tmp_path}/linked:{tmp_path}/bin"}
+    environ = {"PATH": os.pathsep.join([f"{tmp_path}/temporary/bin", f"{tmp_path}/linked", f"{tmp_path}/bin"])}
     with krun_env.own_environment(repo, environ=environ, temp_dirs=(tmp_path / "temporary",)):
         assert environ["PATH"] == f"{tmp_path}/bin"
     environ = {"PATH": f"{tmp_path}/linked"}

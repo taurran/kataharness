@@ -22,7 +22,7 @@ from typing import NamedTuple
 import pytest
 import test_install_set as set_kit
 from krun_runkit import PLAN_PATH, RUN_ID, SESSION, make_run, plan_text
-from krun_testkit import fake_codex, make_deps, make_repo, plain_git
+from krun_testkit import fake_codex, make_deps, make_repo, plain_git, put_text
 
 import install_set
 import krun
@@ -51,8 +51,7 @@ KEYS = ["op", "ok", "exit", "runId", "data", "refusal", "question", "notes"]
 
 
 def write(path: Path, text: str, mode: int = 0o644) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8", newline="\n")
+    put_text(path, text)
     path.chmod(mode)
     return path
 
