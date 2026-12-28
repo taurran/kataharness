@@ -841,6 +841,8 @@ def test_l32_begin_asks_and_goes_on_with_the_answer(fresh, monkeypatch, request,
         monkeypatch.setattr(Fresh, "state", lambda self: self.refs())
     answer = refused_begin(fresh, code, 3, deps=deps)
     assert answer.json["question"]["text"] and answer.json["refusal"] is None
+    no = answer.json["question"]["options"][-1]
+    refused_begin(fresh, "operator-stopped", deps=deps, accept=f"{code}={no.capitalize()} ")
     other = next(name for name in ASKS if name != code)
     refused_begin(fresh, code, 3, deps=deps, accept=f"{other}=go on")
     answer = fresh.begin(deps=deps, accept=(f"{code}=go on, please", f"{other}=x=y"))

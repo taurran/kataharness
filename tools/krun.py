@@ -875,8 +875,11 @@ def _accepted(given: Sequence[str] | None) -> dict[str, str]:
 
 
 def _ask(answers: Mapping[str, str], code: str, text: str, options: Sequence[str], items: Sequence[str] = ()) -> None:
+    """The last option is the one that starts nothing. Any other words count as the operator's yes, and the record keeps them."""
     if code not in answers:
         raise Question(code, text, options, items)
+    if answers[code].strip().casefold() == options[-1]:
+        raise Refusal("operator-stopped", f"the operator's answer to {code} is {options[-1]!r}, so no run was started", (code,))
 
 
 def _start_from(repo: Path, given: str) -> dict:
