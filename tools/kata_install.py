@@ -1628,7 +1628,7 @@ def _hooks_verb(args, use_json: bool, auto_compact_window: int | None = None) ->
         + ("One of them acts in EVERY repository: the Git guard refuses an agent's commits, merges and pushes "
            "to the default branch. The others " if host != "Codex" else "They ")
         + "do nothing in a project without Kata (no .kata folder, kata.config or .planning/HANDOFF.md). "
-        f"To undo: the same command with --uninstall-hooks instead of --install-hooks.",
+        "To undo: the same command with --uninstall-hooks instead of --install-hooks.",
         as_json=use_json,
     )
 

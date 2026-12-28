@@ -6,9 +6,8 @@ import sys
 import time
 from pathlib import Path
 
-import pytest
-
 import kata_limits
+import pytest
 
 HERE = str(Path(__file__).parent)
 posix_only = pytest.mark.skipif(os.name == "nt", reason="Windows does not tell when a parent has ended")

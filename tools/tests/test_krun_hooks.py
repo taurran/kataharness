@@ -14,16 +14,17 @@ import stat
 import tempfile
 from pathlib import Path
 
+import krun_runkit as runkit
+import krun_testkit as kit
+import pytest
+
 import krun_env
 import krun_git
 import krun_hooks
 import krun_plan
 import krun_pushblock
 import krun_record
-import krun_runkit as runkit
 import krun_sandbox
-import krun_testkit as kit
-import pytest
 from krun_env import Completed, Refusal
 
 posix_only = pytest.mark.skipif(os.name == "nt", reason="Windows unverified")

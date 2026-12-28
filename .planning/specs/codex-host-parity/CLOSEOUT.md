@@ -30,7 +30,8 @@ The independent evaluator's verdict, word for word:
 > UNVERIFIED: at 5bbedaa I found no failing criterion and no open defect that blocks on macOS, the full-suite log shows 8,794 passed, 0 failed and 3 skipped, and 51 mutation records are clean, but several acceptance
 > criteria were not observed on every surface, so this is not a PASS and those points go to the operator (D4).
 
-That is not a pass and not a failure. After that commit only documents changed.
+That is not a pass and not a failure. The verdict is about that commit. Later came documents, and the fixes that
+the automatic checks of the pull request asked for. The evaluator did not see those.
 
 | Criterion | Codex CLI | Codex app | `codex exec` |
 |---|---|---|---|
@@ -59,7 +60,7 @@ board that it could show.
 - **Two builds were tried.** `codex exec` and part of the CLI trials used `48574b6`, the later ones `52a71c3`.
 - **The last change to the sandbox call (AM-89) was tested alone,** with the real Codex sandbox, not in a complete run.
 - **The design review was ended by the operator (D40).** Kata's rule, two clean rounds in a row, was not met. Independent reviews of the plan and of the finished build followed.
-- **No security scanner was available,** so no scan was made. `ruff` was not run either; CI runs it.
+- **No security scanner was available,** so no scan was made. `ruff` was not run before the pull request; its first run there found nine points of style, all settled.
 - **The Git guard hook of Claude Code** does not resolve shell variables in a path, so it misses a commit to `main` that is written that way.
 - **Older than this run:** Codex workers that Claude Code starts get the unfiltered `PATH` (`tools/kata_dispatch.py`). If the operator's shell has a project folder on it, a program there could be started outside the
   sandbox. Found by reading, not reproduced; `master` does the same. Left for later.

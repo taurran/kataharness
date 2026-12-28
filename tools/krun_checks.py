@@ -29,7 +29,6 @@ from pathlib import Path, PurePosixPath
 
 import krun_env
 import krun_fingerprint
-import krun_plan
 import krun_record
 import krun_sandbox
 import krun_worktree

@@ -1,7 +1,6 @@
 """Keeps every run of these tests within the load limits of ``kata_limits``."""
-import pytest
-
 import kata_limits
+import pytest
 
 _limits = None
 

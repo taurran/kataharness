@@ -11,11 +11,11 @@ import shlex
 from pathlib import Path
 
 import pytest
+from test_codex_bindings import calls, problems
 
 import install_set
 import krun
 from krun_env import Refusal
-from test_codex_bindings import calls, problems
 
 ROOT = Path(__file__).resolve().parents[2]
 ORCHESTRATE = "skills/coordinate/kata-orchestrate/SKILL.md"

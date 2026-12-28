@@ -16,11 +16,12 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import krun_testkit as kit
+import pytest
+
 import krun_env
 import krun_sandbox
-import krun_testkit as kit
 import package_links
-import pytest
 from krun_env import Completed, Refusal
 
 posix_only = pytest.mark.skipif(os.name == "nt", reason="Windows unverified")
