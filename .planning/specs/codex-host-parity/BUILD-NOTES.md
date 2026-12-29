@@ -369,4 +369,6 @@ be told apart (AM-46).
   Linux and is 80 on Windows (`ci.yml`). The integration step on Windows had not run by then, because it follows the coverage check. Those four files stay hardly tested on Windows, and Windows stays unverified.
 - **A real project:** a small calculator for macOS, conducted in the Codex app with build `5bf1659`, unattended, from `kata-initiate` to `krun close` in ten minutes with one message at the start. Three tasks at the same time, four merges,
   one of them the repair of a fault that the review had found. Verdict `UNVERIFIED`, because two criteria need a window. The self-test in a real window passed afterwards.
+  **But the window was blank.** The first look at it showed that Tk had lost its only drawing. The self-test that the plan had asked for reads the text of the canvas, not the screen, so it could not notice. `UNVERIFIED` was the
+  right verdict. The conductor fixed it by hand, outside the run. Lesson for planning and evaluation, not built: a criterion about what a person sees needs a picture or a person, not a program's report about itself.
 - One thing to know from it: after the closeout Codex switched the main checkout to the integration branch. Its instructions asked only to leave the work there. `krun` had no part in it.
