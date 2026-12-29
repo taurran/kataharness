@@ -72,7 +72,7 @@ no other Kata module. The guard is extended to that folder.
 | `tools/krun_worktree.py` | Create, merge, abort, restore, snapshot, and remove one worktree | L10 to L14 |
 | `tools/krun_commit.py` | Completeness, commit kinds, content hashes, commit creation | L16, L17 |
 | `tools/krun_hooks.py` | Finds, tests and runs project commit hooks; applies hook waivers | L26, L27 |
-| `tools/krun_sandbox.py` | `codex sandbox` profiles, the proof, and confined execution | L22 |
+| `tools/krun_sandbox.py` | Checks and hooks with the sandbox setting of the session, and the test of it | L22 |
 | `tools/krun_checks.py` | Runs every check level; skip and expected-to-fix rules; verdicts | L21, L23, L24 |
 | `tools/krun_start.py` | `start-checks`: starting check, leftover files, scan, signing, hook test | L24, L25, L27, L29 |
 | `tools/krun_packages.py` | Approved package install, Python environment settings, import-origin check | L28, L29 |
@@ -295,7 +295,7 @@ it, because it could restart work past an approval stop. `begin` needs that answ
   "sessions": [{"id": "string", "from": "ISO-8601"}],
   "attended": true,
   "approval": {"chosen": "automatic|on-the-spot", "policy": "string|unknown", "reviewer": "string|unknown",
-               "sandboxMode": "string|unknown", "status": "matches|operator-stated"},
+               "sandboxMode": "string|unknown", "network": "allowed|blocked|unknown", "status": "matches|operator-stated"},
   "start": {"ref": "origin/main", "commit": "sha", "lastFetched": "ISO-8601 or null"},
   "refsAtStart": {"refs/heads/main": "sha"},
   "main": {"path": "abs", "branch": "name", "commit": "sha", "files": {"rel": "entry"}, "uncovered": ["rel"]},
@@ -308,7 +308,8 @@ it, because it could restart work past an approval stop. `begin` needs that answ
   "pushBlock": {"state": "active|declined|unavailable|no longer active|removed", "path": "abs", "sha256": "hex"},
   "hooksAtStart": {"setting": "core.hooksPath value or null", "folder": "rel to <main>, abs when outside it, null for <common>/hooks", "hooksDir": "rel in <run>/hooks",
                    "files": {"rel": "sha256"}, "states": {"pre-commit": "passed|failed|not tested|waived"}},
-  "sandbox": {"profile": "local-only|strict", "codexVersion": "string", "codexFilesDigest": "hex"},
+  "sandbox": {"profile": "workspace-write[+network]|read-only|danger-full-access", "files": [["place", "access"]], "otherRules": false, "temporary": false, "holds": true, "reasons": [],
+              "codexVersion": "string", "codexFilesDigest": "hex"},
   "startingCheck": {"result": 1, "failed": ["test id"], "noTests": false, "leftovers": ["rel"],
                     "scan": "passed|failed|not done|not configured", "signing": "off|works|unsigned", "done": true},
   "choices": [{"kind": "skip-test", "name": "test id", "scope": "run", "reason": "start|fix-limit|sandbox-refused",
@@ -683,7 +684,7 @@ starting, task, integration, evaluation and mutation check through L22 from the 
 
 ```json
 {"id": 7, "level": "task", "task": "T1", "tree": "sha of what was tested", "commit": "sha or null",
- "profile": "local-only|strict", "commands": [{"argv": ["..."], "exit": 0, "timedOut": false}],
+ "profile": "as record.sandbox.profile", "holds": true, "commands": [{"argv": ["..."], "exit": 0, "timedOut": false}],
  "runners": [{"id": "web", "kind": "vitest", "report": "abs", "passed": 3, "failed": 0, "skipped": 0}],
  "tests": {"web/a.test.ts::cart > adds an item": "passed|failed|skipped"},
  "fingerprint": 4, "partial": false,
@@ -706,49 +707,49 @@ Runners, `target.baselineGate`, `rebuildable` and the scan setting are read only
 themselves; only this result counts. When Claude Code conducts, checks run as today under its own permissions, and Kata says so
 at run start. The conductor then registers `RESULT.json` with `record-check` (host table in L32). *Trade-off:* every check starts a new sandbox.
 
-**L22. The two profiles and the proof. (D38, D39)** All confined execution is
-`codex sandbox -C <root> <profile options> -- <argv>`, with the profile always named (P57). `codex` is found with
-`krun_env.find_program` (L31), so a program of that name in a project folder is never started.
+**L22. The sandbox of the session, and its test. (D41, D38, D39; rewritten by AM-104)** A project's tests, scans and hooks run with the sandbox setting that
+the operator's Codex session has at that moment. Kata adds no rule of its own. All of it goes through `codex sandbox -C <root> -P <profile> -- <argv>`,
+with the profile always named (P57). `codex` is found with `krun_env.find_program` (L31), so a program of that name in a project folder is never started.
 
-- **Hooks:** `codex sandbox -C <worktree> -P :workspace -- <argv>`.
-- **Checks, local-only:** with `<p>` a new random name per call, `k` plus 16 hex characters:
+| The session (L35) | Profile |
+|---|---|
+| `workspace-write`, or not readable now nor at `begin` | `:workspace` |
+| `read-only` | `:read-only` |
+| one of these with network access or rules of its own for files | `<p>`: `extends` one of the two, then `network.enabled=true` and `filesystem={"<place>"="write\|read\|deny"}` as they apply |
+| `external-sandbox` with a rule that opens the whole disk; Codex records its own rules that way | the same, with `":root"="write"` |
+| `danger-full-access`, or any other `external-sandbox`, where Codex leaves it to the environment | `:danger-full-access` |
 
-  ```
-  codex sandbox -C <worktree> -P <p> --enable network_proxy
-    -c permissions.<p>.extends=":workspace"
-    -c permissions.<p>.network.enabled=true
-    -c permissions.<p>.network.allow_local_binding=true
-    -c permissions.<p>.network.domains={"localhost"="allow"}
-    -- <argv>
-  ```
+- `<p>` is a new random name per call, `k` plus 16 hex characters. A project's own Codex settings cannot widen a name they do not know (P65, P66) and
+  cannot redefine a built-in one (P58).
+- **Rules for files** come from the session's record: folders that are opened as well, temporary folders that are closed, and every place or pattern that is denied or read-only. Codex calls such a
+  session `workspace-write` all the same, so the mode alone would give a check more than the session has. A rule that Kata does not know is said, and counts as not shown.
+- The place of the session's project folder is taken by the worktree, so a rule for something in it is passed on for both. An opened folder with `*`, `?` or `[` in its name is left out and named,
+  because Codex would take it for a pattern. A folder that the session opens and that holds `<main>` or `<common>`, or lies in one of them, is
+  left out, because workers and checks work in worktrees.
+- When Claude Code conducts and Codex builds, it is the setting with which Kata starts the Codex workers: `workspace-write`.
 
-- **Checks, strict fallback:** the hooks form.
+`prove(run, root, setting) -> Proof` runs one fixed script of the set inside the profile. It gets `<main>` and `<common>` from the record. It looks whether a write to `<main>`, to a
+sibling folder and to `<common>` is refused and, when the setting blocks connections, whether a direct internet connection is refused.
 
-Writes are then possible only in that worktree and temporary folders (P59, P64). So a project that itself lies in a temporary folder fails the proof, and Kata
-says so. A project's own Codex settings cannot widen a
-name they do not know (P65, P66) and cannot redefine `:workspace` (P58).
-
-`prove(run, root, profile) -> Proof` runs one fixed script of the set inside the profile. It gets `<main>` and `<common>` from the record. It must show that a write to `<main>`, to a
-sibling folder and to `<common>` is refused, that a direct internet connection is refused, and, for local-only, that a local
-connection works and that the local proxy refuses a `CONNECT` request for `example.com:443`.
-
-The direct connection test is one TCP connect to `1.1.1.1:443` with a 3-second timeout. It sends no data and closes at once.
+The connection test is one TCP connect to `1.1.1.1:443` with a 3-second timeout. It sends no data and closes at once.
 
 | Result | Meaning |
 |---|---|
-| Permission error (`EPERM` or `EACCES`; `WSAEACCES` on Windows) | Refused: proved |
-| For a write only: read-only file system (`EROFS`), when Kata itself can write there | Refused: proved (AM-44) |
-| Connected | The proof fails |
-| Timeout, unreachable network, connection refused, or anything else | Not proved, which counts as a failed proof |
+| Permission error (`EPERM` or `EACCES`; `WSAEACCES` on Windows) | Refused: shown |
+| For a write only: read-only file system (`EROFS`), when Kata itself can write there | Refused: shown (AM-44) |
+| Connected, timeout, unreachable network, connection refused, or anything else | Not shown |
 
-When the machine is offline the proof still works, because the sandbox raises the permission error before routing. An unreachable
+When the machine is offline the test still works, because the sandbox raises the permission error before routing. An unreachable
 network is therefore never read as a refusal.
 
-The proof runs at run start, when the Codex version changes, and before the next confined call from a
-worktree whose `.codex` files changed. The hooks profile is proved the same way. If local-only fails its proof, checks use strict
-and Kata says so. If strict fails, nothing runs. If `codex sandbox` is missing or cannot start, the check or commit is refused.
-**Nothing is ever run outside the sandbox instead, and it is never offered.** *Trade-off:* the local-only rule depends on a
-Codex feature marked experimental.
+The test runs at run start, when the setting or the Codex version changes, and before the next confined call from a worktree whose `.codex` files changed. A result that is not good is never reused,
+because the operator can change something that Kata does not see, such as the kind of sandbox on Windows. With full access only a start is tried.
+What was not shown is told to the operator, with the reasons, and the work goes on, as the session's own commands do. The same holds for full access and for a project in a temporary
+folder. Only `preflight.sandbox_required: true` turns it into the refusal `sandbox-not-proved`. If `codex sandbox` is missing or cannot start, the check or
+commit is refused by name, because nothing could run in it.
+
+*Trade-off:* with Codex's usual setting a test that connects to this machine fails. Before AM-104 a profile of Kata's own allowed that. The operator can allow network access in
+Codex, for the session and the checks alike.
 
 A command written as text runs as `/bin/sh -c <text>` (`cmd.exe /c` on Windows) *inside* the sandbox. Kata's own process never
 uses a shell. A runner's `cwd` is applied inside the sandbox, by a wrapper that receives the folder and the arguments as data:
@@ -1085,8 +1086,8 @@ series, lasts until the final sprint.
 Push, pull request and merge use ordinary Git with their own approval, after the block is removed (D3).
 
 **L35. Session facts. (D26, D5, D16)** `codex_session.read_session(session_id, codex_home) -> SessionInfo` finds
-`<codex_home>/sessions/**/rollout-*<id>*.jsonl` and returns only `{originator, approvalPolicy, approvalReviewer, sandboxMode}`.
-Lines are parsed one at a time, and only those four fields of settings entries are kept. It never stores, prints or returns
+`<codex_home>/sessions/**/rollout-*<id>*.jsonl` and returns only `{originator, approvalPolicy, approvalReviewer, sandboxMode, network, files, otherRules, project}`.
+Lines are parsed one at a time, and only those fields of settings entries are kept. It never stores, prints or returns
 conversation text. "Codex Desktop" is `app` (P22); an originator containing "exec" is `exec`; any other known value is `cli`. No
 record, an ephemeral session or a new value is `unknown`, and the run continues with the tools actually present.
 
@@ -1434,12 +1435,12 @@ scope.
 | Hooks run by an imported helper's Git call | A planted `reference-transaction` hook runs outside the sandbox | One environment for the whole process turns hooks off (L12) | None known |
 | Files left in the integration worktree | An ignored file, or a settings file in a folder above, makes a failing test pass | Integration, evaluation and mutation checks run in a fresh worktree of the commit, outside `<main>` (L19, L21) | A hostile worker writing at that moment |
 | Project hooks | Edited by a worker, or skipped quietly | The starting copy of the whole folder runs, confined; differences refused; no task may own a helper in it; no Git variable of Kata reaches the hook; missing hooks never count as passed | Scripts outside that folder run as they are in the worktree. An operator's waiver skips everything in that hook, and the question says so |
-| Project `.codex` settings | Widen the sandbox | Named or random profile, explicit settings, repeated proof (P57, P65, P66) | The feature is experimental, hence the fallback |
+| Project `.codex` settings | Widen the sandbox | Built-in or random profile, explicit settings, repeated test (P57, P65, P66) | The operator's own settings can be weak; Kata says so |
 | `PATH` | A project folder supplies a fake `git` | Built path; project entries dropped; programs resolved and checked (L31) | A tampered system folder |
 | Python start-up | `json.py`, `.pth` or `PYTHONPATH` loads project code | `-I -S -B`, verification before imports (L30) | None known |
 | Package installs | Scripts, plugins, build hooks, Git dependencies, settings in a folder above | Operator approval, frozen lock, scripts off, prebuilt only, lockfile and `.npmrc` checks, no other manager version or Python, a folder outside the project, a small environment (L28, L29) | A malicious prebuilt package still runs when tests import it, inside the sandbox |
 | Test reports | A test writes a false report | Report deleted first, exit code must agree, evaluator reads the tests | A test can always lie about itself; mutation proofs and review are the answer |
-| Session records | Leak of conversation; made-up mode | Four fields only, never printed; unknown is shown as unknown | A record edited by hand |
+| Session records | Leak of conversation; made-up mode | Only the fields of L35, folder names never printed; unknown is shown as unknown | A record edited by hand |
 | Run record and lock | A Claude Code worker can edit them | Not claimed as protected there; Git comparison at close | Accepted (L5) |
 | Installed set and skills | Replaced or stale | Hashes at every start; Codex refuses on mismatch | Someone who can replace both the entry file and its record |
 | Proof of the network rule | Contacts an outside address | One connect to a fixed public address, no data, normally refused before it leaves the machine (L22) | If the sandbox fails, that address sees one connection attempt |
@@ -1487,7 +1488,7 @@ krun_record.open_run(repo, run_id, session, *, write) -> ContextManager[Run]   #
 krun_record.move(run, task, new_state, *, attempt=None) -> None            # raises BadMove
 krun_process.can_inspect() -> bool;  krun_process.find_users(worktree, launched) -> list[Process]
 krun_plan.load_plan(repo, commit, path) -> Plan
-krun_sandbox.confined(run, kind, root, argv, env, timeout) -> Completed    # kind: "hooks" | "checks"
+krun_sandbox.confined(run, root, argv, env, timeout) -> Completed    # with the sandbox setting of the session
 krun_checks.run_check(run, level, *, task=None, fingerprint=None, root=None, select=None) -> CheckResult   # root is required for "starting"
 krun_hooks.run_hooks(run, worktree, tree, message_file) -> HookResult
 krun_fingerprint.take(run, role) -> int;  compare(run, n) -> Comparison;  accept_inputs(run, shown) -> None
@@ -1547,7 +1548,7 @@ Work near the trust-model dispatch code (`tools/kata_dispatch.py`, `tools/kata_r
 
 ## 13. Amendments after the freeze
 
-These are **conductor corrections from the plan review, not operator decisions**. No ledger decision is reversed. Finding ids starting with A come from
+These are **conductor corrections from the plan review, not operator decisions**. No ledger decision is reversed, except by AM-104, which is the operator's decision D41. Finding ids starting with A come from
 the buildability review, those starting with B from the security review, and in the second round C from a fresh reviewer and R from the security recheck. Each correction was checked against the code or with a small
 offline experiment before it was written.
 
@@ -1655,4 +1656,5 @@ offline experiment before it was written.
 | AM-101 | L22 | On Windows `codex` does not get `CODEX_WINDOWS_REGISTERED_CORE` | With it the helper of the sandbox starts from the app's own folder, which fails with some versions of the app. It does not change the profile, and the proof still decides | T7 |
 | AM-102 | L22 | On Windows a proof that could not start is tried again up to three times. One that let a connection out is never repeated, and the refusal names the setting that Codex needs | Codex gives its sandbox user access to new folders in the background. Its `unelevated` sandbox does not block connections; `mxc` and `elevated` do | T7 |
 | AM-103 | L12, L17 | On Windows `--file` and `--from-main` accept `\`, and Git works with paths over 260 characters | A file named the Windows way was refused as one that the task does not own | T1, T19 |
+| AM-104 | L22, L35, L26, L21 | Checks, scans and hooks run with the sandbox setting of the operator's Codex session. Kata's own network rule, its `local-only` and `strict` profiles and the refusal without a proof are gone. A weak or missing sandbox is said; `preflight.sandbox_required` makes it a refusal | Operator, 2026-12-28 (D41): the environment decides, on every platform alike. On Claude Code and Kiro Kata never had such a rule | T7, T16, T13, T14, T20 |
 | AM-38 | Front text, sections 6 and 13 | Stale text corrected | Consistency | C-m7 |

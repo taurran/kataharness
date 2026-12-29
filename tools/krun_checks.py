@@ -67,6 +67,7 @@ class CheckResult:
     tree: str | None
     commit: str | None
     profile: str | None  # None when Claude Code ran the check
+    holds: bool | None  # whether the sandbox was shown to do what ``profile`` says
     commands: list[dict]
     runners: list[dict]
     tests: dict[str, str]
@@ -195,7 +196,7 @@ def prepared(run: Run, name: str, commit: str, *, notes: list[str] | None = None
     copies = None
     try:
         with krun_worktree.throwaway(run, name, commit) as root:
-            krun_sandbox.ensure_proved(run, root, "checks", notes=notes)
+            krun_sandbox.ensure_proved(run, root, notes=notes)
             copies = _plan_copies(run, root, name)
             yield root
     finally:
@@ -277,7 +278,7 @@ class _Checker:
 
     def start(self, part: _Part, command: list[str] | str, cwd: str | None, env: Mapping[str, str]) -> None:
         argv = krun_env.wrap(command, cwd, self.run.deps.os_name)
-        done = krun_sandbox.confined(self.run, "checks", self.root, argv, env, TIMEOUT, deps=self.run.deps, notes=self.notes)
+        done = krun_sandbox.confined(self.run, self.root, argv, env, TIMEOUT, deps=self.run.deps, notes=self.notes)
         part.commands.append({"argv": argv, "exit": done.exit, "timedOut": done.timed_out})
         ended = f"stopped after {TIMEOUT:g} seconds" if done.timed_out else f"exit code {done.exit}"
         part.output += f"$ {shlex.join(argv)}\n{done.out}{done.err}\n[kata] {ended}\n"
@@ -581,8 +582,8 @@ def _store(
             part.saved = str(run.dir / rel)
         runners.append({"id": part.runner["id"], "kind": part.runner["kind"], "report": part.saved, **{name: counts[name] for name in _COUNTS}})
     result = {
-        "level": level, "task": task, **facts, "profile": run.record["sandbox"]["profile"], "commands": ran.commands, "runners": runners,
-        "tests": tests, "fingerprint": fingerprint, "partial": partial, "notRun": skipped, "expectedToFix": _shown(choices, tests),
+        "level": level, "task": task, **facts, "profile": run.record["sandbox"]["profile"], "holds": run.record["sandbox"]["holds"],
+        "commands": ran.commands, "runners": runners, "tests": tests, "fingerprint": fingerprint, "partial": partial, "notRun": skipped, "expectedToFix": _shown(choices, tests),
         "verdict": verdict, "reasons": reasons,
     }
     return _keep(run, result, ran.output)
@@ -983,7 +984,7 @@ def op_record_check(run: Run, args: Namespace) -> OpResult:
                           (str(data.get("resultSha")), head))
     choices = run.record["choices"]
     result = _keep(run, {
-        "level": level, "task": task, "tree": tree, "commit": commit, "profile": None, "commands": [command] if command else [],
+        "level": level, "task": task, "tree": tree, "commit": commit, "profile": None, "holds": None, "commands": [command] if command else [],
         "runners": [], "tests": {}, "fingerprint": number, "partial": False, "notRun": sorted(_chosen(choices, "skip-test")),
         "expectedToFix": _shown(choices, {}), "verdict": verdict, "reasons": reasons,
     }, str(data.get("stdoutTail") or ""))

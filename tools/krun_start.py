@@ -307,7 +307,8 @@ def _ask_about_tests(run: Run, plan: Plan, result: krun_checks.CheckResult) -> Q
     others = [reason for reason in result.reasons if reason not in named and not (names and reason.startswith("it was not shown that"))]
     lines = ["The project's own tests do not pass on the starting commit, before anything was built:", *(f"- {reason}" for reason in result.reasons)]
     lines.append(f"The end of the output, which is in {run.dir / 'results' / f'{result.id}.log'}:\n{_end_of_log(run, result.id)}")
-    lines.append("The sandbox may be the cause, for example when a test needs the internet or the home folder.")
+    lines.append("The sandbox of this Codex session may be the cause, for example when a test needs a connection, also one on this machine, or the home folder. "
+                 "Tests run with the sandbox setting of the session. The operator can change it in Codex and repeat start-checks.")
     options = [STOP]
     if others or not names:
         lines.append("Not every failure names a test, so nothing can be left out. The run can only stop here.")
@@ -340,7 +341,7 @@ def _run_scan(run: Run, root: Path, command: str | None, notes: list[str]) -> Qu
         return None
     why = "no scan command was given"
     if command and command.strip():
-        check["scan"], why = _scan(run, root, command)
+        check["scan"], why = _scan(run, root, command, notes)
     else:
         check["scan"] = "not done"
     if check["scan"] == "passed":
@@ -355,11 +356,11 @@ def _run_scan(run: Run, root: Path, command: str | None, notes: list[str]) -> Qu
     return Question("scan-required", text, (STOP, "change securityScan in kata.config"), ("securityScan",))
 
 
-def _scan(run: Run, root: Path, command: str) -> tuple[str, str]:
+def _scan(run: Run, root: Path, command: str, notes: list[str]) -> tuple[str, str]:
     """Run the scan confined and store it as a result of level ``scan``. Returns its state and the reason for it."""
     env = krun_env.check_env(run.record, root, None, environ=run.deps.environ)
     argv = krun_env.wrap(command, None, run.deps.os_name)
-    done = krun_sandbox.confined(run, "checks", root, argv, env, krun_checks.TIMEOUT, deps=run.deps)
+    done = krun_sandbox.confined(run, root, argv, env, krun_checks.TIMEOUT, deps=run.deps, notes=notes)
     if done.timed_out:
         state, why = "not done", "it took too long"
     elif done.exit in _NOT_STARTED:
@@ -367,7 +368,7 @@ def _scan(run: Run, root: Path, command: str) -> tuple[str, str]:
     else:
         state, why = ("failed", f"it ended with exit code {done.exit}") if done.exit else ("passed", "")
     entry = {"level": "scan", "command": command, "exit": done.exit, "timedOut": done.timed_out, "state": state,
-             "profile": run.record["sandbox"]["profile"]}
+             "profile": run.record["sandbox"]["profile"], "holds": run.record["sandbox"]["holds"]}
     number = krun_record.add_result(run, entry, f"{done.out}{done.err}")
     return state, f"{why}. Its output is in {run.dir / 'results' / f'{number}.log'}" if why else ""
 
@@ -383,7 +384,7 @@ def _check_commits(run: Run, plan: Plan, notes: list[str]) -> Question | None:
         notes.append(f"The plan edits project hooks: {', '.join(edited)}. The starting version of each is used for the whole run.")
     with krun_worktree.throwaway(run, "signing and hooks", run.record["start"]["commit"]) as root:
         _refuse_unnormalized(run, root)
-        krun_sandbox.ensure_proved(run, root, "hooks", notes=notes)
+        krun_sandbox.ensure_proved(run, root, notes=notes)
         if found := _check_signing(run, root, notes):
             return found
         entries = krun_hooks.test_hooks(run, plan, root)

@@ -603,7 +603,7 @@ not ruled on them individually and may veto any. The build follows `DESIGN.md` a
 - **Edges/scenarios:** commits by Claude Code workers are expected and are not flagged. Kata says at run start that automatic
   mode lets Codex approve other requests too, including requests from workers, and that Kata cannot see those.
 
-### D38 — Project hooks run in the sandbox, then the commit  ·  LOCKED
+### D38 — Project hooks run in the sandbox, then the commit  ·  LOCKED, sandbox rule replaced by D41
 - **Question:** Git can run project scripts that a worker has edited, outside the sandbox.
 - **Provenance:** P40; reviews 3 to 5; operator ruling, 2026-12-26.
 - **Options considered:** check first, then commit (chosen) · run hooks normally · skip hooks on run branches.
@@ -652,7 +652,7 @@ not ruled on them individually and may veto any. The build follows `DESIGN.md` a
   - Commit trailers are written as plain message text, because Git's trailer settings can run commands.
   - Message hooks run against the final message. Commits by Claude Code workers are unchanged.
 
-### D39 — Where the project's checks run  ·  LOCKED
+### D39 — Where the project's checks run  ·  LOCKED, sandbox rule replaced by D41
 - **Question:** some tests cannot run in Codex's normal sandbox. KataHarness's own suite had 25 such failures (P62).
 - **Provenance:** review 10; P61 to P64; criteria 1 and 6; operator ruling, 2026-12-27.
 - **Options considered:** a Kata profile through `codex sandbox` (chosen) · the session's own sandbox (local connections
@@ -728,6 +728,21 @@ not ruled on them individually and may veto any. The build follows `DESIGN.md` a
     edit to its file, and closeout lists it.
   - Once it has passed in an integration check, a later failure is an ordinary failure.
   - If the build fails, or the runner names no tests, this choice is not offered, like skipping.
+
+### D41 — Kata follows the sandbox of the platform  ·  LOCKED
+- **Question:** may Kata confine a project's tests and hooks more than the environment does in which it runs?
+- **Provenance:** operator ruling after the freeze, 2026-12-28. It came up when Kata refused to run on Windows, where Codex's sandbox let connections out.
+- **Decision (operator):** "I dont think it's sandboxed unless the environment it's being run in is. It should rely on the environment or paltform to dictate that", for the same behavior on every
+  platform, provided that this is how Kata works elsewhere.
+- **What the check of that found:** it is. On Claude Code, Kata runs tests with the permissions of the session. For Kiro it sets no sandbox. For a Codex helper it names one of Codex's own modes. `sandbox_required` is off
+  by default. Only D38 and D39 of this design had a rule of their own.
+- **What it replaces:** in D38 and D39 the always-on block of the internet, the profile for connections on this machine only, the fallback to a stricter one, and the refusal when the sandbox is not
+  proved. The rest of both decisions stands: one route through `codex sandbox`, results that Kata reads itself, waivers, skips.
+- **Reason behind the old rule, kept in mind:** `krun` runs outside Codex's sandbox to write Git, so a test that a worker changed would get full access if `krun` started it directly. That is still prevented: the test
+  gets the session's setting, not `krun`'s.
+- **What it costs:** Codex's usual setting blocks connections on this machine too. D39 had opened them, because 25 of Kata's own tests need them (P62). Such tests now fail on Codex until the operator allows network
+  access there. Then the internet is open to them as well.
+- **Edges:** a sandbox that is weaker than its setting, or full access, is said at the start and with the results. With `preflight.sandbox_required` it is refused. DESIGN L22, AM-104.
 
 ## Grill close
 Convergence: not met by Kata's normal rule; closed by operator ruling (D40). ELEVATE: EV-1. Second-brain emit: none, because

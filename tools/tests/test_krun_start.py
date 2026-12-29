@@ -216,7 +216,7 @@ def test_a_b6_a_failing_test_is_saved_and_asked_and_after_the_skip_the_start_goe
     before = kit.project()
     question = kit.asked("starting-check-failed", scan="true")
     assert question.items == (TWO,) and question.options == ("stop", f"skip {TWO}")
-    assert TWO in question.text and "why two fails" in question.text and "sandbox may be the cause" in question.text
+    assert TWO in question.text and "why two fails" in question.text and "may be the cause" in question.text
     record, text = kit.record, kit.plan()
     assert record["plan"] == {"path": PLAN_PATH, "commit": None, "sha256": hashlib.sha256(text.encode()).hexdigest()}
     assert (kit.dir / "inputs" / "PLAN.md").read_text(encoding="utf-8") == text
@@ -415,7 +415,7 @@ def test_c_b1_claude_with_codex_workers_proves_signs_and_tests_hooks_but_runs_no
     kit = Kit(tmp_path, host="claude", hooks=FAILING_HOOK)
     sign_with(kit, "exit 1")
     kit.asked("signing-failed", scan="exit 1")
-    assert kit.record["sandbox"]["profile"] == "local-only" and sum("--probe" in call for call in codex_calls(kit.fake)) == 2
+    assert kit.record["sandbox"]["profile"] == "workspace-write" and sum("--probe" in call for call in codex_calls(kit.fake)) == 1
     kit.choose("unsigned")
     kit.asked("hook-not-passed")
     kit.choose("skip-hook", "pre-commit")
@@ -435,23 +435,23 @@ def test_c_b1_with_codex_workers_a_missing_codex_is_refused_by_name(tmp_path, ho
 
 
 @posix
-def test_l22_a_sandbox_that_is_not_proved_runs_nothing(tmp_path):
+def test_l22_a_sandbox_that_cannot_start_runs_nothing(tmp_path):
     kit = Kit(tmp_path, GATE)
-    fake_codex(kit.fake, probe_fails=("strict",))
-    with refused("sandbox-not-proved"):
+    fake_codex(kit.fake, probe="broken")
+    with refused("sandbox-unusable"):
         kit.start()
     assert kit.commands == [] and kit.check["done"] is False and kit.nothing_left()
 
 
 @posix
-def test_l22_the_fall_back_to_strict_is_said_also_with_a_question(tmp_path):
+def test_am_104_a_weak_sandbox_is_said_once_also_with_a_question(tmp_path):
     kit = Kit(tmp_path, GATE)
-    fake_codex(kit.fake, probe_fails=("local-only",))
+    fake_codex(kit.fake, probe="weak")
     done = kit.start()
-    assert sum("strict sandbox profile" in note for note in done.notes) == 1
+    assert sum("does less than its setting" in note for note in done.notes) == 1
     kit = Kit(tmp_path / "two")
-    fake_codex(kit.fake, probe_fails=("local-only",))
-    assert "strict sandbox profile" in kit.asked("starting-check-failed").text
+    fake_codex(kit.fake, probe="weak")
+    assert "does less than its setting" in kit.asked("starting-check-failed").text
 
 
 @posix

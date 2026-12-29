@@ -46,6 +46,16 @@ installer with `--platform codex`. Do not use a checkout of Kata instead.
   write outside the project. (Seen in `exec`: `uv run` fails in the sandbox, this form works.)
 - Keep `-B` at every start of a file in `<set>`. Without it Python adds files to `<set>`, and the next `krun` call stops with exit 6.
 
+### The sandbox of checks and hooks
+
+Kata has no sandbox rule of its own. `krun` runs tests, scans and Git hooks with the sandbox setting of this Codex session: its mode, its network access and the folders that it opens as well.
+
+- With the usual setting, `workspace-write` without network access, a test that needs a connection fails, also one to this machine. Tell the operator that `network_access = true` under
+  `[sandbox_workspace_write]` in Codex's `config.toml` allows connections, for the workers too. Do not change it yourself. It counts from the next turn that uses it.
+- With full access they run without a sandbox. `krun begin` asks about that first.
+- A note says when the sandbox does less than its setting promises. Pass it on and go on. Only `preflight.sandbox_required: true` in `kata.config` makes it a refusal, `sandbox-not-proved`.
+- `sandbox-unusable` means that Codex could not start its sandbox. Nothing ran. Show the operator the reason.
+
 ### On Windows
 
 The shell tool runs PowerShell. (From reading and tests, not yet seen in a run.)
@@ -57,8 +67,8 @@ The shell tool runs PowerShell. (From reading and tests, not yet seen in a run.)
 - Write files with `apply_patch`, not with `Set-Content`, `Out-File` or `>`, which add a mark at the start or use another encoding.
 - When a skill calls a Python function of Kata that has no command line, write a small script outside `<set>` that adds `<set>\tools` to `sys.path`, and start it with the same Python and `-B`.
 - Declare each entry of `testRunners` with `command` as a list, for example `["python", "-m", "pytest", "-q"]`. Name files of the project with `/`.
-- `sandbox-not-proved` with a connection that was "allowed" means that Codex uses its weaker sandbox, `unelevated`. The operator chooses another one under `[windows]` in
-  Codex's `config.toml`: `sandbox = "mxc"` on a recent Windows 11, or `sandbox = "elevated"`, which needs an administrator. Do not change that file yourself.
+- A note that a connection was "allowed" means that Codex uses its weaker sandbox, `unelevated`. Checks run all the same. If the operator wants a stronger one, they choose it under `[windows]`
+  in Codex's `config.toml`: `sandbox = "mxc"` on a recent Windows 11, or `sandbox = "elevated"`, which needs an administrator. Do not change that file yourself.
 - Kata cannot confirm on Windows that a worker was stopped. Prefer to wait for a worker, and continue the same one instead of starting another.
 
 ## 3. Which tool does what

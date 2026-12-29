@@ -46,7 +46,7 @@
 | `pin_policy` | `"exact" \| "compatible"` | Version-pinning strictness; `"exact"` for determinism (L1). **Advisory/reserved** — not yet read by the engine; pinning is enforced structurally by requiring a `version` field. |
 | `scan_required` | `bool` | Gate installs on a Snyk SCA scan (default `true`). Fail-closed: `true` + no scanner wired ⇒ `blocked`. **(engine-enforced)** |
 | `approval_mode` | `"approve-at-freeze" \| "ask-each"` | When the human approves the dependency set. Default `"approve-at-freeze"`. **Advisory/reserved** — the engine provisions the freeze-approved (hash-matched) set; this field documents intent but is not yet a branch in the engine. |
-| `sandbox_required` | `bool` | Require the loop to run in an isolated/disposable environment (container/devcontainer). **(engine-enforced)** |
+| `sandbox_required` | `bool` | Require the loop to run in an isolated/disposable environment (container/devcontainer). **(engine-enforced)** When Codex builds, `krun` also refuses checks and hooks unless the sandbox of the session was shown to hold. Default `false`: Kata follows the setting of the platform and only says when it is weak or off. |
 
 ### `models` block (DESIGN §2 — relative-tiering anchor, R3/R7)
 | Field | Type | Meaning |

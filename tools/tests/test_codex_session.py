@@ -1,4 +1,4 @@
-"""Tests for codex_session: four settings of a session record, and never a word of the conversation (DESIGN L35).
+"""Tests for codex_session: the settings of a session record, and never a word of the conversation (DESIGN L35).
 
 All records here are made by hand. No test reads a real Codex folder.
 """
@@ -70,6 +70,20 @@ def test_a5_3_other_forms_of_the_values(tmp_path):
 def test_a5_3_a_made_up_mode_is_shown_as_read(tmp_path):
     write(tmp_path, meta(), settings(sandbox="super-safe"))
     assert read_session(ID, tmp_path).sandbox_mode == "super-safe"
+
+
+@pytest.mark.parametrize(("policy", "network", "roots"), [
+    ({"network_access": True, "writable_roots": ["/a b/c", "rel", 7, "/x\ny"]}, "allowed", (("/a b/c", "write"),)),
+    ({"network_access": False, "exclude_slash_tmp": True, "exclude_tmpdir_env_var": True}, "blocked", ((":slash_tmp", "read"), (":tmpdir", "read"))),
+    ({"network_access": False, "writable_roots": SECRET}, "blocked", ()),
+    ({"network_access": "enabled"}, "allowed", ()), ({"network_access": "restricted"}, "blocked", ()),
+    ({"network_access": SECRET, "writable_roots": [SECRET]}, "unknown", ()), ({}, "unknown", ()), ("workspace-write", "unknown", ()),
+])
+def test_am_104_connections_and_opened_folders(tmp_path, monkeypatch, policy, network, roots):
+    monkeypatch.setattr(codex_session.os.path, "isabs", lambda path: path.startswith("/"))
+    write(tmp_path, meta(), line("turn_context", sandbox_policy=policy))
+    info = read_session(ID, tmp_path)
+    assert (info.network, info.files, info.other_rules, info.project) == (network, roots, False, None)
 
 
 def test_a5_3_no_record_or_no_clear_record_is_unknown(tmp_path):

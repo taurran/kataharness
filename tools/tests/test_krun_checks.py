@@ -401,11 +401,11 @@ def test_l21_an_integration_check_stores_the_result_moves_the_tasks_and_writes_e
     commit = kit.merge(GOOD)
     done = kit.integration_check()
     stored = kit.results[-1]
-    assert set(stored) == {"id", "level", "task", "tree", "commit", "profile", "commands", "runners", "tests", "fingerprint", "partial",
+    assert set(stored) == {"id", "level", "task", "tree", "commit", "profile", "holds", "commands", "runners", "tests", "fingerprint", "partial",
                            "notRun", "expectedToFix", "verdict", "reasons"}
     assert stored["commit"] == commit and stored["tree"] == plain_git(kit.repo, "rev-parse", f"{commit}^{{tree}}")
     assert (stored["level"], stored["task"], stored["fingerprint"], stored["partial"]) == ("integration", None, None, False)
-    assert stored["profile"] == "local-only"
+    assert (stored["profile"], stored["holds"]) == ("workspace-write", True)
     assert stored["commands"] == [{"argv": PYTEST, "exit": 0, "timedOut": False}]
     assert stored["tests"] == {ONE: "passed", TWO: "passed"}
     (runner,) = stored["runners"]
@@ -874,7 +874,7 @@ def test_the_starting_check_runs_in_the_prepared_folder(tmp_path):
 
     def start(run: Run) -> kc.CheckResult:
         with kc.prepared(run, "starting check", run.record["start"]["commit"]) as root:
-            assert root.is_relative_to(kit.top / "install") and run.record["sandbox"]["profile"] == "local-only"
+            assert root.is_relative_to(kit.top / "install") and run.record["sandbox"]["profile"] == "workspace-write"
             return kc.run_check(run, "starting", root=root)
     result = kit.do(start)
     assert result.verdict == "FAIL" and result.reasons == [f"{TWO} fails"] and result.commit == kit.record["start"]["commit"]
@@ -915,24 +915,24 @@ def test_run_check_takes_only_the_arguments_of_its_level():
 
 
 @posix
-def test_the_strict_profile_is_told(tmp_path):
+def test_am_104_a_weak_sandbox_is_told_and_used(tmp_path):
     kit = Kit(tmp_path)
-    fake_codex(kit.fake, probe_fails=["local-only"])
+    fake_codex(kit.fake, probe="weak")
     kit.merge(GOOD)
     done = kit.integration_check()
-    assert done.exit == 0 and kit.results[-1]["profile"] == "strict"
-    assert len(done.notes) == len(set(done.notes)) and any("strict sandbox profile" in note for note in done.notes)
+    assert done.exit == 0 and kit.results[-1]["holds"] is False
+    assert len(done.notes) == len(set(done.notes)) and any("does less than its setting" in note for note in done.notes)
     kit.start("T1")
     notes: list[str] = []
     kit.do(kc.run_check, "task", task="T1", notes=notes)
-    assert any("strict sandbox profile" in note for note in notes)
+    assert any("does less than its setting" in note for note in notes)
 
 
 @posix
-def test_no_check_runs_without_a_proved_sandbox(tmp_path):
+def test_no_check_runs_when_the_sandbox_cannot_start(tmp_path):
     kit = Kit(tmp_path)
-    fake_codex(kit.fake, probe_fails=["local-only", "strict"])
-    with refused("sandbox-not-proved"):
+    fake_codex(kit.fake, probe="broken")
+    with refused("sandbox-unusable"):
         kit.integration_check()
     assert kit.started == 0 and kit.throwaways == [] and kit.results == []
 
@@ -1043,7 +1043,7 @@ def ready(tmp_path) -> Kit:
 
 
 def store(kit: Kit, number: int | None = None, **more) -> int:
-    known = {"level": "evaluation", "task": None, "tree": "t", "commit": kit.commit, "profile": "strict", "commands": [], "runners": [],
+    known = {"level": "evaluation", "task": None, "tree": "t", "commit": kit.commit, "profile": "workspace-write", "holds": True, "commands": [], "runners": [],
              "tests": {ONE: "passed", TWO: "passed"}, "fingerprint": number or kit.number, "partial": False, "notRun": [],
              "expectedToFix": {TWO: "passed"}, "verdict": "PASS", "reasons": []}
     return kit.do(krun_record.add_result, {**known, **more}, "")
@@ -1585,7 +1585,7 @@ def test_real_checks_in_the_real_sandbox(real):
     done = real.integration_check()
     assert done.exit == 0, done.data
     assert real.results[-1]["tests"] == {ONE: "passed", TWO: "failed", "test_b.py::test_escape": "passed"}
-    assert real.results[-1]["profile"] in ("local-only", "strict") and not (real.repo / "written").exists()
+    assert real.results[-1]["profile"] == "workspace-write" and not (real.repo / "written").exists()
     real.merge(GOOD)
     real.integration_check()
     done = real.check("mutation", select=[specs(real, {})])

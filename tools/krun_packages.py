@@ -45,7 +45,7 @@ from krun_env import (
     lies_in,
     source_folders,
 )
-from krun_sandbox import STRICT, confined
+from krun_sandbox import confined
 
 if TYPE_CHECKING:
     from krun_record import Run
@@ -156,7 +156,7 @@ def import_origins(
     problems = []
     for group in _groups(names):
         argv = [python, "-E", "-S", "-B", "-c", _FINDER, str(run.record["main"]["path"]), os.fspath(root), *group]
-        done = confined(run, "checks", root, argv, env, LOOK_WAIT, profile=STRICT, deps=deps)
+        done = confined(run, root, argv, env, LOOK_WAIT, deps=deps)
         answers = _read_answers(done, len(group))
         if answers is None:
             why = "it ran out of time" if done.timed_out else f"exit code {done.exit}"

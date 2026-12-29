@@ -110,7 +110,7 @@ State those that apply to the run, in plain words. Never leave one out because n
 
 **When Codex built or conducted**
 - In automatic mode Codex can approve requests, also from workers, that Kata does not see.
-- Tests can reach other local services on this machine.
+- Tests, scans and hooks run with the sandbox setting of the Codex session. Name that setting (`record.json`: `sandbox.profile`) and, when `sandbox.holds` is false, the `reasons`.
 - Submodule edits are not supported.
 - Scripts outside the hook folder run as they are in the worktree. A hook that is itself a link fails the start test.
 - A hostile worker that runs during an integration check could write into the folder that is being tested.

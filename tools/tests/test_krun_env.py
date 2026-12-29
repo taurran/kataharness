@@ -951,14 +951,15 @@ def test_l22_the_folder_and_arguments_are_data(tmp_path, folder):
 @posix_only
 def test_fake_codex_runs_the_command_and_answers_the_probe(tmp_path):
     folder = tmp_path / "with space"
-    codex = str(fake_codex(folder, probe_fails=["local-only"], version="1.2"))
+    codex = str(fake_codex(folder, version="1.2"))
     (tmp_path / "wt").mkdir()
     done = here([codex, "sandbox", "-C", str(tmp_path / "wt"), "-P", ":workspace", "--", "/bin/sh", "-c", 'pwd -P; echo "$V"; exit 7'],
                 tmp_path, env={**os.environ, "V": "v"})
     assert (done.exit, done.out) == (7, f"{os.path.realpath(tmp_path)}/wt\nv\n")
-    strict = here([codex, "sandbox", "-P", ":workspace", "--", "/nothing", "--probe"], tmp_path)
-    assert strict.exit == 0 and json.loads(strict.out) == {**PROBE_PASS, "local": None, "proxy": None}
-    local = here([codex, "sandbox", "-P", "k1", "--enable", "network_proxy", "--", "/nothing", "--probe"], tmp_path)
+    strict = here([codex, "sandbox", "-P", ":workspace", "--", "/nothing", "--probe", "open"], tmp_path)
+    assert strict.exit == 0 and json.loads(strict.out) == {**PROBE_PASS, "internet": None}
+    fake_codex(folder, probe="weak", version="1.2")
+    local = here([codex, "sandbox", "-P", "k1", "--", "/nothing", "--probe", "blocked"], tmp_path)
     assert json.loads(local.out) == PROBE_FAIL
     assert here([codex, "--version"], tmp_path).out == "codex-cli 1.2\n"
     assert here([codex, "exec", "hi"], tmp_path).exit != 0

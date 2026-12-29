@@ -777,20 +777,29 @@ def test_l27_a_timeout_is_a_failure(project):
 
 
 @posix_only
-@pytest.mark.parametrize("why", ["no codex", "not proved"])
+@pytest.mark.parametrize("why", ["no codex", "no sandbox"])
 def test_l26_without_the_sandbox_nothing_runs(project, why):
     project.hook("pre-commit", f'touch "{project.home}/ran"')
     project.save()
     if why == "no codex":
         (project.bin / "codex").unlink()
     else:
-        kit.fake_codex(project.bin, probe_fails=("strict",))
+        kit.fake_codex(project.bin, probe="broken")
     with pytest.raises(Refusal):
         project.commit_hooks()
     with pytest.raises(Refusal):
         krun_hooks.test_hooks(project.run, project.plan, project.tree)
     assert not (project.home / "ran").exists() and krun_record.results(project.run) == []
     assert project.run.record["hooksAtStart"]["states"] == {}
+
+
+@posix_only
+def test_am_104_a_weak_sandbox_is_told_with_the_commit(project):
+    project.hook("pre-commit", "exit 0")
+    project.save()
+    kit.fake_codex(project.bin, probe="weak")
+    result = project.commit_hooks()
+    assert result.ok and len(result.notes) == 1 and "does less than its setting" in result.notes[0]
 
 
 def test_l26_wrong_calls_are_errors(project):
@@ -1090,4 +1099,4 @@ def test_l27_real_hook_test_in_a_worktree_outside_main(real):
     entries = krun_hooks.test_hooks(real.run, real.plan, real.worktree(real.repo.parent / "throwaway"))
     assert [entry["state"] for entry in entries] == ["passed", "passed"] and "src/a.py" in entries[0]["output"]
     assert json.loads((real.run.dir / "results" / "1.json").read_text(encoding="utf-8"))["exit"] == 0
-    assert real.run.record["sandbox"]["profile"] in (krun_sandbox.LOCAL_ONLY, krun_sandbox.STRICT)
+    assert real.run.record["sandbox"]["profile"] == krun_sandbox.WRITE

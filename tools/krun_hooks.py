@@ -62,11 +62,13 @@ class HookResult:
     ``ok`` is true only when every hook of the starting copy passed or is waived for this commit. ``tree`` is the tree
     id they saw; a commit of any other tree has no hook result. ``hooks`` holds one entry (see the module's
     docstring) per hook in the order they ran, and ends with the first that failed; hooks after it did not run.
+    ``notes`` says when their sandbox was weak or missing.
     """
 
     ok: bool
     tree: str
     hooks: tuple[dict, ...] = ()
+    notes: tuple[str, ...] = ()
 
     @property
     def failed(self) -> dict | None:
@@ -391,7 +393,8 @@ def _entry(name: str, digest: str, tree: str, when: str, attempt: str | None) ->
 
 
 def _run_one(
-    run: Run, worktree: Path, name: str, rel: str, tree: str, message: bytes, when: str, attempt: str | None
+    run: Run, worktree: Path, name: str, rel: str, tree: str, message: bytes, when: str, attempt: str | None,
+    notes: list[str] | None = None,
 ) -> tuple[dict, bytes]:
     """Run one hook, or find that it is waived or cannot run. Returns its unstored entry and the message after it."""
     hooks = _at_start(run)
@@ -413,8 +416,8 @@ def _run_one(
         if copy is not None:
             krun_env.write_in(worktree, copy, message, new=True)
         done = krun_sandbox.confined(
-            run, "hooks", worktree, krun_git.hook_argv(run.repo, worktree, folder, name, args),
-            krun_env.operator_environ(run.deps.environ), HOOK_TIMEOUT, deps=run.deps,
+            run, worktree, krun_git.hook_argv(run.repo, worktree, folder, name, args),
+            krun_env.operator_environ(run.deps.environ), HOOK_TIMEOUT, deps=run.deps, notes=notes,
         )
         why = None
         if done.timed_out:
@@ -479,14 +482,15 @@ def run_hooks(
         raise Refusal("staged-tree-changed", f"the staged content is tree {staged}, not {tree}, so no hook ran", (tree, staged))
     before = message = krun_env.read_in(run.dir, f"messages/{kept.name}")
     entries: list[dict] = []
+    notes: list[str] = []
     for name, rel in configured.items():
-        entry, message = _run_one(run, folder, name, rel, tree, message, "commit", attempt)
+        entry, message = _run_one(run, folder, name, rel, tree, message, "commit", attempt, notes)
         entries.append(_store(run, entry))
         if entry["state"] == "failed":
-            return HookResult(False, tree, tuple(entries))
+            return HookResult(False, tree, tuple(entries), tuple(dict.fromkeys(notes)))
     if message != before:
         krun_env.write_in(run.dir, f"messages/{kept.name}", message)
-    return HookResult(True, tree, tuple(entries))
+    return HookResult(True, tree, tuple(entries), tuple(dict.fromkeys(notes)))
 
 
 def skip_question(run: Run, entry: dict) -> Question:

@@ -17,7 +17,7 @@ Approved at the freeze, 2026-12-27 (`protocol/dependencies.md`). The parser is a
 | uv | 0.13.10 | tests of `uv` projects | installed; optional for users |
 | Node.js | 26.13.1 | trying TypeScript fixtures | installed; optional for users |
 
-The test sandbox's local-only network rule uses a Codex feature marked experimental. D39 defines the fallback.
+Kata passes the sandbox setting of the Codex session on to `codex sandbox` (D41). It uses no experimental feature of Codex.
 
 ## Approved for a throwaway test project only
 

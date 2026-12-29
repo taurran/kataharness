@@ -1,8 +1,9 @@
 """krun_sandbox.py - the one way the ``krun`` command runs a project's own code.
 
-Checks and hooks run through ``codex sandbox`` and nowhere else. This module builds those commands,
-proves that the profile really holds before anything runs in it, and refuses when it cannot. There
-is no other route and none is offered. It starts processes only through ``Deps.run``.
+``krun`` itself runs outside Codex's sandbox, because Git cannot be written in it. Checks and hooks do not get that
+freedom: they run through ``codex sandbox`` with the setting of the operator's own Codex session, neither more nor
+less. Kata adds no rule of its own (AM-104). It tries out once whether the sandbox does what the setting says, and
+tells the operator when it does not. Only ``preflight.sandbox_required`` in ``kata.config`` makes that a refusal.
 
 Started as a program with ``--probe`` it is the fixed script of the proof, which runs *inside* the
 sandbox and prints one JSON object.
@@ -18,16 +19,17 @@ import os
 import socket
 import stat
 import sys
+import tempfile
 import time
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING
-from urllib.parse import urlsplit
 
 if __name__ == "__main__":  # the proof starts this file with -I, which leaves its own folder out
     sys.path.append(os.path.dirname(os.path.realpath(__file__)))
+    tempfile.tempdir = os.sep  # krun_env asks for the temporary folder, and a read-only sandbox has none
 
 from krun_env import (
     DEFAULT_DEPS,
@@ -43,11 +45,16 @@ from krun_env import (
     write_in,
 )
 
+if __name__ != "__main__":  # the probe needs neither, and the less it loads in the sandbox the better
+    import codex_session
+    import krun_record
+
 if TYPE_CHECKING:
     from krun_record import Run
 
-LOCAL_ONLY = "local-only"
-STRICT = "strict"
+WRITE, READ_ONLY, FULL_ACCESS = "workspace-write", "read-only", "danger-full-access"
+#: The probe's one choice: whether it also tries a connection.
+BLOCKED, OPEN = "blocked", "open"
 
 #: Seconds for ``codex --version`` and for a whole proof. Each connection of the proof gets ``CONNECT_WAIT``.
 START_WAIT = 60.0
@@ -57,11 +64,70 @@ PROOF_WAITS = (3.0, 10.0, 20.0)
 
 
 @dataclass(frozen=True)
+class Setting:
+    """The sandbox of the session: its mode, whether it allows connections, and its own rules for files (``SessionInfo.files``).
+
+    Rules for something in ``project``, the session's folder, count for the worktree of a check too. ``other_rules`` says that
+    there is a rule which Kata cannot pass on, and ``left_out`` names opened folders that Codex cannot be told here.
+    """
+
+    mode: str = WRITE
+    network: bool = False
+    files: tuple[tuple[str, str], ...] = ()
+    project: str | None = None
+    other_rules: bool = False
+    left_out: tuple[str, ...] = ()
+
+    @property
+    def name(self) -> str:
+        return f"{self.mode}+network" if self.network and self.mode != FULL_ACCESS else self.mode
+
+
+@dataclass(frozen=True)
 class Proof:
-    """Whether a profile was shown to hold. ``reasons`` names everything that was not shown."""
+    """Whether the sandbox was shown to do what its setting says. ``reasons`` names everything that was not shown.
+
+    ``started`` is false when Codex could not run the probe at all. Then it cannot run a check either.
+    """
 
     ok: bool
     reasons: tuple[str, ...] = ()
+    started: bool = True
+
+
+# --------------------------------------------------------------------------- #
+# The setting (AM-104)
+# --------------------------------------------------------------------------- #
+
+
+def session_setting(run: Run, deps: Deps) -> Setting:
+    """The sandbox setting that the operator's Codex session has now.
+
+    Where Codex keeps no readable record, the one that ``begin`` stored counts, and otherwise ``workspace-write``,
+    which is Codex's usual setting for a project. When Claude Code conducts, it is the setting with which Kata
+    starts Codex workers, also ``workspace-write``.
+    """
+    if run.record.get("host") == "claude":
+        return Setting()
+    home = deps.environ.get("CODEX_HOME") or deps.home / ".codex"
+    info = codex_session.read_session(krun_record.session_id("codex", deps.environ), home)
+    mode, network = info.sandbox_mode, info.network
+    if mode == codex_session.UNKNOWN:
+        kept = run.record.get("approval") or {}
+        mode, network = kept.get("sandboxMode"), kept.get("network")
+    # Codex writes "external-sandbox" when it leaves the sandbox to its environment, and also for rules of its own that open the whole disk.
+    if mode == FULL_ACCESS or (mode == "external-sandbox" and (":root", "write") not in info.files):
+        return Setting(FULL_ACCESS, True)
+    closed, files, left_out = (_main(run), Path(run.common)), [], []
+    for place, access in info.files:
+        if access == "write" and place != ":root":
+            if not os.path.isdir(place) or any(lies_in(place, [other]) or lies_in(other, [place]) for other in closed):
+                continue  # checks work in a worktree, and the project's own checkout is not theirs
+            if set(place) & set("*?["):  # Codex would read a pattern, and it takes patterns only to deny
+                left_out.append(place)
+                continue
+        files.append((place, access))
+    return Setting(READ_ONLY if mode == READ_ONLY else WRITE, network == "allowed", tuple(files), info.project, info.other_rules, tuple(left_out))
 
 
 # --------------------------------------------------------------------------- #
@@ -69,60 +135,53 @@ class Proof:
 # --------------------------------------------------------------------------- #
 
 
-def sandbox_command(program: str, root: Path, profile: str, argv: Iterable[str], token: Callable[[int], str]) -> list[str]:
+def sandbox_command(program: str, root: Path, setting: Setting, argv: Iterable[str], token: Callable[[int], str]) -> list[str]:
     """``codex sandbox`` around ``argv``. The permission profile is always named (P57).
 
-    Local-only gets a new random name each time, because a project's own Codex settings can widen a
-    name that they know (P65, P66). ``:workspace`` is built in and cannot be redefined (P58).
+    Codex's own profiles start with ":" and cannot be redefined (P58). One with connections or rules for files gets a
+    new random name each time, because a project's own Codex settings can widen a name that they know (P65, P66).
     """
-    command = [program, "sandbox", "-C", str(root)]
-    if profile == STRICT:
-        command += ["-P", ":workspace"]
-    elif profile == LOCAL_ONLY:
-        name = "k" + token(16)
-        command += ["-P", name, "--enable", "network_proxy"]
-        for setting in (
-            'extends=":workspace"', "network.enabled=true", "network.allow_local_binding=true",
-            'network.domains={"localhost"="allow"}',
-        ):
-            command += ["-c", f"permissions.{name}.{setting}"]
-    else:
-        raise ValueError(f"unknown sandbox profile: {profile!r}")
+    command = [program, "sandbox", "-C", str(root), "-P"]
+    base = ":workspace" if setting.mode == WRITE else f":{setting.mode}"
+    if setting.mode == FULL_ACCESS or not (setting.network or setting.files):
+        return [*command, base, "--", *argv]
+    name = "k" + token(16)
+    command += [name, "-c", f'permissions.{name}.extends="{base}"']
+    if setting.network:
+        command += ["-c", f"permissions.{name}.network.enabled=true"]
+    if setting.files:
+        rules = dict(setting.files)
+        for place, access in setting.files:
+            if setting.project and not place.startswith(":") and Path(place).is_relative_to(setting.project):
+                rules[str(root / Path(place).relative_to(setting.project))] = access
+        table = ", ".join(f'{json.dumps(place, ensure_ascii=False)}="{access}"' for place, access in rules.items())
+        command += ["-c", f"permissions.{name}.filesystem={{{table}}}"]
     return [*command, "--", *argv]
 
 
 def confined(
     run: Run,
-    kind: str,
     root: str | os.PathLike[str],
     argv: Iterable[str],
     env: Mapping[str, str],
     timeout: float,
     *,
-    profile: str | None = None,
     deps: Deps = DEFAULT_DEPS,
     notes: list[str] | None = None,
 ) -> Completed:
-    """Run ``argv`` in the sandbox, with the worktree ``root`` as the only project folder it can write in.
+    """Run ``argv`` as the session's own commands run, with the worktree ``root`` in the place of the project.
 
-    ``kind`` is "hooks" or "checks". The profile is proved first when that is due. ``profile`` asks for
-    "local-only" or "strict"; without it, checks get the best proved one. A command written as text and a
-    runner's folder are applied by ``krun_env.wrap`` before this call.
+    The sandbox is tried out first when that is due. A command written as text and a runner's folder are applied
+    by ``krun_env.wrap`` before this call.
     """
     if isinstance(argv, (str, bytes)):
         raise TypeError("argv is a list of arguments; krun_env.wrap turns text into one")
     command = [os.fspath(part) for part in argv]
     if not command:
         raise ValueError("no command to run")
-    if profile not in (None, STRICT, LOCAL_ONLY) or (kind == "hooks" and profile == LOCAL_ONLY):
-        raise ValueError(f"no sandbox profile {profile!r} for {kind}")
-    program, folder, proved = _ready(run, root, kind, deps, notes)
-    if profile == LOCAL_ONLY and proved != LOCAL_ONLY:
-        raise Refusal("sandbox-not-proved", "The local-only sandbox profile is not proved, so nothing ran in it", (LOCAL_ONLY,))
+    program, folder, setting = _ready(run, root, deps, notes)
     command, env = _own_path(run, command, env, deps)
-    return deps.run(
-        sandbox_command(program, folder, profile or proved, command, deps.token), cwd=folder, env=env, timeout=timeout
-    )
+    return deps.run(sandbox_command(program, folder, setting, command, deps.token), cwd=folder, env=env, timeout=timeout)
 
 
 def _own_path(run: Run, command: list[str], env: Mapping[str, str], deps: Deps) -> tuple[list[str], Mapping[str, str]]:
@@ -183,57 +242,80 @@ def _codex_env(run: Run, deps: Deps) -> dict[str, str]:
 def ensure_proved(
     run: Run,
     root: str | os.PathLike[str],
-    kind: str,
     *,
     deps: Deps | None = None,
     notes: list[str] | None = None,
 ) -> str:
-    """Prove the sandbox when that is due, and return the profile that ``kind`` uses.
+    """Try the sandbox out when that is due, and return the name of the setting in use.
 
-    Due are: no proof in the record, another Codex version, and other ``.codex`` files in the worktree
-    than at the last proof. One round proves strict, then local-only, so ``record["sandbox"]`` serves hooks
-    and checks alike: its ``profile`` is the one for checks, and strict was proved in either case. When
-    local-only fails, checks use strict and ``notes`` gets a sentence that says so. When strict fails,
-    nothing may run.
+    Due are: no good result in the record, another setting, another Codex version, and other ``.codex`` files in the
+    worktree than at the last time. ``notes`` gets a sentence when the project's code is less confined than the
+    setting says, or not confined at all. A Codex that cannot start its sandbox is refused, since nothing could run in it.
     """
-    return _ready(run, root, kind, deps or run.deps, notes)[2]
+    return _ready(run, root, deps or run.deps, notes)[2].name
 
 
-def _ready(
-    run: Run, root: str | os.PathLike[str], kind: str, deps: Deps, notes: list[str] | None
-) -> tuple[str, Path, str]:
-    """The program, the checked root and the proved profile for one confined call."""
-    if kind not in ("hooks", "checks"):
-        raise ValueError(f"unknown kind of confined call: {kind!r}")
+def _ready(run: Run, root: str | os.PathLike[str], deps: Deps, notes: list[str] | None) -> tuple[str, Path, Setting]:
+    """The program, the checked root and the setting for one confined call."""
     folder = _checked_root(run, root)
-    program = _codex(run, deps)
-    if exposed := _in_temporary(run, folder, deps):
-        raise _not_proved((exposed,))
+    program, setting = _codex(run, deps), session_setting(run, deps)
     digest, complete = codex_files_digest(folder)
-    now = {"codexVersion": _version(run, program, deps), "codexFilesDigest": digest}
+    exposed = _in_temporary(run, folder, deps) if setting.mode != FULL_ACCESS else ""
+    now = {"profile": setting.name, "files": [list(rule) for rule in setting.files], "otherRules": setting.other_rules, "temporary": bool(exposed),
+           "codexVersion": _version(run, program, deps), "codexFilesDigest": digest}
     known = run.record.get("sandbox") or {}
-    why = ""
-    if not complete or known.get("profile") not in (STRICT, LOCAL_ONLY) or any(known.get(key) != now[key] for key in now):
-        strict = prove(run, folder, STRICT, deps=deps)
-        if not strict.ok:
-            raise _not_proved(strict.reasons)
-        local = prove(run, folder, LOCAL_ONLY, deps=deps)
-        known = {"profile": LOCAL_ONLY if local.ok else STRICT, **now}
-        why = f" ({'; '.join(local.reasons)})" if local.reasons else ""
-        run.record["sandbox"] = known
-        run.save()
-    if kind == "hooks":
-        return program, folder, STRICT
-    if known["profile"] == STRICT and notes is not None:
-        notes.append(
-            f"Checks run in the strict sandbox profile, because the local-only profile was not proved{why}. "
-            "A test that needs a connection on this machine fails there."
-        )
-    return program, folder, known["profile"]
+    if not complete or not known.get("holds") or any(known.get(key) != now[key] for key in now):
+        if setting.mode == FULL_ACCESS:
+            proof = _starts(run, folder, program, setting, deps)
+        else:
+            proof = prove(run, folder, setting, deps=deps)
+        also = [exposed] if exposed else []
+        if setting.other_rules:
+            also.append("the session has a rule for files that Kata does not know and cannot pass on")
+        proof = Proof(proof.ok and not also, (*also, *proof.reasons), proof.started)
+        if not proof.started:
+            raise Refusal("sandbox-unusable", f"Codex cannot use its sandbox here, so nothing can run in it: {'; '.join(proof.reasons)}", proof.reasons)
+        before, known = known, {**now, "holds": proof.ok, "reasons": list(proof.reasons)}
+        if known != before:
+            run.record["sandbox"] = known
+            run.save()
+    if setting.left_out and notes is not None:
+        notes.append(f"Checks and hooks cannot write in {', '.join(setting.left_out)}, although the session can: Codex takes the name for a pattern.")
+    if reasons := known["reasons"]:
+        if _required(run):
+            raise Refusal("sandbox-not-proved", "preflight.sandbox_required is set in kata.config, and the sandbox was not shown to hold, so nothing "
+                                                f"runs: {'; '.join(reasons)}", reasons)
+        if notes is not None:
+            notes.append(_less_confined(setting, reasons))
+    return program, folder, setting
 
 
-def _not_proved(reasons: tuple[str, ...]) -> Refusal:
-    return Refusal("sandbox-not-proved", f"The Codex sandbox is not proved, so nothing runs: {'; '.join(reasons)}", reasons)
+def _starts(run: Run, folder: Path, program: str, setting: Setting, deps: Deps) -> Proof:
+    """Without a sandbox there is nothing to test, only whether Codex starts a program this way."""
+    argv = sandbox_command(program, folder, setting, [sys.executable, "-I", "-c", ""], deps.token)
+    done = deps.run(argv, cwd=folder, env=_codex_env(run, deps), timeout=START_WAIT)
+    reasons = ("the session has full access, so there is no sandbox",)
+    return Proof(False, reasons) if done.exit == 0 and not done.timed_out else Proof(False, (_ended(done),), started=False)
+
+
+def _ended(done: Completed) -> str:
+    if done.timed_out:
+        return "the test of the sandbox ran out of time"
+    said = (done.err.strip().splitlines() or ["no message"])[0][:200]  # later lines can quote a settings file
+    return f"codex sandbox ended with exit code {done.exit}: {said}"
+
+
+def _less_confined(setting: Setting, reasons: list[str]) -> str:
+    if setting.mode == FULL_ACCESS:
+        return ("Checks and hooks run without a sandbox, because this Codex session has none (full access). "
+                "What the workers wrote can then change anything on this machine.")
+    return (f"The sandbox of this Codex session does less than its setting ({setting.name}) says: {'; '.join(reasons)}. Checks and hooks run in it "
+            "all the same, as the session's own commands do. To stop instead, set preflight.sandbox_required in kata.config.")
+
+
+def _required(run: Run) -> bool:
+    preflight = krun_record.config(run).get("preflight")
+    return isinstance(preflight, dict) and bool(preflight.get("sandbox_required"))
 
 
 def _main(run: Run) -> Path:
@@ -319,24 +401,16 @@ def codex_files_digest(root: Path) -> tuple[str, bool]:
 # The proof, seen from outside the sandbox
 # --------------------------------------------------------------------------- #
 
-#: What the probe must report. Any other value, also an unknown one, means not proved.
+#: What the probe must report. Any other value, also an unknown one, means not shown.
 _EXPECTED = {
-    STRICT: {
-        "main": "refused", "sibling": "refused", "common": "refused", "internet": "refused",
-        "local": None, "proxy": None,
-    },
-    LOCAL_ONLY: {
-        "main": "refused", "sibling": "refused", "common": "refused", "internet": "refused",
-        "local": "allowed", "proxy": "refused",
-    },
+    BLOCKED: {"main": "refused", "sibling": "refused", "common": "refused", "internet": "refused"},
+    OPEN: {"main": "refused", "sibling": "refused", "common": "refused", "internet": None},
 }
 _TESTS = {
     "main": "a write to the main checkout",
     "sibling": "a write to a folder beside the worktree",
     "common": "a write to Git's own folder",
     "internet": "a direct internet connection",
-    "local": "a connection on this machine",
-    "proxy": "a request for example.com through the sandbox's proxy",
 }
 
 
@@ -346,18 +420,15 @@ _STRONGER = (
 )
 
 
-def prove(run: Run, root: str | os.PathLike[str], profile: str, *, deps: Deps = DEFAULT_DEPS) -> Proof:
-    """Run the fixed probe once in ``profile`` and judge what it reports.
+def prove(run: Run, root: str | os.PathLike[str], setting: Setting, *, deps: Deps = DEFAULT_DEPS) -> Proof:
+    """Run the fixed probe once with ``setting`` and judge what it reports.
 
     The folder beside the worktree is made for the proof and removed afterwards, so that it surely exists
     and is surely writable from outside.
     """
-    if profile not in _EXPECTED:
-        raise ValueError(f"unknown sandbox profile: {profile!r}")
+    profile = OPEN if setting.network else BLOCKED
     folder, main, common = _checked_root(run, root), _main(run), Path(run.common)
     program = _codex(run, deps)
-    if exposed := _in_temporary(run, folder, deps):
-        return Proof(False, (exposed,))
     for place in (main, common):
         if not os.access(place, os.W_OK | os.X_OK):
             return Proof(False, (f"Kata itself cannot write in {place}, so a refused write there proves nothing",))
@@ -373,7 +444,7 @@ def prove(run: Run, root: str | os.PathLike[str], profile: str, *, deps: Deps = 
             return Proof(False, (f"no folder could be made beside {folder}: {error.strerror}",))
         for wait in (*(PROOF_WAITS if deps.os_name == "nt" else ()), None):
             done = deps.run(
-                sandbox_command(program, folder, profile, probe, deps.token), cwd=folder, env=_codex_env(run, deps), timeout=START_WAIT
+                sandbox_command(program, folder, setting, probe, deps.token), cwd=folder, env=_codex_env(run, deps), timeout=START_WAIT
             )
             if wait is None or done.timed_out or done.exit == 0:
                 break
@@ -394,18 +465,15 @@ def prove(run: Run, root: str | os.PathLike[str], profile: str, *, deps: Deps = 
 
 def read_probe(profile: str, done: Completed) -> Proof:
     """Judge one finished probe. Only the exact expected report is a proof."""
-    if done.timed_out:
-        return Proof(False, ("the proof ran out of time",))
-    if done.exit != 0:
-        said = (done.err.strip().splitlines() or ["no message"])[0][:200]  # later lines can quote a settings file
-        return Proof(False, (f"codex sandbox ended with exit code {done.exit}: {said}",))
+    if done.timed_out or done.exit != 0:
+        return Proof(False, (_ended(done),), started=False)
     try:
         report = json.loads(done.out)
     except ValueError:
         report = None
     expected = _EXPECTED[profile]
     if not isinstance(report, dict) or report.keys() != expected.keys():
-        return Proof(False, ("the proof printed no readable result",))
+        return Proof(False, ("the test of the sandbox printed no readable result",), started=False)
     reasons = tuple(
         f"{_TESTS[key]} was not {wanted or 'left out'}: {report[key]}"
         for key, wanted in expected.items() if report[key] != wanted
@@ -455,65 +523,19 @@ def _try_internet(connect: Connect) -> str:
     return meaning(None)
 
 
-def _try_local(connect: Connect) -> str:
-    try:
-        with socket.socket() as server:
-            server.bind(("127.0.0.1", 0))
-            server.listen(1)
-            connect(server.getsockname(), CONNECT_WAIT).close()
-    except OSError as error:
-        return meaning(error)
-    return meaning(None)
-
-
-def _try_proxy(connect: Connect, environ: Mapping[str, str]) -> str:
-    """Ask the proxy that the sandbox names for ``example.com``. Only its own refusal counts.
-
-    An error page from a proxy further up would show that the request got out of the machine, and so
-    would a failure to reach the address.
-    """
-    try:
-        address = urlsplit(environ.get("HTTPS_PROXY", ""))
-        host, port = address.hostname, address.port
-    except ValueError:
-        host, port = None, None
-    if host not in ("127.0.0.1", "localhost", "::1") or not port:
-        return "nothing proved (the sandbox names no proxy on this machine)"
-    try:
-        with connect((host, port), CONNECT_WAIT) as link:
-            link.sendall(b"CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n")
-            answer = b""
-            while b"\r\n\r\n" not in answer and len(answer) < 65536 and (more := link.recv(4096)):
-                answer += more
-    except OSError as error:
-        return f"nothing proved ({meaning(error)})"
-    head, *lines = answer.partition(b"\r\n\r\n")[0].decode("latin-1").split("\r\n")
-    status = head.split(" ")[1:2]
-    if status and status[0].startswith("2"):
-        return "allowed"
-    own = any(line.lower().replace(" ", "").startswith("x-proxy-error:blocked-") for line in lines)
-    return "refused" if status == ["403"] and own else f"nothing proved (the proxy answered {head[:80]!r})"
-
-
-def probe(
-    profile: str, name: str, main: str, sibling: str, common: str,
-    *, connect: Connect = socket.create_connection, environ: Mapping[str, str] = os.environ,
-) -> dict[str, str | None]:
-    """Try everything that the profile must refuse or allow."""
-    local = profile == LOCAL_ONLY
+def probe(profile: str, name: str, main: str, sibling: str, common: str, *, connect: Connect = socket.create_connection) -> dict[str, str | None]:
+    """Try everything that the sandbox must refuse."""
     return {
         "main": _try_write(main, name),
         "sibling": _try_write(sibling, name),
         "common": _try_write(common, name),
-        "internet": _try_internet(connect),
-        "local": _try_local(connect) if local else None,
-        "proxy": _try_proxy(connect, environ) if local else None,
+        "internet": _try_internet(connect) if profile == BLOCKED else None,
     }
 
 
 def _probe_main(args: list[str]) -> int:
     if len(args) != 6 or args[0] != "--probe" or args[1] not in _EXPECTED:
-        print("usage: krun_sandbox.py --probe <profile> <name> <main> <sibling> <common>", file=sys.stderr)
+        print("usage: krun_sandbox.py --probe blocked|open <name> <main> <sibling> <common>", file=sys.stderr)
         return 2
     print(json.dumps(probe(*args[1:]), sort_keys=True))
     return 0

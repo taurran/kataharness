@@ -48,9 +48,7 @@ class Runner:
         if argv[1:] == ["--version"]:
             return Completed(tuple(argv), 0, "codex-cli 1.0\n", "")
         if "--probe" in argv:
-            strict = argv[argv.index("--probe") + 1] == "strict"
-            report = {**kit.PROBE_PASS, **({"local": None, "proxy": None} if strict else {})}
-            return Completed(tuple(argv), 0, json.dumps(report), "")
+            return Completed(tuple(argv), 0, json.dumps(kit.PROBE_PASS), "")
         self.commands.append(argv)
         return self.answer or krun_env.run(argv[argv.index("--") + 1:], **options)
 
@@ -217,7 +215,7 @@ def test_l29_the_environments_own_start_files_still_run(make):
     assert set(project.found()) == {"pkg", "single"}
 
 
-def test_l29_the_look_up_runs_in_the_strict_sandbox(make):
+def test_l29_the_look_up_runs_in_the_sandbox_of_the_session(make):
     project = make()
     assert project.problems() == []
     [command] = project.runner.commands

@@ -45,7 +45,7 @@ Facts from finished tasks that later tasks need. The conductor keeps this file. 
 - `prove_writable(repo, deps.token(4))`. `packages.python` is the environment folder, not the program.
 - `own_environment(..., temp_dirs=deps.temp_dirs)`: T20 has to pass it (AM-43). The compaction hook (T15) passes `krun_env.DEFAULT_DEPS.temp_dirs`.
 - `krun_testkit`: `make_repo`, `make_deps`, `fake_codex`, `codex_calls`, `plain_git`. For the probe, `fake_codex` prints one JSON object with
-  `main`, `sibling`, `common`, `internet`, `local` and `proxy`, each `"refused"` or `"allowed"`; `local` and `proxy` are null in strict. T7's
+  `main`, `sibling`, `common` and `internet`, each `"refused"` or `"allowed"`; `internet` is null when the session may use the network (AM-104). T7's
   `--probe` prints the same shape.
 - LFS: `vet_settings` refuses configured LFS filters without a `git-lfs` program, also when the project uses no LFS (L31). T20 and T24 explain it.
 - `scan_nested` finds a nested `.git`, not an entry of mode `160000` that is already staged. T19 checks that.
@@ -61,11 +61,11 @@ Facts from finished tasks that later tasks need. The conductor keeps this file. 
 
 ## T7, the sandbox
 - Pass `deps=run.deps` to `confined` and `prove`; their default is the real runner. `ensure_proved` uses `run.deps` by itself.
-- `confined` proves by itself when that is due, so no caller can skip it. Each call first runs `codex --version`; a proof adds two sandbox calls.
-- The root must be absolute, without links, with a `.git` entry, and must not contain `<main>` or `<common>`. Nothing runs when a project place lies
-  in `deps.temp_dirs`.
-- `notes=[]` collects the sentence about the fallback to strict. T16 passes it on in its result.
-- `record["sandbox"]` is `{profile, codexVersion, codexFilesDigest}` and serves hooks and checks.
+- `confined` proves by itself when that is due, so no caller can skip it. Each call first runs `codex --version`; a proof adds one sandbox call.
+- The root must be absolute, without links, with a `.git` entry, and must not contain `<main>` or `<common>`. A project place in
+  `deps.temp_dirs` is not protected, and Kata says so.
+- `notes=[]` collects the sentence about a sandbox that is weak or missing. T16 passes it on in its result.
+- `record["sandbox"]` serves hooks and checks alike (AM-104).
 - T17: a crash during a proof can leave `.kata-probe-<16 hex>/` beside the root, with at most one empty file. It is not a run item. `sweep` removes
   it when it holds nothing else, and names it otherwise.
 - Tests with a fake `codex` put only the fake's folder on `PATH`. Otherwise the real program can start with the user's real settings.
@@ -375,6 +375,11 @@ be told apart (AM-46).
 - **Before the first real run on Windows:** five reviewers read one stage each of the way from the installer to the closeout, against the source of Codex, pytest and Python. None of them had Windows. They found what CI could not show: the
   test repositories there switch `core.autocrlf` off, and the tests that run `codex` are skipped. Fixed: AM-91 to AM-103, tests first. The worst ones: a plan with Windows line ends could never be frozen, text commands lost their quotes, and an older
   `codex` on `PATH` won over the one that the operator had named.
-- **Known limits on Windows, not fixed:** the proof cannot hold with the `unelevated` sandbox of Codex. With `mxc`, tried by hand on Windows 11 build 26200.10253 and Codex 0.180.0-alpha.5.1, a connection and a write outside the folder were refused. With `elevated`
-  checks run in the strict profile, so a test that needs a connection on this machine fails. Links to Node packages need Developer Mode. A pytest
+- **Known limits on Windows, not fixed:** the `unelevated` sandbox of Codex lets connections out, which Kata says and accepts (AM-104). With `mxc`, tried by hand on Windows 11 build 26200.10253 and Codex 0.180.0-alpha.5.1, a connection and a write outside the folder were refused. `elevated`
+  and the profile for full access were not tried there. Links to Node packages need Developer Mode. A pytest
   below a subfolder makes its own `.pytest_cache`, which Kata may be unable to delete. After a void evaluation a document can come back with other line ends and be refused as `not-restored`. A scanner that is missing is reported as failed.
+- **Kata follows the sandbox of the platform (D41, AM-104).** Tried on macOS with Codex 0.180.0-alpha.5.1 before the change: `codex sandbox` without a named profile ignores `sandbox_mode` and refuses even writes in the
+  project, so the setting has to be read from the session's record and passed on. `-P :workspace` ignores `network_access`, and a profile that extends it with `network.enabled=true` allows the internet and this machine. The
+  tests with the real program go through each setting.
+  A review of the first version found that it passed on only the mode, the network and the opened folders. A session with closed temporary folders or a denied folder would have given its checks more than it had itself. Codex writes the full
+  rules into `permission_profile` of the same record entry, and Kata now passes them on. On Windows and Linux only the usual setting can be expected to work as written; the others were not tried.

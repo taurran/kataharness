@@ -759,7 +759,8 @@ def test_l32_begin_records_all_that_later_operations_need(fresh):
     assert record["main"]["branch"] == "main" and set(record["main"]["files"]) == {"a.txt"}
     assert (fresh.dir / "safety" / "files" / "a.txt").read_text() == "edited\n"
     assert (fresh.dir / "inputs" / "INTENT.md").read_text() == "# Intent\n" and (fresh.dir / "inputs" / "kata.config").exists()
-    assert record["approval"] == {"chosen": "automatic", "policy": "unknown", "reviewer": "unknown", "sandboxMode": "unknown", "status": "operator-stated"}
+    assert record["approval"] == {"chosen": "automatic", "policy": "unknown", "reviewer": "unknown", "sandboxMode": "unknown",
+                                  "network": "unknown", "status": "operator-stated"}
     assert record["beginAnswers"] == {"goal-paused": "yes, it is paused"}
     assert record["pushBlock"]["state"] == "active" and list(record["hooksAtStart"]["files"]) == ["pre-commit", "pre-push"]
     assert {item["state"] for item in record["items"]} == {"created"} and {item["type"] for item in record["items"]} == {"branch", "worktree", "hook"}
@@ -844,7 +845,7 @@ def test_l35_begin_compares_the_operators_choice_with_the_session(fresh):
     answer = fresh.begin(deps=session_record(fresh))
     assert answer.exit == 0 and fresh.record["surface"] == "app"
     assert fresh.record["approval"] == {"chosen": "automatic", "policy": "on-request", "reviewer": "auto_review", "sandboxMode": "workspace-write",
-                                        "status": "matches"}
+                                        "network": "unknown", "status": "matches"}
 
 
 def _full_access(kit: Fresh, monkeypatch) -> krun_env.Deps:
@@ -1303,7 +1304,8 @@ def test_l32_preflight_says_what_a_run_would_start_from_and_changes_nothing(fres
     data = answer.json["data"]
     assert data["start"] == {"ref": "main", "commit": fresh.head, "lastFetched": None} and data["main"] == {"branch": "main", "commit": fresh.head}
     assert data["openRuns"] == [] and data["lastRun"] is None and data["kataIgnored"] is True and data["codexVersion"] == "0.0.0"
-    assert data["session"] == {"surface": "unknown", "approvalPolicy": "unknown", "approvalReviewer": "unknown", "sandboxMode": "unknown"}
+    assert data["session"] == {"surface": "unknown", "approvalPolicy": "unknown", "approvalReviewer": "unknown", "sandboxMode": "unknown",
+                               "network": "unknown"}
     assert data["schema"] == install_set.SCHEMA and data["approvals"] == "about 8 + 4 x tasks"
     assert not any("fetch" in note for note in answer.json["notes"]), "there is no remote"
     assert different(before, fresh.state()) == []
@@ -1311,7 +1313,7 @@ def test_l32_preflight_says_what_a_run_would_start_from_and_changes_nothing(fres
 
 #: One word or more for each limit of section 4 that the operator hears at the start.
 LIMITS = (
-    "detected, not prevented", "installed packages", "local services", "bypassed on purpose", "automatic mode", "nothing was found", "who typed",
+    "detected, not prevented", "installed packages", "sandbox setting of the session", "bypassed on purpose", "automatic mode", "nothing was found", "who typed",
     "ubmodule", "merge", "hostile worker", "settings file", "outside the hook folder", "Windows", "about 8 + 4 x tasks", "ignores",
 )
 
@@ -1374,7 +1376,7 @@ def test_am_46_preflight_says_when_sessions_cannot_be_told_apart(fresh):
 def test_l35_preflight_reads_the_sessions_settings(fresh):
     answer = preflight(fresh, session_record(fresh, mode="danger-full-access"))
     assert answer.json["data"]["session"] == {"surface": "app", "approvalPolicy": "on-request", "approvalReviewer": "auto_review",
-                                              "sandboxMode": "danger-full-access"}
+                                              "sandboxMode": "danger-full-access", "network": "unknown"}
     assert any("danger-full-access" in note and "not protected" in note for note in answer.json["notes"])
 
 

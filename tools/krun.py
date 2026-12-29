@@ -639,7 +639,8 @@ def verify_install(repo: Path, args: argparse.Namespace, deps: Deps) -> OpResult
 LIMITS = (
     "A change that an evaluator makes to the work is detected, not prevented.",
     "Edits inside installed packages are not detected, and neither are files that Git ignores.",
-    "Tests can reach other local services on this machine.",
+    "On Codex, tests, scans and hooks run with the sandbox setting of the session. Its usual setting blocks every connection, also one on this machine; "
+    "with network access allowed they can reach the internet and other services on this machine.",
     "The push block guards against mistakes. It can be bypassed on purpose.",
     "In automatic mode the host can approve requests, also from workers, that Kata does not see.",
     "A worker that is confirmed stopped means that nothing was found, not that nothing can be running. On Windows a stopped Codex worker can never "
@@ -783,7 +784,8 @@ def preflight(repo: Path, known: Mapping, args: argparse.Namespace, deps: Deps) 
                  "in a sprint series that is after the final sprint.")
     return OpResult({
         "schema": install_set.SCHEMA,
-        "session": {"surface": info.surface, "approvalPolicy": info.approval_policy, "approvalReviewer": info.approval_reviewer, "sandboxMode": info.sandbox_mode},
+        "session": {"surface": info.surface, "approvalPolicy": info.approval_policy, "approvalReviewer": info.approval_reviewer, "sandboxMode": info.sandbox_mode,
+                    "network": info.network},
         "start": start, "main": {"branch": branch, "commit": head}, "openRuns": runs, "lastRun": last, "kataIgnored": ignored,
         "codexVersion": version, "approvals": APPROVALS,
     }, notes=(*notes, *LIMITS))
@@ -795,7 +797,7 @@ def _unprotected(mode: str) -> str:
         why = "Workers cannot write anything then, so no task can be built."
     elif mode == "danger-full-access":
         why = ("Workers can then write everywhere, also into the main checkout, Git's folder and Kata's own records, and can use the network. "
-               "This run is not protected.")
+               "Checks and hooks run without a sandbox too. This run is not protected.")
     else:
         why = "Kata does not know what it allows workers to do. This run is not protected."
     return f"This session's sandbox mode is {mode}, not workspace-write. {why}"
@@ -876,7 +878,8 @@ def begin(repo: Path, known: Mapping, args: argparse.Namespace, deps: Deps, call
     run_id = krun_record.new_run_id(args.slug, deps)
     record = {
         "runId": run_id, "host": host, "attended": args.attended, "codexBuilds": builds, "surface": info.surface, "codexVersion": version, "start": start,
-        "approval": {"chosen": args.approval, "policy": info.approval_policy, "reviewer": info.approval_reviewer, "sandboxMode": info.sandbox_mode, "status": status},
+        "approval": {"chosen": args.approval, "policy": info.approval_policy, "reviewer": info.approval_reviewer, "sandboxMode": info.sandbox_mode,
+                     "network": info.network, "status": status},
         "programDirs": known["programDirs"], "basePythons": krun_packages.base_pythons(repo, deps), "beginAnswers": answers,
         "refsAtStart": krun_git.refs(repo),
     }

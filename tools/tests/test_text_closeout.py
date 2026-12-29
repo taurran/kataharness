@@ -309,7 +309,7 @@ def test_section_4_the_honest_limits_are_in_the_report():
     """The list of DESIGN section 4. Each line gives words of which all must stand in one entry."""
     entries = [_flat(one) for one in re.split(r"\n(?=- )", _section(REPORT, LIMITS))]
     for words in (
-        ("evaluator", "detected, not prevented"), ("installed packages",), ("local services",), ("push block", "bypassed"), ("automatic mode",),
+        ("evaluator", "detected, not prevented"), ("installed packages",), ("sandbox setting of the",), ("push block", "bypassed"), ("automatic mode",),
         ("confirmed", "nothing was found"), ("cannot verify who typed",), ("Submodule",), ("hooks do not run for merges",),
         ("hostile worker",), ("settings file", "above its worktree"), ("outside the hook folder",), ("Windows", "new session"), ("Windows", "Linux"),
     ):

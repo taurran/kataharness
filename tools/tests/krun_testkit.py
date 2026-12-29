@@ -9,7 +9,7 @@ import os
 import shutil
 import subprocess
 import sys
-from collections.abc import Collection, Mapping
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from itertools import count
 from pathlib import Path, PurePath
@@ -19,12 +19,9 @@ import krun_env
 #: What the clock of ``make_deps`` always says.
 NOW = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
 
-#: What ``fake_codex`` prints for the probe of DESIGN L22, instead of running it. ``local`` and ``proxy``
-#: are null in the strict profile, where the proof does not look at them. Each other value is "refused" or "allowed".
-PROBE_PASS = {
-    "main": "refused", "sibling": "refused", "common": "refused", "internet": "refused",
-    "local": "allowed", "proxy": "refused",
-}
+#: What ``fake_codex`` prints for the probe of DESIGN L22, instead of running it. ``internet`` is null when the
+#: session may use the network, because then the probe does not look at it.
+PROBE_PASS = {"main": "refused", "sibling": "refused", "common": "refused", "internet": "refused"}
 PROBE_FAIL = {**PROBE_PASS, "main": "allowed"}
 
 
@@ -107,11 +104,12 @@ if args == ["--version"]:
 if args[:1] != ["sandbox"] or "--" not in args:
     sys.exit("fake codex: only 'sandbox ... -- <command>' and '--version' are known")
 options, command = args[:args.index("--")], args[args.index("--") + 1:]
-profile = "local-only" if "network_proxy" in options else "strict"
 if "--probe" in command:
-    result = dict(FAIL if profile in FAILS else PASS)
-    if profile == "strict":
-        result.update(local=None, proxy=None)
+    if PROBE == "broken":
+        sys.exit("no sandbox here")
+    result = dict(FAIL if PROBE == "weak" else PASS)
+    if command[command.index("--probe") + 1] == "open":
+        result.update(internet=None)
     print(json.dumps(result, sort_keys=True))
     sys.exit(0)
 if "-C" in options:
@@ -120,17 +118,17 @@ os.execvp(command[0], command)
 '''
 
 
-def fake_codex(folder: Path, *, probe_fails: Collection[str] = (), version: str = "0.0.0") -> Path:
+def fake_codex(folder: Path, *, probe: str = "holds", version: str = "0.0.0") -> Path:
     """Write a program ``codex`` into ``folder`` that confines nothing. Returns its path. POSIX only.
 
     ``codex sandbox <options> -- <command>`` drops the options and runs the command in the folder of
     ``-C``, with the environment and exit code untouched. For the probe of L22 (a command with ``--probe``) it
-    runs nothing and prints ``PROBE_PASS``, or ``PROBE_FAIL`` for a profile named in ``probe_fails``
-    ("local-only", "strict"). Each call is one JSON list in ``codex-calls.jsonl`` beside the program.
+    runs nothing and prints ``PROBE_PASS``. With ``probe="weak"`` it prints ``PROBE_FAIL``, and with "broken" it
+    ends with an error, like a Codex that cannot start its sandbox. Each call is one JSON list in ``codex-calls.jsonl`` beside the program.
     """
     folder.mkdir(parents=True, exist_ok=True)
     names = {"LOG": str(folder / "codex-calls.jsonl"), "VERSION": version, "PASS": PROBE_PASS, "FAIL": PROBE_FAIL,
-             "FAILS": sorted(probe_fails)}
+             "PROBE": probe}
     script = folder / "fake_codex.py"
     script.write_text("".join(f"{key} = {value!r}\n" for key, value in names.items()) + _FAKE, encoding="utf-8")
     program = folder / "codex"

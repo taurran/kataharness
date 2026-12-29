@@ -473,7 +473,7 @@ def _forget_unmade(run: Run) -> None:
 
 def _told(hooks: HookResult) -> tuple[list[dict], list[str]]:
     """The hooks for ``data``, and what the operator should read about them."""
-    notes = [f"This commit was made without the hook {name}, as the operator decided." for name in hooks.waived]
+    notes = [f"This commit was made without the hook {name}, as the operator decided." for name in hooks.waived] + list(hooks.notes)
     return [{key: entry[key] for key in ("id", "hook", "state")} for entry in hooks.hooks], notes
 
 

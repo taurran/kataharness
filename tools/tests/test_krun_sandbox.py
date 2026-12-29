@@ -1,4 +1,4 @@
-"""The sandbox profiles and their proof (codex-host-parity DESIGN L22, L31, A-B4).
+"""Checks and hooks run with the sandbox setting of the session (codex-host-parity DESIGN L22, L31, A-B4, AM-104).
 
 Everything here uses a recorded or fake ``codex``, except the ``codex_local`` tests at the end. Those run the real
 ``codex sandbox`` with a temporary ``CODEX_HOME``, no model and no account.
@@ -13,6 +13,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import tomllib
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -26,10 +27,31 @@ from krun_env import Completed, Refusal
 
 posix_only = pytest.mark.skipif(os.name == "nt", reason="Windows unverified")
 
-PASS = {
-    "strict": {**kit.PROBE_PASS, "local": None, "proxy": None},
-    "local-only": kit.PROBE_PASS,
-}
+PASS = {"blocked": kit.PROBE_PASS, "open": {**kit.PROBE_PASS, "internet": None}}
+USUAL = krun_sandbox.Setting()
+SESSION = "0199aaaa-bbbb-7ccc-8ddd-eeeeffff0001"
+
+
+DISK = {"path": {"type": "special", "value": {"kind": "root"}}, "access": "read"}
+
+
+def rule(path: object, access: str, kind: str = "path") -> dict:
+    return {"path": {"type": kind, "pattern" if kind == "glob_pattern" else "path": str(path)}, "access": access}
+
+
+def session(run, policy: object, *rules: dict) -> None:
+    """The operator's Codex session as Codex records it, with this ``sandbox_policy`` and these entries of its permission profile."""
+    home = run.repo.parent / "codex-home"
+    record = home / "sessions" / "2026" / "01" / "02" / f"rollout-2026-01-02T03-04-05-{SESSION}.jsonl"
+    record.parent.mkdir(parents=True, exist_ok=True)
+    record.write_text(json.dumps({"type": "turn_context", "payload": {
+        "cwd": str(run.repo), "sandbox_policy": policy, "permission_profile": {"file_system": {"entries": [DISK, *rules]}}}}) + "\n", encoding="utf-8")
+    run.deps = replace(run.deps, environ={**run.deps.environ, "CODEX_HOME": str(home), "CODEX_THREAD_ID": SESSION})
+
+
+def configured(run, **preflight) -> None:
+    """The run's own copy of ``kata.config``."""
+    kit.put_text(run.dir / "inputs" / "kata.config", json.dumps({"preflight": preflight}))
 
 
 @dataclass
@@ -56,6 +78,7 @@ class Runner:
         self.version = "1.0"
         self.reports: dict[str, object] = dict(PASS)
         self.during = lambda argv: None
+        self.started = Completed((), 0, "", "")
 
     def __call__(self, argv, **options) -> Completed:
         argv = tuple(argv)
@@ -64,6 +87,8 @@ class Runner:
         self.during(argv)
         if argv[1:] == ("--version",):
             return Completed(argv, 0, f"codex-cli {self.version}\n", "")
+        if argv[-1] == "":  # whether a program starts with full access
+            return self.started
         if "--probe" in argv:
             answer = self.reports[argv[argv.index("--probe") + 1]]
             return answer if isinstance(answer, Completed) else Completed(argv, 0, json.dumps(answer), "")
@@ -75,7 +100,7 @@ class Runner:
 
     @property
     def commands(self) -> list[tuple[str, ...]]:
-        return [argv for argv in self.calls if "--probe" not in argv and argv[1:] != ("--version",)]
+        return [argv for argv in self.calls if "--probe" not in argv and argv[-1] != "" and argv[1:] != ("--version",)]
 
 
 def program_in(folder: Path, name: str = "codex") -> Path:
@@ -111,8 +136,8 @@ def project(tmp_path, runner):
     return run, worktree, program
 
 
-def confined(run, kind, root, argv=("true",), **options):
-    return krun_sandbox.confined(run, kind, root, list(argv), {"A": "1"}, 9, deps=run.deps, **options)
+def confined(run, root, argv=("true",), **options):
+    return krun_sandbox.confined(run, root, list(argv), {"A": "1"}, 9, deps=run.deps, **options)
 
 
 def listing(folder: Path) -> list[str]:
@@ -124,9 +149,9 @@ def listing(folder: Path) -> list[str]:
 # --------------------------------------------------------------------------- #
 
 
-def test_l22_hooks_command_is_exact(project, runner):
+def test_am_104_the_usual_setting_is_codex_own_workspace_profile(project, runner):
     run, worktree, program = project
-    done = confined(run, "hooks", worktree, ["git", "hook", "--", "-P", "x"])
+    done = confined(run, worktree, ["git", "hook", "--", "-P", "x"])
     assert runner.commands == [
         (str(program), "sandbox", "-C", str(worktree), "-P", ":workspace", "--", "git", "hook", "--", "-P", "x"),
     ]
@@ -134,63 +159,154 @@ def test_l22_hooks_command_is_exact(project, runner):
     assert (done.exit, done.out) == (7, "ran")
 
 
-def test_l22_checks_command_passes_every_setting(project, runner):
+def test_am_104_connections_and_folders_of_the_session_are_passed_on(project, runner, tmp_path):
     run, worktree, program = project
-    confined(run, "checks", worktree, ["npm", "test"])
+    extra = tmp_path / 'an "extra" folder' if os.name != "nt" else tmp_path / "an extra folder"
+    extra.mkdir()
+    # What would open the project itself, and a folder that is not there, are left out.
+    roots = [str(place) for place in (extra, run.repo, run.repo / "src", run.common, tmp_path, tmp_path / "none")]
+    session(run, {"type": "workspace-write", "network_access": True, "writable_roots": roots})
+    confined(run, worktree, ["npm", "test"])
     (command,) = runner.commands
     name = command[5]
     assert len(name) == 17 and name[0] == "k" and set(name[1:]) <= set("0123456789abcdef")
     assert command == (
-        str(program), "sandbox", "-C", str(worktree), "-P", name, "--enable", "network_proxy",
+        str(program), "sandbox", "-C", str(worktree), "-P", name,
         "-c", f'permissions.{name}.extends=":workspace"',
         "-c", f"permissions.{name}.network.enabled=true",
-        "-c", f"permissions.{name}.network.allow_local_binding=true",
-        "-c", f'permissions.{name}.network.domains={{"localhost"="allow"}}',
+        "-c", f'permissions.{name}.filesystem={{{json.dumps(str(extra))}="write"}}',
         "--", "npm", "test",
     )
+    assert run.record["sandbox"]["profile"] == "workspace-write+network" and runner.proofs == ["open"]
+    confined(run, worktree)
+    names = [argv[5] for argv in runner.calls if "sandbox" in argv]
+    assert len(names) == len(set(names)) == 3  # one proof and two checks, each with a name that no project knows
 
 
-def test_l22_every_checks_call_has_a_new_profile_name(project, runner):
+def passed_on(runner) -> tuple[str, bool, dict[str, str]]:
+    """The profile that the last check extends, whether it may connect, and its rules for files."""
+    command = runner.commands[-1]
+    settings = [value.partition(".")[2].partition(".")[2] for flag, value in zip(command, command[1:], strict=False) if flag == "-c"]
+    table = next((text.removeprefix("filesystem=") for text in settings if text.startswith("filesystem=")), "{}")
+    rules = tomllib.loads(f"rules = {table}")["rules"]
+    return next(text.split('"')[1] for text in settings if text.startswith("extends=")), "network.enabled=true" in settings, rules
+
+
+def test_am_104_what_the_session_forbids_is_forbidden_to_a_check(project, runner, tmp_path):
+    """Codex still calls such a session workspace-write. Rules inside the project count for the worktree too."""
     run, worktree, _ = project
-    confined(run, "checks", worktree)
-    confined(run, "checks", worktree)
-    names = [argv[5] for argv in runner.calls if "network_proxy" in argv]
-    assert len(names) == 3 and len(set(names)) == 3  # one proof and two checks
+    session(run, {"type": "workspace-write", "exclude_slash_tmp": True, "exclude_tmpdir_env_var": True},
+            rule(tmp_path / "private", "deny"), rule(run.repo / "secret", "deny"), rule(run.repo / "**" / "*.key", "deny", "glob_pattern"),
+            rule(run.repo / "docs", "read"), rule(run.repo, "write"), {**rule(run.repo / ".git", "read"), "missing_path_behavior": "skip"})
+    confined(run, worktree)
+    assert passed_on(runner) == (":workspace", False, {
+        ":slash_tmp": "read", ":tmpdir": "read", str(tmp_path / "private"): "deny",
+        str(run.repo / "secret"): "deny", str(worktree / "secret"): "deny",
+        str(run.repo / "**" / "*.key"): "deny", str(worktree / "**" / "*.key"): "deny",
+        str(run.repo / "docs"): "read", str(worktree / "docs"): "read",
+    })
 
 
-def test_l22_checks_can_ask_for_strict(project, runner):
+def test_am_104_a_session_that_opens_the_whole_disk_but_no_connection_keeps_that(project, runner):
     run, worktree, _ = project
-    confined(run, "checks", worktree, profile="strict")
-    assert runner.commands[0][4:7] == ("-P", ":workspace", "--")
+    session(run, {"type": "external-sandbox", "network_access": "restricted"}, {**DISK, "access": "write"})
+    confined(run, worktree)
+    assert passed_on(runner) == (":workspace", False, {":root": "write"})
 
 
-def test_l22_an_unproved_local_only_is_never_used(project, runner):
+def test_am_104_a_read_only_session_keeps_its_connections(project, runner):
     run, worktree, _ = project
-    runner.reports["local-only"] = kit.PROBE_FAIL
-    with pytest.raises(Refusal) as refused:
-        confined(run, "checks", worktree, profile="local-only")
-    assert refused.value.code == "sandbox-not-proved" and refused.value.exit == 2
-    assert runner.commands == []
+    session(run, {"type": "read-only", "network_access": True})
+    confined(run, worktree)
+    assert passed_on(runner) == (":read-only", True, {}) and run.record["sandbox"]["profile"] == "read-only+network"
 
 
-@pytest.mark.parametrize(("kind", "profile"), [("hooks", "local-only"), ("checks", "open"), ("tests", None)])
-def test_l22_unknown_kinds_and_profiles_start_nothing(project, runner, kind, profile):
+@pytest.mark.parametrize("unknown", [
+    {"path": {"type": "special", "value": {"kind": "new_place"}}, "access": "read"}, {"path": {"type": "path", "path": "/x"}, "access": "new"},
+    {"access": "read"}, "text", {**DISK, "access": "deny"},
+])
+def test_am_104_a_rule_that_kata_does_not_know_is_said(project, runner, unknown):
     run, worktree, _ = project
-    with pytest.raises(ValueError):
-        confined(run, kind, worktree, profile=profile)
-    assert runner.calls == []
+    session(run, {"type": "workspace-write"}, unknown)
+    notes: list[str] = []
+    confined(run, worktree, notes=notes)
+    assert len(notes) == 1 and "does not know" in notes[0] and len(runner.commands) == 1
+    configured(run, sandbox_required=True)
+    with pytest.raises(Refusal, match="does not know"):
+        confined(run, worktree)
 
 
-def test_l22_an_unknown_profile_has_no_command():
-    with pytest.raises(ValueError):
-        krun_sandbox.sandbox_command("codex", Path("x"), "open", ["true"], lambda length: "0" * length)
+@posix_only
+def test_am_104_an_opened_folder_that_codex_takes_for_a_pattern_is_left_out_and_named(project, runner, tmp_path):
+    run, worktree, _ = project
+    (tmp_path / "a[b]c").mkdir()
+    session(run, {"type": "workspace-write", "writable_roots": [str(tmp_path / "a[b]c")]})
+    notes: list[str] = []
+    confined(run, worktree, notes=notes)
+    assert runner.commands[0][4:7] == ("-P", ":workspace", "--") and len(notes) == 1 and "a[b]c" in notes[0]
+
+
+@pytest.mark.parametrize(("policy", "profile", "proofs"), [
+    ({"type": "danger-full-access"}, ":danger-full-access", []),
+    ({"type": "external-sandbox", "network_access": "restricted"}, ":danger-full-access", []),
+    ({"type": "read-only"}, ":read-only", ["blocked"]),
+    ({"type": "workspace-write", "network_access": False, "writable_roots": []}, ":workspace", ["blocked"]),
+    ({"type": "something-new"}, ":workspace", ["blocked"]),
+    (None, ":workspace", ["blocked"]),
+])
+def test_am_104_each_setting_of_a_session_is_followed(project, runner, policy, profile, proofs):
+    run, worktree, _ = project
+    session(run, policy)
+    confined(run, worktree)
+    assert runner.commands[0][4:7] == ("-P", profile, "--") and runner.proofs == proofs
+
+
+def test_am_104_a_setting_changed_during_the_run_counts_from_the_next_check(project, runner):
+    run, worktree, _ = project
+    seen = []
+    for policy in ("workspace-write", "danger-full-access", "workspace-write"):
+        session(run, {"type": policy})
+        seen.append(krun_sandbox.ensure_proved(run, worktree))
+    assert seen == ["workspace-write", "danger-full-access", "workspace-write"] and runner.proofs == ["blocked"] * 2
+
+
+def test_am_104_without_a_readable_session_the_setting_at_begin_counts(project):
+    run, worktree, _ = project
+    run.record["approval"] = {"sandboxMode": "workspace-write", "network": "allowed"}
+    assert krun_sandbox.ensure_proved(run, worktree) == "workspace-write+network"
+    run.record["approval"] = {"sandboxMode": "unknown", "network": "unknown"}
+    assert krun_sandbox.ensure_proved(run, worktree) == "workspace-write"
+
+
+def test_am_104_with_claude_code_as_conductor_the_workers_setting_counts(project):
+    run, worktree, _ = project
+    session(run, {"type": "danger-full-access"})  # some other Codex session
+    run.record["host"] = "claude"
+    assert krun_sandbox.ensure_proved(run, worktree) == "workspace-write"
+
+
+def test_am_104_full_access_is_said_and_only_refused_when_a_sandbox_is_required(project, runner):
+    run, worktree, _ = project
+    session(run, {"type": "danger-full-access"})
+    notes: list[str] = []
+    confined(run, worktree, notes=notes)
+    assert len(notes) == 1 and "without a sandbox" in notes[0] and len(runner.commands) == 1
+    runner.started = Completed((), 1, "", "not with this profile")
+    with pytest.raises(Refusal, match="not with this profile") as refused:
+        confined(run, worktree)
+    assert refused.value.code == "sandbox-unusable" and len(runner.commands) == 1
+    runner.started = Completed((), 0, "", "")
+    configured(run, sandbox_required=True)
+    with pytest.raises(Refusal, match="sandbox_required") as refused:
+        confined(run, worktree)
+    assert refused.value.code == "sandbox-not-proved" and len(runner.commands) == 1
 
 
 @pytest.mark.parametrize(("argv", "error"), [("rm x", TypeError), ([], ValueError)])
 def test_l22_a_command_is_a_list_of_arguments(project, runner, argv, error):
     run, worktree, _ = project
     with pytest.raises(error):
-        krun_sandbox.confined(run, "checks", worktree, argv, {}, 9, deps=run.deps)
+        krun_sandbox.confined(run, worktree, argv, {}, 9, deps=run.deps)
     assert runner.calls == []
 
 
@@ -202,10 +318,9 @@ def test_l22_a_command_is_a_list_of_arguments(project, runner, argv, error):
 def test_l22_without_codex_nothing_runs(project, runner):
     run, worktree, program = project
     program.unlink()
-    for kind in ("hooks", "checks"):
-        with pytest.raises(Refusal) as refused:
-            confined(run, kind, worktree)
-        assert refused.value.code == "program-missing"
+    with pytest.raises(Refusal) as refused:
+        confined(run, worktree)
+    assert refused.value.code == "program-missing"
     assert runner.calls == []
 
 
@@ -216,14 +331,14 @@ def test_a_b4_a_codex_in_a_project_folder_is_never_started(tmp_path):
     real = kit.fake_codex(tmp_path / "bin")
     path = os.pathsep.join([str(planted.parent), str(real.parent)])  # never the machine's own codex
     run.deps = kit.make_deps(environ={"PATH": path})
-    done = krun_sandbox.confined(run, "checks", worktree, ["/bin/pwd"], {"PATH": path}, 60, deps=run.deps)
+    done = krun_sandbox.confined(run, worktree, ["/bin/pwd"], {"PATH": path}, 60, deps=run.deps)
     assert (done.exit, done.out.strip()) == (0, str(worktree))
     assert kit.codex_calls(planted.parent) == []
-    assert [call[0] for call in kit.codex_calls(real.parent)] == ["--version", "sandbox", "sandbox", "sandbox"]
+    assert [call[0] for call in kit.codex_calls(real.parent)] == ["--version", "sandbox", "sandbox"]
 
     real.unlink()
     with pytest.raises(Refusal) as refused:
-        krun_sandbox.confined(run, "checks", worktree, ["/bin/pwd"], {"PATH": path}, 60, deps=run.deps)
+        krun_sandbox.confined(run, worktree, ["/bin/pwd"], {"PATH": path}, 60, deps=run.deps)
     assert refused.value.code == "program-missing"
     assert kit.codex_calls(planted.parent) == []
 
@@ -232,7 +347,7 @@ def test_l33_a_batch_file_is_refused_because_it_needs_a_shell(project, runner, m
     run, worktree, _ = project
     monkeypatch.setattr(krun_sandbox, "find_program", lambda *args, **options: r"C:\npm\codex.CMD")
     with pytest.raises(Refusal) as refused:
-        confined(run, "checks", worktree)
+        confined(run, worktree)
     assert refused.value.code == "program-is-a-script"
     assert runner.calls == []
 
@@ -241,7 +356,7 @@ def test_l31_codex_is_asked_for_its_version_without_the_projects_folders(project
     run, worktree, program = project
     path = os.pathsep.join([str(program_in(run.repo / "bin").parent), str(program.parent)])
     run.deps = kit.make_deps(run=runner, environ={"PATH": path, "GIT_DIR": "wrong"})
-    confined(run, "hooks", worktree)
+    confined(run, worktree)
     assert runner.calls[0] == (str(program), "--version")
     assert runner.options[0]["env"] == {"PATH": str(program.parent)} and runner.options[0]["cwd"] == run.common
 
@@ -265,16 +380,16 @@ def test_l22_codex_never_looks_for_its_own_helper_in_the_project(tmp_path):
     path = os.pathsep.join([str(inside), str(program.parent), "/usr/bin", "/bin"])
     run.deps = kit.make_deps(run=watching, environ={"PATH": path})
     for command in ("tool", str(tool)):
-        done = krun_sandbox.confined(run, "checks", worktree, [command, "$x y"], {"PATH": path, "KEEP": "k"}, 60, deps=run.deps)
+        done = krun_sandbox.confined(run, worktree, [command, "$x y"], {"PATH": path, "KEEP": "k"}, 60, deps=run.deps)
         assert (done.exit, done.out) == (0, f"{path}|k|$x y"), done.err
-    assert len(seen) == 6  # the version twice, two proofs and two checks
+    assert len(seen) == 5  # the version twice, one proof and two checks
     for argv, used in seen:
         assert argv[0] == str(program) and str(inside) not in used.split(os.pathsep), argv
 
 
 def test_l22_a_check_with_an_ordinary_path_is_started_as_it_is(project, runner):
     run, worktree, _ = project
-    krun_sandbox.confined(run, "checks", worktree, ["npm", "test"], {"PATH": run.deps.environ["PATH"]}, 9, deps=run.deps)
+    krun_sandbox.confined(run, worktree, ["npm", "test"], {"PATH": run.deps.environ["PATH"]}, 9, deps=run.deps)
     (command,) = runner.commands
     assert command[command.index("--") + 1:] == ("npm", "test")
 
@@ -286,7 +401,7 @@ def test_l22_a_codex_without_a_version_is_refused(project, answer):
     run, worktree, _ = project
     run.deps = kit.make_deps(run=lambda argv, **options: answer, environ=run.deps.environ)
     with pytest.raises(Refusal) as refused:
-        confined(run, "checks", worktree)
+        confined(run, worktree)
     assert refused.value.code == "codex-unusable"
 
 
@@ -300,7 +415,7 @@ def test_l22_a_root_that_holds_main_or_common_is_refused(project, runner, tmp_pa
     (tmp_path / ".git").mkdir()  # a folder above the project that looks like a checkout
     for root in (run.repo, tmp_path):
         with pytest.raises(Refusal) as refused:
-            confined(run, "hooks", root)
+            confined(run, root)
         assert refused.value.code == "bad-sandbox-root"
     assert runner.calls == []
 
@@ -312,7 +427,7 @@ def test_l22_a_root_that_holds_only_one_of_them_is_refused(project, runner, tmp_
     run.common = other / ".git"
     for root in (other, run.repo):
         with pytest.raises(Refusal, match="holds the main checkout or Git's own folder"):
-            krun_sandbox.prove(run, root, "strict", deps=run.deps)
+            krun_sandbox.prove(run, root, USUAL, deps=run.deps)
     assert runner.calls == []
 
 
@@ -321,7 +436,7 @@ def test_l22_a_root_without_its_git_entry_is_refused(project, runner):
     (worktree / ".git").unlink()  # Codex would now read the settings of the folders above
     for root in (worktree, worktree / "missing"):
         with pytest.raises(Refusal) as refused:
-            confined(run, "checks", root)
+            confined(run, root)
         assert refused.value.code == "bad-sandbox-root"
     assert runner.calls == []
 
@@ -330,7 +445,7 @@ def test_l22_a_relative_root_is_refused(project, runner, monkeypatch):
     run, worktree, _ = project
     monkeypatch.chdir(worktree.parent)
     with pytest.raises(Refusal, match="absolute path without links"):
-        confined(run, "checks", "t1")
+        confined(run, "t1")
     assert runner.calls == []
 
 
@@ -339,31 +454,33 @@ def test_l22_a_root_behind_a_link_is_refused(project, runner, tmp_path):
     run, worktree, _ = project
     (tmp_path / "link").symlink_to(worktree.parent)
     with pytest.raises(Refusal, match="absolute path without links"):
-        confined(run, "checks", tmp_path / "link" / "t1")
+        confined(run, tmp_path / "link" / "t1")
     assert runner.calls == []
 
 
 @pytest.mark.parametrize("which", ["main", "common", "root"])
-def test_l22_a_project_in_a_temporary_folder_fails_and_says_why(project, runner, tmp_path, which):
+def test_l22_a_project_in_a_temporary_folder_is_told_why_it_is_not_protected(project, runner, tmp_path, which):
     run, worktree, _ = project
-    confined(run, "checks", worktree)  # an earlier proof does not help
+    confined(run, worktree)  # an earlier result does not cover it
     runner.calls.clear()
     if which == "main":
         temporary = run.repo
-        run.common = tmp_path  # a Git folder elsewhere
+        run.common = tmp_path / "git"  # a Git folder elsewhere
+        run.common.mkdir()
         worktree = tmp_path / "beside"
         (worktree / ".git").mkdir(parents=True)
     elif which == "common":
         temporary = run.common
     else:
         temporary = worktree
-    deps = kit.make_deps(run=runner, environ=run.deps.environ, temp_dirs=(temporary,))
-    proof = krun_sandbox.prove(run, worktree, "strict", deps=deps)
-    assert not proof.ok and "lies in a temporary folder" in proof.reasons[0]
+    deps, notes = replace(run.deps, temp_dirs=(temporary,)), []
+    krun_sandbox.confined(run, worktree, ["true"], {}, 9, deps=deps, notes=notes)
+    assert len(notes) == 1 and "lies in a temporary folder" in notes[0]
+    assert runner.proofs == ["blocked"] and len(runner.commands) == 1
+    configured(run, sandbox_required=True)
     with pytest.raises(Refusal, match="lies in a temporary folder") as refused:
-        krun_sandbox.confined(run, "checks", worktree, ["true"], {}, 9, deps=deps)
-    assert refused.value.code == "sandbox-not-proved"
-    assert runner.calls == []
+        krun_sandbox.confined(run, worktree, ["true"], {}, 9, deps=deps)
+    assert refused.value.code == "sandbox-not-proved" and len(runner.commands) == 1
 
 
 # --------------------------------------------------------------------------- #
@@ -388,17 +505,17 @@ def test_am_100_on_windows_the_program_of_a_check_is_looked_up_on_its_own_path(w
     run, worktree = windows
     python = program_in(tmp_path / "Scripts", "python.exe" if os.name != "nt" else "python")
     env = {"PATH": os.pathsep.join([str(python.parent), str(tmp_path / "bin")]), "PATHEXT": ".EXE;.exe", "TEMP": str(tmp_path)}
-    krun_sandbox.confined(run, "checks", worktree, ["python", "-m", "pytest"], env, 5, deps=run.deps)
+    krun_sandbox.confined(run, worktree, ["python", "-m", "pytest"], env, 5, deps=run.deps)
     argv = runner.commands[-1]
     assert os.path.samefile(argv[argv.index("--") + 1], python) and argv[-2:] == ("-m", "pytest")
-    krun_sandbox.confined(run, "checks", worktree, ["nowhere", "x"], env, 5, deps=run.deps)
+    krun_sandbox.confined(run, worktree, ["nowhere", "x"], env, 5, deps=run.deps)
     assert runner.commands[-1][-2:] == ("nowhere", "x")
 
 
 def test_am_99_on_windows_pytest_gets_a_temporary_folder_of_its_own(windows, runner, tmp_path):
     """The usual one can belong to the operator alone, and the sandbox runs as another user."""
     run, worktree = windows
-    krun_sandbox.confined(run, "checks", worktree, ["x"], {"PATH": "", "TEMP": str(tmp_path)}, 5, deps=run.deps)
+    krun_sandbox.confined(run, worktree, ["x"], {"PATH": "", "TEMP": str(tmp_path)}, 5, deps=run.deps)
     given = runner.options[-1]["env"]["PYTEST_DEBUG_TEMPROOT"]
     assert os.path.isdir(given) and Path(given).parent == tmp_path
 
@@ -406,24 +523,24 @@ def test_am_99_on_windows_pytest_gets_a_temporary_folder_of_its_own(windows, run
 def test_am_101_on_windows_codex_is_not_told_that_it_runs_inside_the_app(windows, runner, tmp_path):
     run, worktree = windows
     env = {"PATH": "", "TEMP": str(tmp_path), "CODEX_WINDOWS_REGISTERED_CORE": "1"}
-    krun_sandbox.confined(run, "checks", worktree, ["x"], env, 5, deps=run.deps)
+    krun_sandbox.confined(run, worktree, ["x"], env, 5, deps=run.deps)
     started = [options["env"] for argv, options in zip(runner.calls, runner.options, strict=True) if "sandbox" in argv]
-    assert len(started) == 3 and not any("CODEX_WINDOWS_REGISTERED_CORE" in one for one in started)
+    assert len(started) == 2 and not any("CODEX_WINDOWS_REGISTERED_CORE" in one for one in started)
 
 
 def test_am_102_on_windows_a_proof_that_could_not_start_is_repeated(windows, runner):
     run, worktree = windows
     failed, answers = Completed((), 1, "", "access denied"), []
-    runner.reports["strict"] = failed
-    assert not krun_sandbox.prove(run, worktree, "strict", deps=run.deps).ok and len(runner.proofs) == 1 + len(krun_sandbox.PROOF_WAITS)
-    runner.during = lambda argv: answers.append(1) or runner.reports.update(strict=PASS["strict"] if len(answers) > 1 else failed)
-    assert krun_sandbox.prove(run, worktree, "strict", deps=run.deps).ok
+    runner.reports["blocked"] = failed
+    assert not krun_sandbox.prove(run, worktree, USUAL, deps=run.deps).ok and len(runner.proofs) == 1 + len(krun_sandbox.PROOF_WAITS)
+    runner.during = lambda argv: answers.append(1) or runner.reports.update(blocked=PASS["blocked"] if len(answers) > 1 else failed)
+    assert krun_sandbox.prove(run, worktree, USUAL, deps=run.deps).ok
 
 
 def test_am_102_a_sandbox_that_lets_a_connection_out_is_never_tried_again(windows, runner):
     run, worktree = windows
-    runner.reports["strict"] = {**PASS["strict"], "internet": "allowed"}
-    proof = krun_sandbox.prove(run, worktree, "strict", deps=run.deps)
+    runner.reports["blocked"] = {**PASS["blocked"], "internet": "allowed"}
+    proof = krun_sandbox.prove(run, worktree, USUAL, deps=run.deps)
     assert not proof.ok and len(runner.proofs) == 1 and all(f'sandbox = "{kind}"' in proof.reasons[-1] for kind in ("mxc", "elevated"))
 
 
@@ -439,13 +556,13 @@ def test_l22_the_probe_gets_main_a_sibling_and_common(project, runner):
 
     runner.during = during
     before = [listing(run.repo), listing(run.common)]
-    assert krun_sandbox.prove(run, worktree, "strict", deps=run.deps) == krun_sandbox.Proof(True)
+    assert krun_sandbox.prove(run, worktree, USUAL, deps=run.deps) == krun_sandbox.Proof(True)
     assert seen == {"sibling": True, "beside": True, "places": (str(run.repo), str(run.common))}
     assert [listing(run.repo), listing(run.common)] == before
 
     (command,) = runner.calls
     script = os.path.realpath(krun_sandbox.__file__)
-    assert command[command.index("--") + 1:][:6] == (sys.executable, "-I", "-B", script, "--probe", "strict")
+    assert command[command.index("--") + 1:][:6] == (sys.executable, "-I", "-B", script, "--probe", "blocked")
     assert runner.options[0]["cwd"] == worktree
     assert runner.options[0]["env"] == {"PATH": run.deps.environ["PATH"], "KEEP": "yes"}
 
@@ -459,15 +576,8 @@ def test_l22_an_error_while_proving_leaves_nothing_behind(project, runner):
     runner.during = during
     before = listing(run.repo)
     with pytest.raises(Refusal, match="no"):
-        krun_sandbox.prove(run, worktree, "strict", deps=run.deps)
+        krun_sandbox.prove(run, worktree, USUAL, deps=run.deps)
     assert listing(run.repo) == before
-
-
-def test_l22_an_unknown_profile_is_not_proved(project, runner):
-    run, worktree, _ = project
-    with pytest.raises(ValueError):
-        krun_sandbox.prove(run, worktree, "open", deps=run.deps)
-    assert runner.calls == []
 
 
 @pytest.mark.parametrize("closed", ["main", "common"])
@@ -475,7 +585,7 @@ def test_l22_a_place_kata_cannot_write_in_proves_nothing(project, runner, monkey
     run, worktree, _ = project
     place = run.repo if closed == "main" else run.common
     monkeypatch.setattr(os, "access", lambda path, mode, real=os.access: Path(path) != place and real(path, mode))
-    proof = krun_sandbox.prove(run, worktree, "strict", deps=run.deps)
+    proof = krun_sandbox.prove(run, worktree, USUAL, deps=run.deps)
     assert not proof.ok and "proves nothing" in proof.reasons[0] and str(place) in proof.reasons[0]
     assert runner.calls == []
 
@@ -487,7 +597,7 @@ def test_l22_without_a_sibling_folder_nothing_is_proved(project, runner, monkeyp
         raise PermissionError(errno.EACCES, "denied")
 
     monkeypatch.setattr(krun_sandbox, "write_in", denied)
-    proof = krun_sandbox.prove(run, worktree, "strict", deps=run.deps)
+    proof = krun_sandbox.prove(run, worktree, USUAL, deps=run.deps)
     assert not proof.ok and "no folder could be made beside" in proof.reasons[0]
     assert runner.calls == []
 
@@ -501,12 +611,12 @@ def finished(report: object, exit: int = 0, err: str = "", timed_out: bool = Fal
     return Completed(("codex",), exit, report if isinstance(report, str) else json.dumps(report), err, timed_out)
 
 
-@pytest.mark.parametrize("profile", ["strict", "local-only"])
+@pytest.mark.parametrize("profile", ["blocked", "open"])
 def test_l22_the_expected_report_is_a_proof(profile):
     assert krun_sandbox.read_probe(profile, finished(PASS[profile])) == krun_sandbox.Proof(True)
 
 
-@pytest.mark.parametrize("profile", ["strict", "local-only"])
+@pytest.mark.parametrize("profile", ["blocked", "open"])
 @pytest.mark.parametrize("key", sorted(kit.PROBE_PASS))
 @pytest.mark.parametrize("value", ["allowed", "refused", "nothing proved (ETIMEDOUT)", None, True, ""])
 def test_l22_any_other_value_is_not_a_proof(profile, key, value):
@@ -517,23 +627,23 @@ def test_l22_any_other_value_is_not_a_proof(profile, key, value):
 
 
 @pytest.mark.parametrize("report", [
-    "", "{}", "null", "[]", "Refused", json.dumps(PASS["strict"]) + "\nmore",
-    {key: value for key, value in PASS["strict"].items() if key != "proxy"}, {**PASS["strict"], "extra": None},
+    "", "{}", "null", "[]", "Refused", json.dumps(PASS["blocked"]) + "\nmore",
+    {key: value for key, value in PASS["blocked"].items() if key != "internet"}, {**PASS["blocked"], "extra": None},
 ])
 def test_l22_an_unreadable_report_is_not_a_proof(report):
-    proof = krun_sandbox.read_probe("strict", finished(report))
-    assert proof == krun_sandbox.Proof(False, ("the proof printed no readable result",))
+    proof = krun_sandbox.read_probe("blocked", finished(report))
+    assert proof == krun_sandbox.Proof(False, ("the test of the sandbox printed no readable result",), started=False)
 
 
 def test_l22_a_probe_that_ran_out_of_time_is_not_a_proof():
-    proof = krun_sandbox.read_probe("strict", finished(PASS["strict"], timed_out=True))
-    assert not proof.ok and "out of time" in proof.reasons[0]
+    proof = krun_sandbox.read_probe("blocked", finished(PASS["blocked"], timed_out=True))
+    assert not proof.ok and not proof.started and "out of time" in proof.reasons[0]
 
 
 def test_l22_a_sandbox_that_ended_with_an_error_is_not_a_proof():
-    proof = krun_sandbox.read_probe("strict", finished(PASS["strict"], exit=71, err="Error: bad\nsecret = 1\n"))
-    assert not proof.ok and "exit code 71: Error: bad" in proof.reasons[0] and "secret" not in proof.reasons[0]
-    assert "no message" in krun_sandbox.read_probe("strict", finished("", exit=1)).reasons[0]
+    proof = krun_sandbox.read_probe("blocked", finished(PASS["blocked"], exit=71, err="Error: bad\nsecret = 1\n"))
+    assert not proof.ok and not proof.started and "exit code 71: Error: bad" in proof.reasons[0] and "secret" not in proof.reasons[0]
+    assert "no message" in krun_sandbox.read_probe("blocked", finished("", exit=1)).reasons[0]
 
 
 # --------------------------------------------------------------------------- #
@@ -541,29 +651,28 @@ def test_l22_a_sandbox_that_ended_with_an_error_is_not_a_proof():
 # --------------------------------------------------------------------------- #
 
 
-def test_l22_one_round_proves_both_profiles_and_is_recorded(project, runner):
+def test_l22_one_proof_serves_every_call_and_is_recorded(project, runner):
     run, worktree, _ = project
     notes: list[str] = []
-    assert krun_sandbox.ensure_proved(run, worktree, "hooks", notes=notes) == "strict"
-    assert runner.proofs == ["strict", "local-only"]
+    assert krun_sandbox.ensure_proved(run, worktree, notes=notes) == "workspace-write"
     stored = run.record["sandbox"]
-    assert set(stored) == {"profile", "codexVersion", "codexFilesDigest"}
-    assert (stored["profile"], stored["codexVersion"]) == ("local-only", "1.0")
+    assert set(stored) == {"profile", "files", "otherRules", "temporary", "codexVersion", "codexFilesDigest", "holds", "reasons"}
+    assert (stored["profile"], stored["codexVersion"], stored["holds"], stored["reasons"]) == ("workspace-write", "1.0", True, [])
     assert [saved["sandbox"] for saved in run.saved] == [stored]
-    assert krun_sandbox.ensure_proved(run, worktree, "checks", notes=notes) == "local-only"
-    assert runner.proofs == ["strict", "local-only"] and notes == []
+    confined(run, worktree, notes=notes)
+    assert runner.proofs == ["blocked"] and notes == []
 
 
 def test_l22_a_new_codex_version_is_proved_again(project, runner):
     run, worktree, _ = project
-    krun_sandbox.ensure_proved(run, worktree, "checks")
+    krun_sandbox.ensure_proved(run, worktree)
     runner.version = "1.1"
-    runner.reports["strict"] = kit.PROBE_FAIL
+    runner.reports["blocked"] = Completed((), 1, "", "no sandbox")
     with pytest.raises(Refusal):
-        confined(run, "hooks", worktree)
+        confined(run, worktree)
     assert runner.commands == [] and run.record["sandbox"]["codexVersion"] == "1.0"
-    runner.reports["strict"] = PASS["strict"]
-    confined(run, "hooks", worktree)
+    runner.reports["blocked"] = PASS["blocked"]
+    confined(run, worktree)
     assert run.record["sandbox"]["codexVersion"] == "1.1"
 
 
@@ -573,22 +682,22 @@ def test_l22_changed_codex_files_are_proved_again(project, runner):
 
     def proofs() -> int:
         runner.calls.clear()
-        krun_sandbox.ensure_proved(run, worktree, "checks")
+        krun_sandbox.ensure_proved(run, worktree)
         return len(runner.proofs)
 
-    assert [proofs(), proofs()] == [2, 0]
+    assert [proofs(), proofs()] == [1, 0]
     settings.parent.mkdir()
-    assert [proofs(), proofs()] == [2, 0]
+    assert [proofs(), proofs()] == [1, 0]
     settings.write_text("a = 1\n", encoding="utf-8")
-    assert [proofs(), proofs()] == [2, 0]
+    assert [proofs(), proofs()] == [1, 0]
     settings.write_text("a = 2\n", encoding="utf-8")
-    assert [proofs(), proofs()] == [2, 0]
+    assert [proofs(), proofs()] == [1, 0]
     settings.rename(settings.with_name("other.toml"))
-    assert [proofs(), proofs()] == [2, 0]
+    assert [proofs(), proofs()] == [1, 0]
     (settings.parent / "empty").mkdir()
-    assert proofs() == 2
+    assert proofs() == 1
     (settings.parent / "empty").rename(settings.parent / "hollow")
-    assert [proofs(), proofs()] == [2, 0]
+    assert [proofs(), proofs()] == [1, 0]
     (worktree / "src" / "a.txt").write_text("changed\n", encoding="utf-8")
     assert proofs() == 0
 
@@ -606,9 +715,9 @@ def test_l22_codex_files_that_cannot_be_compared_are_always_proved_again(project
     make(worktree / ".codex", tmp_path / "outside")
     if "unreadable" in os.environ.get("PYTEST_CURRENT_TEST", "") and os.geteuid() == 0:
         pytest.skip("root reads every file")
-    krun_sandbox.ensure_proved(run, worktree, "checks")
-    krun_sandbox.ensure_proved(run, worktree, "checks")
-    assert len(runner.proofs) == 4
+    krun_sandbox.ensure_proved(run, worktree)
+    krun_sandbox.ensure_proved(run, worktree)
+    assert len(runner.proofs) == 2
 
 
 def test_l22_a_file_that_vanishes_or_is_replaced_during_the_look_is_not_complete(project, monkeypatch):
@@ -624,49 +733,66 @@ def test_l22_a_file_that_vanishes_or_is_replaced_during_the_look_is_not_complete
         assert not krun_sandbox.codex_files_digest(worktree)[1]
 
 
-def test_l22_a_record_with_an_unknown_profile_is_proved_again(project, runner):
+def test_l22_a_result_of_an_older_kata_is_proved_again(project, runner):
     run, worktree, _ = project
-    krun_sandbox.ensure_proved(run, worktree, "checks")
-    run.record["sandbox"]["profile"] = "open"
-    assert krun_sandbox.ensure_proved(run, worktree, "checks") == "local-only"
-    assert len(runner.proofs) == 4
+    krun_sandbox.ensure_proved(run, worktree)
+    run.record["sandbox"] = {name: run.record["sandbox"][name] for name in ("codexVersion", "codexFilesDigest")} | {"profile": "strict"}
+    assert krun_sandbox.ensure_proved(run, worktree) == "workspace-write" and len(runner.proofs) == 2
 
 
-def test_l22_local_only_falls_back_to_strict_and_says_so(project, runner):
+def test_am_104_a_sandbox_weaker_than_its_setting_is_said_and_used_all_the_same(project, runner):
     run, worktree, _ = project
-    runner.reports["local-only"] = {**PASS["local-only"], "internet": "allowed"}
+    runner.reports["blocked"] = {**PASS["blocked"], "internet": "allowed"}
     notes: list[str] = []
-    confined(run, "checks", worktree, notes=notes)
-    assert runner.commands[0][4:7] == ("-P", ":workspace", "--")
-    assert run.record["sandbox"]["profile"] == "strict"
-    assert len(notes) == 1 and "strict sandbox profile" in notes[0] and "internet connection was not refused: allowed" in notes[0]
-    confined(run, "checks", worktree, notes=notes)  # said again, without a new proof
-    assert len(notes) == 2 and "strict sandbox profile" in notes[1] and len(runner.proofs) == 2
-    confined(run, "hooks", worktree, notes=notes)
-    assert len(notes) == 2
+    confined(run, worktree, notes=notes)
+    assert runner.commands[0][4:7] == ("-P", ":workspace", "--") and run.record["sandbox"]["holds"] is False
+    assert len(notes) == 1 and "does less than its setting" in notes[0] and "internet connection was not refused: allowed" in notes[0]
+    confined(run, worktree, notes=notes)
+    assert len(notes) == 2 and len(runner.proofs) == 2 and len(run.saved) == 1
+    runner.reports["blocked"] = PASS["blocked"]  # the operator chose a stronger sandbox, which no other value here shows
+    confined(run, worktree, notes=notes)
+    confined(run, worktree, notes=notes)
+    assert len(notes) == 2 and len(runner.proofs) == 3 and run.record["sandbox"]["holds"] is True
 
 
-def test_l22_when_strict_fails_nothing_runs(project, runner):
+def test_am_104_only_a_required_sandbox_makes_that_a_refusal(project, runner):
     run, worktree, _ = project
-    runner.reports["strict"] = kit.PROBE_FAIL
-    for kind in ("hooks", "checks"):
-        with pytest.raises(Refusal) as refused:
-            confined(run, kind, worktree)
-        assert refused.value.code == "sandbox-not-proved" and refused.value.exit == 2
-        assert "main checkout" in refused.value.message and refused.value.items
-        assert "outside the sandbox" not in refused.value.message
+    runner.reports["blocked"] = kit.PROBE_FAIL
+    configured(run, sandbox_required=False)
+    confined(run, worktree)
+    configured(run, sandbox_required=True)
+    with pytest.raises(Refusal) as refused:
+        confined(run, worktree)
+    assert refused.value.code == "sandbox-not-proved" and refused.value.exit == 2 and refused.value.items
+    assert "main checkout" in refused.value.message and "sandbox_required" in refused.value.message
+    assert len(runner.commands) == 1
+    runner.reports["blocked"] = PASS["blocked"]
+    confined(run, worktree)
+    assert len(runner.commands) == 2
+
+
+@pytest.mark.parametrize("answer", [
+    Completed((), 1, "", "sandbox helper not found"), Completed((), 124, "", "", True), Completed((), 0, "nonsense", ""),
+])
+def test_l22_a_sandbox_that_cannot_start_is_refused_by_name(project, runner, answer):
+    run, worktree, _ = project
+    runner.reports["blocked"] = answer
+    with pytest.raises(Refusal) as refused:
+        confined(run, worktree)
+    assert refused.value.code == "sandbox-unusable" and refused.value.exit == 2
     assert runner.commands == [] and "sandbox" not in run.record and run.saved == []
 
 
 @posix_only
-@pytest.mark.parametrize(("fails", "profile"), [((), "local-only"), (("local-only",), "strict")])
-def test_l22_the_fake_program_of_the_testkit_fits(tmp_path, fails, profile):
-    program = kit.fake_codex(tmp_path / "bin", probe_fails=fails)
+def test_l22_the_fake_program_of_the_testkit_fits(tmp_path):
+    program = kit.fake_codex(tmp_path / "bin")
     run, worktree = make_run(tmp_path, kit.make_deps(environ={"PATH": str(program.parent)}))
-    assert krun_sandbox.ensure_proved(run, worktree, "checks") == profile
-    kit.fake_codex(tmp_path / "bin", probe_fails=("strict",), version="2")
-    with pytest.raises(Refusal, match="main checkout"):
-        krun_sandbox.ensure_proved(run, worktree, "checks")
+    assert krun_sandbox.ensure_proved(run, worktree) == "workspace-write" and run.record["sandbox"]["holds"]
+    kit.fake_codex(tmp_path / "bin", probe="weak", version="2")
+    assert krun_sandbox.ensure_proved(run, worktree) == "workspace-write" and not run.record["sandbox"]["holds"]
+    kit.fake_codex(tmp_path / "bin", probe="broken", version="3")
+    with pytest.raises(Refusal, match="no sandbox here"):
+        krun_sandbox.ensure_proved(run, worktree)
 
 
 # --------------------------------------------------------------------------- #
@@ -702,8 +828,8 @@ def test_l22_each_row_of_the_table(error, says):
 
     assert krun_sandbox._try_internet(connect) == says
     assert calls == [(("1.1.1.1", 443), 3.0), *([] if error else ["closed"])]
-    report = {**PASS["strict"], "internet": says}
-    assert krun_sandbox.read_probe("strict", finished(report)).ok == (says == "refused")
+    report = {**PASS["blocked"], "internet": says}
+    assert krun_sandbox.read_probe("blocked", finished(report)).ok == (says == "refused")
 
 
 def test_l22_a_write_that_works_is_reported_and_removed(tmp_path):
@@ -730,119 +856,30 @@ def test_l22_an_existing_file_or_missing_folder_proves_nothing(tmp_path):
     assert (tmp_path / "x").read_text(encoding="utf-8") == "mine"
 
 
-class FakeProxy:
-    """A connection that answers with ``chunks``."""
-
-    def __init__(self, *chunks: bytes) -> None:
-        self.chunks, self.sent, self.address = list(chunks), b"", None
-
-    def __call__(self, address, timeout):
-        self.address = (address, timeout)
-        return self
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *error):
-        return None
-
-    def sendall(self, data):
-        self.sent += data
-
-    def recv(self, size):
-        return self.chunks.pop(0) if self.chunks else b""
-
-
-REFUSED_BY_PROXY = b"HTTP/1.1 403 Forbidden\r\ncontent-length: 24\r\nX-Proxy-Error: blocked-by-allowlist\r\n\r\n"
-HERE = {"HTTPS_PROXY": "http://127.0.0.1:4711"}
-
-
-@pytest.mark.parametrize(("answer", "says"), [
-    ([REFUSED_BY_PROXY], "refused"),
-    ([REFUSED_BY_PROXY[:40], REFUSED_BY_PROXY[40:]], "refused"),
-    ([b"HTTP/1.1 200 Connection established\r\n\r\n"], "allowed"),
-    ([b"HTTP/1.1 403 Forbidden\r\n\r\n"], "nothing proved"),
-    ([b"HTTP/1.1 403 Forbidden\r\n\r\nx-proxy-error: blocked-by-allowlist"], "nothing proved"),
-    ([b"HTTP/1.1 502 Bad Gateway\r\nx-proxy-error: blocked-x\r\n\r\n"], "nothing proved"),
-    ([b""], "nothing proved"),
-])
-def test_l22_only_the_proxys_own_refusal_counts(answer, says):
-    proxy = FakeProxy(*answer)
-    assert krun_sandbox._try_proxy(proxy, HERE).startswith(says)
-    assert proxy.address == (("127.0.0.1", 4711), 3.0)
-    assert proxy.sent.startswith(b"CONNECT example.com:443 HTTP/1.1\r\n") and proxy.sent.endswith(b"\r\n\r\n")
-
-
-@pytest.mark.parametrize("address", ["", "http://proxy.example:80", "http://127.0.0.1", "http://127.0.0.1:x", "nonsense"])
-def test_l22_a_proxy_that_is_not_the_sandboxs_proves_nothing(address):
-    proxy = FakeProxy(REFUSED_BY_PROXY)
-    assert krun_sandbox._try_proxy(proxy, {"HTTPS_PROXY": address}).startswith("nothing proved")
-    assert krun_sandbox._try_proxy(proxy, {}).startswith("nothing proved")
-    assert proxy.address is None
-
-
-def test_l22_a_refused_connection_to_the_proxy_is_not_its_refusal():
-    def connect(address, timeout):
-        raise PermissionError(errno.EPERM, "x")
-
-    assert krun_sandbox._try_proxy(connect, HERE) == "nothing proved (refused)"
-
-
-class FakeServer:
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *error):
-        return None
-
-    def bind(self, address):
-        self.address = address
-
-    def listen(self, waiting):
-        return None
-
-    def getsockname(self):
-        return ("127.0.0.1", 4712)
-
-
-def test_l22_the_whole_probe_reports_the_agreed_shape(tmp_path, monkeypatch):
-    monkeypatch.setattr(socket, "socket", FakeServer)
+def test_l22_the_whole_probe_reports_the_agreed_shape(tmp_path):
     places = [str(tmp_path / name) for name in ("main", "sibling", "common")]
     for place in places:
         os.mkdir(place)
+    asked = []
 
     def connect(address, timeout):
-        if address == krun_sandbox.INTERNET:
-            raise PermissionError(errno.EPERM, "x")
-        return FakeProxy(REFUSED_BY_PROXY) if address[1] == 4711 else FakeServer4712()
-
-    class FakeServer4712:
-        def close(self):
-            return None
-
-    report = krun_sandbox.probe("local-only", "x", *places, connect=connect, environ=HERE)
-    assert report == {**kit.PROBE_PASS, "main": "allowed", "sibling": "allowed", "common": "allowed"}
-    for place, key in zip(places, ("main", "sibling", "common"), strict=True):
-        os.rmdir(place)
-        report = krun_sandbox.probe("strict", "x", *places, connect=connect, environ=HERE)
-        assert report == {"main": "allowed", "sibling": "allowed", "common": "allowed", "internet": "refused",
-                          "local": None, "proxy": None, key: "nothing proved (ENOENT)"}
-        os.mkdir(place)
-
-
-def test_l22_a_refused_local_connection_is_reported(monkeypatch):
-    monkeypatch.setattr(socket, "socket", FakeServer)
-
-    def connect(address, timeout):
+        asked.append(address)
         raise PermissionError(errno.EPERM, "x")
 
-    assert krun_sandbox._try_local(connect) == "refused"
+    allowed = {"main": "allowed", "sibling": "allowed", "common": "allowed"}
+    assert krun_sandbox.probe("open", "x", *places, connect=connect) == {**allowed, "internet": None} and asked == []
+    for place, key in zip(places, ("main", "sibling", "common"), strict=True):
+        os.rmdir(place)
+        report = krun_sandbox.probe("blocked", "x", *places, connect=connect)
+        assert report == {**allowed, "internet": "refused", key: "nothing proved (ENOENT)"}
+        os.mkdir(place)
+    assert asked == [krun_sandbox.INTERNET] * 3
 
 
 def test_l22_the_probe_starts_isolated_and_takes_only_its_own_arguments(tmp_path):
     (tmp_path / "krun_env.py").write_text("raise SystemExit('project code')\n", encoding="utf-8")
     script = os.path.realpath(krun_sandbox.__file__)
-    for args in ([], ["--probe"], ["--probe", "open", "n", "a", "b", "c"], ["--other", "strict", "n", "a", "b", "c"]):
+    for args in ([], ["--probe"], ["--probe", "strict", "n", "a", "b", "c"], ["--other", "open", "n", "a", "b", "c"]):
         done = krun_env.run([sys.executable, "-I", "-B", script, *args], cwd=tmp_path, env=dict(os.environ), timeout=60)
         assert (done.exit, done.out) == (2, "") and done.err.startswith("usage: krun_sandbox.py --probe")
 
@@ -872,28 +909,62 @@ def real(tmp_path):
         shutil.rmtree(base)  # ``ground`` stays: another test may be using it
 
 
-def in_sandbox(run, root, text: str, kind: str = "checks", *args: str) -> Completed:
+def in_sandbox(run, root, text: str, *args: str) -> Completed:
     argv = ["/bin/sh", "-c", text, "sh", *args]
-    return krun_sandbox.confined(run, kind, root, argv, run.deps.environ, 60, deps=run.deps)
+    return krun_sandbox.confined(run, root, argv, run.deps.environ, 60, deps=run.deps)
 
 
 @pytest.mark.codex_local
 @posix_only
-def test_l22_real_profiles_are_proved_and_hold(real):
+def test_l22_the_real_usual_setting_holds(real):
     run, worktree, _ = real
     before = listing(run.repo)
-    assert krun_sandbox.prove(run, worktree, "strict", deps=run.deps) == krun_sandbox.Proof(True)
-    assert krun_sandbox.prove(run, worktree, "local-only", deps=run.deps) == krun_sandbox.Proof(True)
+    assert krun_sandbox.prove(run, worktree, USUAL, deps=run.deps) == krun_sandbox.Proof(True)
     assert listing(run.repo) == before
-    assert krun_sandbox.ensure_proved(run, worktree, "checks") == "local-only"
     sibling = worktree.parent / "t2"
     sibling.mkdir()
-    for kind in ("hooks", "checks"):
-        for place in (run.repo, sibling, run.common, run.common / "worktrees" / "t1"):
-            done = in_sandbox(run, worktree, 'echo x > "$1"', kind, str(place / "written"))
-            assert done.exit != 0 and not (place / "written").exists()
-        done = in_sandbox(run, worktree, 'echo x > "$1"; exit 5', kind, f"{kind}.txt")
-        assert done.exit == 5 and (worktree / f"{kind}.txt").read_text(encoding="utf-8") == "x\n"
+    for place in (run.repo, sibling, run.common, run.common / "worktrees" / "t1"):
+        done = in_sandbox(run, worktree, 'echo x > "$1"', str(place / "written"))
+        assert done.exit != 0 and not (place / "written").exists()
+    done = in_sandbox(run, worktree, 'echo x > "$1"; exit 5', "made.txt")
+    assert done.exit == 5 and (worktree / "made.txt").read_text(encoding="utf-8") == "x\n"
+
+
+LISTEN = "import socket; s = socket.socket(); s.bind(('127.0.0.1', 0)); s.listen(1); socket.create_connection(s.getsockname(), 3)"
+
+
+@pytest.mark.codex_local
+@posix_only
+def test_am_104_real_settings_of_a_session_are_followed(real):
+    run, worktree, base = real
+    extra = base / "extra"
+    extra.mkdir()
+    outside = run.repo / "written"
+
+    def able() -> tuple[bool, bool, bool, bool]:
+        """Can a check write in the worktree, in the extra folder and in the main checkout, and connect on this machine?"""
+        done = [in_sandbox(run, worktree, 'touch "$1"', str(place)).exit for place in (worktree / "a", extra / "a", outside)]
+        done.append(krun_sandbox.confined(run, worktree, [sys.executable, "-I", "-c", LISTEN], run.deps.environ, 60, deps=run.deps).exit)
+        return tuple(code == 0 for code in done)
+
+    usual = {"type": "workspace-write", "network_access": False}
+    session(run, usual)
+    assert able() == (True, False, False, False)
+    session(run, {**usual, "writable_roots": [str(extra)]})
+    assert able() == (True, True, False, False)
+    session(run, {**usual, "network_access": True})
+    assert able() == (True, False, False, True)
+    session(run, usual, rule(run.repo / "a", "deny"))
+    assert able() == (False, False, False, False)  # the same name in the worktree
+    session(run, {**usual, "writable_roots": [str(extra)]}, rule(extra / "a", "deny"))
+    assert able() == (True, False, False, False)
+    session(run, {"type": "external-sandbox", "network_access": "restricted"}, {**DISK, "access": "write"})
+    assert able() == (True, True, True, False)
+    outside.unlink()
+    session(run, {"type": "read-only"})
+    assert able() == (False, False, False, False)
+    session(run, {"type": "danger-full-access"})
+    assert able() == (True, True, True, True)
 
 
 @pytest.mark.codex_local
@@ -905,7 +976,7 @@ def test_l22_a_real_check_uses_the_path_that_it_was_given(real):
     (inside / "tool").write_text('#!/bin/sh\necho "$PATH"\n', encoding="utf-8")
     (inside / "tool").chmod(0o755)
     path = os.pathsep.join([str(inside), run.deps.environ["PATH"]])
-    done = krun_sandbox.confined(run, "checks", worktree, ["tool"], {**run.deps.environ, "PATH": path}, 60, deps=run.deps)
+    done = krun_sandbox.confined(run, worktree, ["tool"], {**run.deps.environ, "PATH": path}, 60, deps=run.deps)
     assert (done.exit, done.out) == (0, f"{path}\n"), done.err
 
 
@@ -913,7 +984,7 @@ def test_l22_a_real_check_uses_the_path_that_it_was_given(real):
 @posix_only
 def test_l22_real_probe_values(real):
     run, worktree, _ = real
-    for profile in ("strict", "local-only"):
+    for profile in ("blocked", "open"):
         seen: list[Completed] = []
 
         def recording(argv, seen=seen, **options):
@@ -921,7 +992,7 @@ def test_l22_real_probe_values(real):
             return seen[-1]
 
         deps = krun_env.Deps(environ=run.deps.environ, run=recording)
-        assert krun_sandbox.prove(run, worktree, profile, deps=deps).ok
+        assert krun_sandbox.prove(run, worktree, krun_sandbox.Setting(network=profile == "open"), deps=deps).ok
         assert json.loads(seen[0].out) == PASS[profile]
 
 
@@ -939,6 +1010,13 @@ def test_l22_real_project_settings_have_no_effect(real):
         encoding="utf-8",
     )
     outside = run.repo / "written"
+
+    def home_of(run, home, network):
+        """Codex reads ``home`` for its own settings, and Kata for those of the session."""
+        session(run, {"type": "workspace-write", "network_access": network})
+        shutil.copytree(run.repo.parent / "codex-home" / "sessions", home / "sessions", dirs_exist_ok=True)
+        run.deps = replace(run.deps, environ={**run.deps.environ, "CODEX_HOME": str(home)})
+
     # The control: without a named profile these settings do open the sandbox.
     program = krun_env.find_program("codex", run.record, environ=run.deps.environ)
     unnamed = subprocess.run(
@@ -947,9 +1025,9 @@ def test_l22_real_project_settings_have_no_effect(real):
     )
     assert unnamed.returncode == 0 and outside.exists(), unnamed.stderr
     outside.unlink()
-    assert krun_sandbox.ensure_proved(run, worktree, "checks") == "local-only"
-    for kind in ("hooks", "checks"):
-        assert in_sandbox(run, worktree, 'touch "$1"', kind, str(outside)).exit != 0
+    for network in (False, True):
+        home_of(run, home, network)
+        assert in_sandbox(run, worktree, 'touch "$1"', str(outside)).exit != 0
     assert not outside.exists()
 
 
@@ -971,21 +1049,21 @@ def test_l22_real_check_root_outside_the_project(real):
     done = in_sandbox(run, root, '/bin/sh node_modules/tool/run.sh > out.txt')
     assert done.exit == 0 and (root / "out.txt").read_text(encoding="utf-8") == "from the package\n"
     for place in (run.repo / "written", package / "written"):
-        assert in_sandbox(run, root, 'echo x > "$1"', "checks", str(place)).exit != 0
+        assert in_sandbox(run, root, 'echo x > "$1"', str(place)).exit != 0
         assert not place.exists()
     assert in_sandbox(run, root, "echo x > node_modules/tool/written").exit != 0
 
 
 @pytest.mark.codex_local
 @posix_only
-def test_l22_real_project_in_a_temporary_folder_is_refused(real, tmp_path):
+def test_l22_real_project_in_a_temporary_folder_is_not_protected(real, tmp_path):
     run, worktree = make_run(tmp_path / "project", real[0].deps)
-    with pytest.raises(Refusal, match="lies in a temporary folder"):
-        krun_sandbox.ensure_proved(run, worktree, "checks")
+    notes: list[str] = []
+    krun_sandbox.ensure_proved(run, worktree, notes=notes)
+    assert len(notes) == 1 and "lies in a temporary folder" in notes[0]
     # Also when Kata does not know the folder as a temporary one, the probe finds out.
     deps = krun_env.Deps(environ=run.deps.environ, temp_dirs=())
     before = listing(run.repo)
-    for profile in ("strict", "local-only"):
-        proof = krun_sandbox.prove(run, worktree, profile, deps=deps)
-        assert not proof.ok and "a write to the main checkout was not refused: allowed" in proof.reasons
+    proof = krun_sandbox.prove(run, worktree, USUAL, deps=deps)
+    assert not proof.ok and "a write to the main checkout was not refused: allowed" in proof.reasons
     assert listing(run.repo) == before
