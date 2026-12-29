@@ -383,3 +383,7 @@ be told apart (AM-46).
   tests with the real program go through each setting.
   A review of the first version found that it passed on only the mode, the network and the opened folders. A session with closed temporary folders or a denied folder would have given its checks more than it had itself. Codex writes the full
   rules into `permission_profile` of the same record entry, and Kata now passes them on. On Windows and Linux only the usual setting can be expected to work as written; the others were not tried.
+- **A real run with AM-104, macOS:** a unit converter for the command line, conducted by `codex exec` with build `336fe1f`, unattended, one message at the start, from `kata-initiate` to `krun close` in 14 minutes. Four tasks, two of them at the
+  same time, seven merges. All 23 checks ran with the session's own setting, `workspace-write` without network, and the sandbox was shown to hold. `krun` refused nothing. The evaluator sent the work back once (long decimals were rounded twice), the
+  final review found one more fault (a cut-off byte order mark was accepted), and both were repaired. The 128 tests also passed in a separate clone, and the examples of the brief were tried by hand. Verdict `UNVERIFIED`, because the brief asks for
+  Windows too and the run was on macOS. The sweep kept one worktree with an uncommitted test and named it.
