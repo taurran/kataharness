@@ -50,10 +50,16 @@ def test_l8_only_ownership_is_required():
 
 
 def test_l8_the_hash_is_that_of_the_file():
-    text = "---\r\nstatus: frozen (a note)\r\nownership: {T1: [a]}\r\n---\r\nodd byte: \udcff\r\n"
+    text = "---\nstatus: frozen (a note)\nownership: {T1: [a]}\n---\nodd byte: \udcff\n"
     plan = krun_plan.parse_plan(text, "PLAN.md")
     assert plan.sha256 == hashlib.sha256(text.encode("utf-8", "surrogateescape")).hexdigest()
-    assert plan.tasks == ("T1",)
+    # Git can commit a file with other line endings than it has on disk, as it does on Windows (AM-92)
+    windows = krun_plan.parse_plan(text.replace("\n", "\r\n"), "PLAN.md")
+    assert windows.sha256 == plan.sha256 and windows.tasks == plan.tasks == ("T1",)
+
+
+def test_am_92_a_byte_order_mark_hides_no_front_matter():
+    assert krun_plan.parse_plan("\ufeff---\r\nstatus: FROZEN\r\nownership: {T1: [a]}\r\n---\r\n", "PLAN.md").tasks == ("T1",)
 
 
 @pytest.mark.parametrize("status", ["DRAFT", "", "not frozen"])

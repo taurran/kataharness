@@ -183,7 +183,8 @@ def link_tree(source_root: str | Path, target_root: str | Path, skip: Iterable[s
             os.symlink(links[rel], target / rel, target_is_directory=os.path.isdir(links[rel]))
     except OSError as exc:
         unlink_tree(target, made)
-        raise LinkError(f"package links could not be made in {target} ({exc})") from exc
+        hint = ". On Windows, switch on Developer Mode: without it, only an administrator can make links" if getattr(exc, "winerror", None) == 1314 else ""
+        raise LinkError(f"package links could not be made in {target} ({exc}){hint}") from exc
     return links
 
 

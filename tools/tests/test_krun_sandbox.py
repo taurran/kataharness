@@ -13,7 +13,7 @@ import socket
 import subprocess
 import sys
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import krun_testkit as kit
@@ -369,6 +369,62 @@ def test_l22_a_project_in_a_temporary_folder_fails_and_says_why(project, runner,
 # --------------------------------------------------------------------------- #
 # Running the proof
 # --------------------------------------------------------------------------- #
+
+
+@pytest.fixture
+def windows(project, monkeypatch):
+    """The same project with the rules for Windows. Only the parts that do not start a program."""
+    run, worktree, program = project
+    monkeypatch.setattr(krun_sandbox.time, "sleep", lambda seconds: None)
+    if os.name != "nt":
+        (program.parent / "codex.exe").write_text("never started\n", encoding="utf-8")
+        (program.parent / "codex.exe").chmod(0o755)
+    environ = {**run.deps.environ, "PATHEXT": ".EXE;.exe", "TEMP": str(run.dir), "CODEX_WINDOWS_REGISTERED_CORE": "1"}
+    run.deps = replace(run.deps, os_name="nt", environ=environ)
+    return run, worktree
+
+
+def test_am_100_on_windows_the_program_of_a_check_is_looked_up_on_its_own_path(windows, runner, tmp_path):
+    run, worktree = windows
+    python = program_in(tmp_path / "Scripts", "python.exe" if os.name != "nt" else "python")
+    env = {"PATH": os.pathsep.join([str(python.parent), str(tmp_path / "bin")]), "PATHEXT": ".EXE;.exe", "TEMP": str(tmp_path)}
+    krun_sandbox.confined(run, "checks", worktree, ["python", "-m", "pytest"], env, 5, deps=run.deps)
+    argv = runner.commands[-1]
+    assert os.path.samefile(argv[argv.index("--") + 1], python) and argv[-2:] == ("-m", "pytest")
+    krun_sandbox.confined(run, "checks", worktree, ["nowhere", "x"], env, 5, deps=run.deps)
+    assert runner.commands[-1][-2:] == ("nowhere", "x")
+
+
+def test_am_99_on_windows_pytest_gets_a_temporary_folder_of_its_own(windows, runner, tmp_path):
+    """The usual one can belong to the operator alone, and the sandbox runs as another user."""
+    run, worktree = windows
+    krun_sandbox.confined(run, "checks", worktree, ["x"], {"PATH": "", "TEMP": str(tmp_path)}, 5, deps=run.deps)
+    given = runner.options[-1]["env"]["PYTEST_DEBUG_TEMPROOT"]
+    assert os.path.isdir(given) and Path(given).parent == tmp_path
+
+
+def test_am_101_on_windows_codex_is_not_told_that_it_runs_inside_the_app(windows, runner, tmp_path):
+    run, worktree = windows
+    env = {"PATH": "", "TEMP": str(tmp_path), "CODEX_WINDOWS_REGISTERED_CORE": "1"}
+    krun_sandbox.confined(run, "checks", worktree, ["x"], env, 5, deps=run.deps)
+    started = [options["env"] for argv, options in zip(runner.calls, runner.options, strict=True) if "sandbox" in argv]
+    assert len(started) == 3 and not any("CODEX_WINDOWS_REGISTERED_CORE" in one for one in started)
+
+
+def test_am_102_on_windows_a_proof_that_could_not_start_is_repeated(windows, runner):
+    run, worktree = windows
+    failed, answers = Completed((), 1, "", "access denied"), []
+    runner.reports["strict"] = failed
+    assert not krun_sandbox.prove(run, worktree, "strict", deps=run.deps).ok and len(runner.proofs) == 1 + len(krun_sandbox.PROOF_WAITS)
+    runner.during = lambda argv: answers.append(1) or runner.reports.update(strict=PASS["strict"] if len(answers) > 1 else failed)
+    assert krun_sandbox.prove(run, worktree, "strict", deps=run.deps).ok
+
+
+def test_am_102_a_sandbox_that_lets_a_connection_out_is_never_tried_again(windows, runner):
+    run, worktree = windows
+    runner.reports["strict"] = {**PASS["strict"], "internet": "allowed"}
+    proof = krun_sandbox.prove(run, worktree, "strict", deps=run.deps)
+    assert not proof.ok and len(runner.proofs) == 1 and all(f'sandbox = "{kind}"' in proof.reasons[-1] for kind in ("mxc", "elevated"))
 
 
 def test_l22_the_probe_gets_main_a_sibling_and_common(project, runner):

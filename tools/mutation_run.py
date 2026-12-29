@@ -266,6 +266,7 @@ _PINNED_ENV_KEYS: frozenset[str] = frozenset({"PYTEST_ADDOPTS", "PYTEST_DISABLE_
 
 
 _CMD_EXE_CD = re.compile(r"\bcd\s+/d\s+", re.IGNORECASE)
+_CHECK_PYTHON = re.compile(r"\$(?:KATA_CHECK_PYTHON\b|\{KATA_CHECK_PYTHON\})")
 
 
 def _portable_cmd(cmd: str, *, posix: bool | None = None) -> str:
@@ -274,11 +275,12 @@ def _portable_cmd(cmd: str, *, posix: bool | None = None) -> str:
     The ``test_cmd`` convention is ``cd /d "<dir>" && <runner> pytest ...``; ``/d`` (change drive too)
     exists only in cmd.exe. Under ``/bin/sh`` it makes ``cd`` fail, so the baseline run "fails" and
     every mutation proof reads as vacuous. On POSIX (``os.name != "nt"``, or ``posix=True``) the
-    ``/d`` flag is dropped; on Windows the command is returned unchanged.
+    ``/d`` flag is dropped. On Windows ``$KATA_CHECK_PYTHON``, which the skills write, becomes
+    ``%KATA_CHECK_PYTHON%``, and the rest stays (AM-94).
     """
     if posix is None:
         posix = os.name != "nt"
-    return _CMD_EXE_CD.sub("cd ", cmd) if posix else cmd
+    return _CMD_EXE_CD.sub("cd ", cmd) if posix else _CHECK_PYTHON.sub("%KATA_CHECK_PYTHON%", cmd)
 
 
 def _reroot_path(value: str, project_root: Path, sandbox_root: Path) -> str:

@@ -581,9 +581,17 @@ def _installed(platform: str, deps: Deps) -> dict:
 def _program_dirs(host: str, deps: Deps) -> list[str]:
     """The folders that the operator gave to the installer with ``--program-dir`` (L31). Claude Code can work without a copy of its own."""
     try:
-        return list((install_set.read_current(deps.install_root).get(host) or {}).get("programDirs") or ())
+        folders = list((install_set.read_current(deps.install_root).get(host) or {}).get("programDirs") or ())
     except install_set.SetError as error:
         raise Refusal("install-unreadable", f"{error} {_reinstall(host)}", exit=ALTERED) from error
+    if gone := [folder for folder in folders if not os.path.isdir(folder)]:  # as after an update of the Codex app (AM-95)
+        raise Refusal(
+            "program-folder-missing",
+            f"Kata was installed with --program-dir {gone[0]}, and that folder is no longer there. {_reinstall(host)}. "
+            "Give --program-dir the folder that holds the program now.",
+            tuple(gone), exit=ALTERED,
+        )
+    return folders
 
 
 def _refuse_altered(platform: str, deps: Deps) -> dict:

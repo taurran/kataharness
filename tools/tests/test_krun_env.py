@@ -624,7 +624,7 @@ def test_l31_program_path_drops_relative_and_project_entries(repo, tmp_path):
                  str(tmp_path / "link"), str(outside), f"{outside}/../main/bin", str(outside)]
     record = record_of(repo, programDirs=[str(extra), str(repo / "bin"), "rel"])
     path = krun_env.program_path(record, environ={"PATH": ":".join(inherited)})
-    assert path == f"{outside}:{extra}"
+    assert path == f"{extra}:{outside}"
     with refused("no-program-path"):
         krun_env.program_path(record_of(repo), environ={"PATH": f".:{repo}/bin"})
     with refused("no-program-path"):
@@ -643,6 +643,15 @@ def test_l31_find_program_never_returns_a_project_program(repo, tmp_path):
     real.symlink_to(fake)  # an outside folder whose program leads into the project
     with refused("program-in-project"):
         krun_env.find_program("git", record_of(repo), environ=environ)
+
+
+def test_am_91_a_folder_that_the_operator_named_comes_before_path(repo, tmp_path):
+    name = "codex.exe" if os.name == "nt" else "codex"
+    old, named = program(tmp_path / "old", name), program(tmp_path / "named", name)
+    environ = {"PATH": str(old.parent), "PATHEXT": ".EXE"}
+    assert os.path.samefile(krun_env.find_program("codex", record_of(repo), environ=environ), old)
+    record = record_of(repo, programDirs=[str(named.parent)])
+    assert os.path.samefile(krun_env.find_program("codex", record, environ=environ), named)
 
 
 @posix_only
@@ -697,12 +706,13 @@ def test_own_environment_sets_path_and_options_and_restores_everything(repo, tmp
     before = dict(environ)
     record = {"main": {"path": "/ignored", "branch": "main"}, "programDirs": [str(tmp_path)]}
     with pytest.raises(RuntimeError), krun_env.own_environment(repo, record, environ=environ):
-        assert environ["PATH"] == f"{tmp_path}/bin:{tmp_path}" and environ["HOME"] == "/h" and "GIT_DIR" not in environ
+        assert environ["PATH"] == f"{tmp_path}:{tmp_path}/bin" and environ["HOME"] == "/h" and "GIT_DIR" not in environ
         numbers = range(int(environ["GIT_CONFIG_COUNT"]))
         options = {environ[f"GIT_CONFIG_KEY_{n}"]: environ[f"GIT_CONFIG_VALUE_{n}"] for n in numbers}
         assert options == {
             "core.hooksPath": str(repo / ".git" / "kata" / "empty-hooks"), "core.quotepath": "off", "color.ui": "false",
             "log.follow": "false", "log.showSignature": "false", "status.showUntrackedFiles": "all", "core.fsmonitor": "false",
+            "core.longpaths": "true",
         }
         environ["ADDED"] = "x"
         del environ["HOME"]
@@ -873,10 +883,50 @@ def test_l22_wrap_builds_the_exact_forms():
     assert krun_env.wrap(["npx", "x"], os_name="posix") == ["npx", "x"]
     assert krun_env.wrap("a && b", os_name="posix") == ["/bin/sh", "-c", "a && b"]
     assert krun_env.wrap("a && b", ".", os_name="posix") == ["/bin/sh", "-c", "a && b"]
-    assert krun_env.wrap("a && b", os_name="nt") == ["cmd.exe", "/c", "a && b"]
+    text = krun_env.wrap('"a b" && c', os_name="nt")
+    assert text[0] == sys.executable and text[-1] == '"a b" && c'  # an argument of its own, which cmd.exe then gets unchanged
     assert krun_env.wrap(["x", "y z"], "web", os_name="posix") == ["/bin/sh", "-c", 'cd "$1" && shift && exec "$@"', "sh", "./web", "x", "y z"]
     windows = krun_env.wrap(["x", "a & b"], "web & del", os_name="nt")
     assert windows[0] == sys.executable and windows[-3:] == ["web & del", "x", "a & b"]
+
+
+def test_am_93_the_windows_wrapper_runs_text_with_quotes_in_a_shell(tmp_path):
+    (tmp_path / "web").mkdir()
+    command = f'"{sys.executable}" -c "import os; print(os.path.basename(os.getcwd()))" && exit 3'
+    done = here(krun_env.wrap(command, "web", os_name="nt"), tmp_path)
+    assert (done.exit, done.out.split()) == (3, ["web"])
+
+
+def test_am_100_the_windows_wrapper_finds_a_program_on_the_path_of_the_check(tmp_path):
+    """Windows itself would look on the path of the program that starts it."""
+    (tmp_path / "web").mkdir()
+    name = "tool.cmd" if os.name == "nt" else "tool"
+    program(tmp_path / "bin", name).write_text("@exit 4\n" if os.name == "nt" else "#!/bin/sh\nexit 4\n", encoding="utf-8")
+    env = {**krun_env.operator_environ(), "PATH": str(tmp_path / "bin")}
+    assert here(krun_env.wrap(["tool"], "web", os_name="nt"), tmp_path, env=env).exit == 4
+
+
+def test_am_93_arguments_are_written_for_the_shell_of_the_system():
+    assert krun_env.as_text(["tests/a b.py", "test_x[1]"], "nt") == '"tests/a b.py" test_x[1]'
+    assert krun_env.as_text(["tests/a b.py", "test_x[1]"], "posix") == "'tests/a b.py' 'test_x[1]'"
+
+
+def test_am_97_the_pipes_of_a_program_left_behind_are_not_closed_on_windows(monkeypatch):
+    """There a thread is reading them, and closing would wait for it without end."""
+    class Pipe:
+        closed = 0
+
+        def close(self):
+            Pipe.closed += 1
+
+    class Proc:
+        stdin, stdout, stderr = None, Pipe(), Pipe()
+
+        def communicate(self, timeout):
+            raise subprocess.TimeoutExpired("x", timeout, b"out", None)
+
+    assert krun_env._last_output(Proc(), "nt") == (b"out", b"") and Pipe.closed == 0
+    assert krun_env._last_output(Proc(), "posix") == (b"out", b"") and Pipe.closed == 2
 
 
 def test_l22_the_windows_wrapper_passes_data_and_exit_code(tmp_path):

@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import krun_env
-from fs_atomic import atomic_write_text
+from fs_atomic import atomic_write_text, patiently
 from krun_env import DEFAULT_DEPS, Deps, Problem, Refusal
 
 #: Version of the set and of its record. Skill text can ask for a newer one (L30).
@@ -232,14 +232,14 @@ def _make_environment(source: Path, staging: Path, tools_python: str | os.PathLi
 def _put_in_place(staging: Path, final: Path, token: str) -> None:
     """Rename the finished set. A damaged set of the same commit is moved away first, and back on failure."""
     if not os.path.lexists(final):
-        os.rename(staging, final)
+        patiently(os.rename, staging, final)
         return
     aside = final.with_name(f".replaced-{final.name}-{token}")
-    os.rename(final, aside)
+    patiently(os.rename, final, aside)
     try:
-        os.rename(staging, final)
+        patiently(os.rename, staging, final)
     except BaseException:
-        os.rename(aside, final)
+        patiently(os.rename, aside, final)
         raise
     shutil.rmtree(aside, ignore_errors=True)
 

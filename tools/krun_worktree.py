@@ -20,6 +20,7 @@ import json
 import os
 import re
 import stat
+import time
 from argparse import Namespace
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager, suppress
@@ -31,6 +32,7 @@ import krun_plan
 import krun_process
 import krun_record
 import package_links
+from fs_atomic import WAITS
 from kata_trail import snapshot_board
 from krun_env import OpResult, Refusal, read_in, remove_in, write_in
 from krun_git import git, match_worktree, refs, scan_nested, submodule_files, worktrees
@@ -201,6 +203,8 @@ def _make_worktree(run: Run, path: Path, commit: str, why: str, branch: str | No
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         git(run.repo, "worktree", "add", "--detach", str(path), commit)
+        if run.deps.os_name == "nt":
+            _open_cache(path)
         if any(PurePosixPath(name).name == "package.json" for name in tree):
             _link_packages(run, path)
         scan_nested(path, _submodules(tree))
@@ -212,6 +216,16 @@ def _make_worktree(run: Run, path: Path, commit: str, why: str, branch: str | No
     set_item(run, item, "created")
     if branch_item is not None:
         set_item(run, branch_item, "created")
+
+
+def _open_cache(path: Path) -> None:
+    """Make pytest's cache folder before pytest does (AM-99).
+
+    On Windows pytest makes one that belongs to its own user alone. In the sandbox that is another user, and Kata could
+    then neither look into the folder nor delete it. pytest uses a folder that is already there.
+    """
+    if not os.path.lexists(path / ".pytest_cache"):
+        write_in(path, ".pytest_cache/.gitignore", b"*\n")
 
 
 def _undo(run: Run, path: Path, item: int, branch: str | None, branch_item: int | None) -> None:
@@ -324,14 +338,18 @@ def throwaway(run: Run, name: str, commit: str) -> Iterator[Path]:
     """A new worktree of ``commit`` outside the project, on no branch, with package links. For one check.
 
     ``name`` says in the record what it is for. Refused with ``throwaway-exists`` while another one of this run is
-    recorded, in whatever state; ``sweep`` and ``resume`` remove a leftover.
+    recorded, in whatever state; ``sweep`` and ``resume`` remove a leftover. One that could only not be deleted yet is
+    deleted here first.
 
     At the end it is removed with everything in it, whatever happened in the block, so read results before. The
     block's own exception is never replaced. If something cannot be deleted, nothing is raised: the item stays
     ``removing`` with the reason, ``leftover_throwaway`` gives it, and the next call here is refused.
     Making and removing it save the record, with whatever the caller has changed in it by then.
     """
-    if left := leftover_throwaway(run):
+    if (left := leftover_throwaway(run)) and left["state"] == "removing":
+        remove_throwaway(run, left)
+        left = leftover_throwaway(run)
+    if left:
         raise Refusal("throwaway-exists", f"an earlier check left {left['name']} behind. Use sweep to remove it", (left["name"],))
     folder = krun_env.outside_folder(run.repo, run.dir.name, "checks", run.deps)
     used = [int(Path(item["name"]).name) for item in run.record["items"] if is_throwaway(run, item)]
@@ -399,15 +417,31 @@ def _reason(done: krun_env.Completed) -> str:
     return f"Git refused: {'; '.join(lines[:3]) or f'exit code {done.exit}'}"
 
 
-def _delete_all(root: Path, rel: str) -> list[str]:
-    """Delete ``root/rel`` with everything in it, following no link. Returns what could not be deleted."""
+def _delete_all(root: Path, rel: str, os_name: str = os.name) -> list[str]:
+    """Delete ``root/rel`` with everything in it, following no link. Returns what could not be deleted.
+
+    On Windows a program that looks at a file keeps it for a moment, so there it is tried again for about two seconds (AM-98).
+    """
+    left = _delete_once(root, rel, os_name)
+    for wait in WAITS if os_name == "nt" else ():
+        if not left:
+            break
+        time.sleep(wait)
+        left = _delete_once(root, rel, os_name)
+    return left
+
+
+def _delete_once(root: Path, rel: str, os_name: str) -> list[str]:
     path, left = root / rel, []
     try:
+        info = os.lstat(path)
+        if os_name == "nt" and stat.S_ISREG(info.st_mode) and not info.st_mode & stat.S_IWUSR:
+            os.chmod(path, 0o600)  # Windows deletes no read-only file, and Git's own objects are read-only
         if _is_real_folder(path):
             if os.lstat(path).st_mode & 0o700 != 0o700:  # a test may have closed one of its folders
                 os.chmod(path, 0o700)
             for name in sorted(os.listdir(path)):
-                left += _delete_all(root, f"{rel}/{name}")
+                left += _delete_once(root, f"{rel}/{name}", os_name)
         if not left:
             remove_in(root, rel)
     except (OSError, Refusal):

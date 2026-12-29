@@ -12,6 +12,7 @@ from argparse import Namespace
 from collections.abc import Callable, Mapping
 from itertools import count
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from krun_runkit import PLAN_PATH, RUN_ID, SESSION, make_run, plan_text
@@ -1714,3 +1715,10 @@ def test_no_operation_can_publish_or_rewrite_history():
     assert commands == {"ls-files", "read-tree", "update-index", "write-tree", "add", "diff-index", "diff-tree", "commit-tree", "config", "update-ref",
                         "for-each-ref", "cat-file"}
     assert source.count('"update-ref"') == 1 and "work.parent, check=False" in source
+
+
+def test_am_103_on_windows_a_file_can_be_named_with_backslashes():
+    given = ["src\\a.py", "b.py"]
+    on = lambda name: SimpleNamespace(deps=SimpleNamespace(os_name=name))  # noqa: E731
+    assert kc._slashes(on("nt"), given) == ["src/a.py", "b.py"] and kc._slashes(on("posix"), given) == given
+    assert kc._slashes(on("nt"), None) == []

@@ -358,9 +358,14 @@ def _refuse_submodules(names: Iterable[str]) -> None:
         raise Refusal("new-submodule", f"this would add or change a submodule: {', '.join(names)}", names)
 
 
+def _slashes(run: Run, files: Iterable[str] | None) -> list[str]:
+    """Windows users write ``src\\a.py`` for what Git calls ``src/a.py`` (AM-103)."""
+    return [name.replace("\\", "/") if run.deps.os_name == "nt" else name for name in files or ()]
+
+
 def _listed(run: Run, path: Path, files: Iterable[str] | None, parent: str) -> tuple[str, ...]:
     """The names given with ``--file``, each one plain path to a file, as Git writes it."""
-    names = tuple(dict.fromkeys(files or ()))
+    names = tuple(dict.fromkeys(_slashes(run, files)))
     if not names:
         raise Refusal("empty-file-list", "name every file of this commit with --file")
     for name in names:
@@ -852,7 +857,7 @@ def op_commit(run: Run, args: Namespace) -> OpResult:
     branch = run.record["integration"]["branch"]
     _refuse_branch(run, branch)
     match_worktree(run.repo, path, branch)
-    from_main = tuple(dict.fromkeys(args.from_main or ()))
+    from_main = tuple(dict.fromkeys(_slashes(run, args.from_main)))
     work = _Work(run, kind, path, branch, parent, _listed(run, path, [*(args.file or ()), *from_main], parent), _kind_files(run, kind, parent, contract))
     work.look()
     difference = krun_fingerprint.compare_main(run)

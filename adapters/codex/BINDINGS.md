@@ -46,6 +46,21 @@ installer with `--platform codex`. Do not use a checkout of Kata instead.
   write outside the project. (Seen in `exec`: `uv run` fails in the sandbox, this form works.)
 - Keep `-B` at every start of a file in `<set>`. Without it Python adds files to `<set>`, and the next `krun` call stops with exit 6.
 
+### On Windows
+
+The shell tool runs PowerShell. (From reading and tests, not yet seen in a run.)
+
+- Start `krun` with `& '<set>\venv\Scripts\python.exe' -I -S -B '<set>\tools\krun.py' status --repo '<main>' --run '<run-id>'`. The `&` is needed. Another tool of Kata starts with
+  `& '<set>\venv\Scripts\python.exe' -B '<set>\tools\<tool>.py'`.
+- Write every value in single quotes, and double a single quote inside it. PowerShell 5.1 loses a double quote inside a value, so use none there, for example in a commit message. A value of
+  several lines goes between `@'` and `'@`, each on its own line.
+- Write files with `apply_patch`, not with `Set-Content`, `Out-File` or `>`, which add a mark at the start or use another encoding.
+- When a skill calls a Python function of Kata that has no command line, write a small script outside `<set>` that adds `<set>\tools` to `sys.path`, and start it with the same Python and `-B`.
+- Declare each entry of `testRunners` with `command` as a list, for example `["python", "-m", "pytest", "-q"]`. Name files of the project with `/`.
+- `sandbox-not-proved` with a connection that was "allowed" means that Codex uses its weaker sandbox, `unelevated`. The operator chooses another one under `[windows]` in
+  Codex's `config.toml`: `sandbox = "mxc"` on a recent Windows 11, or `sandbox = "elevated"`, which needs an administrator. Do not change that file yourself.
+- Kata cannot confirm on Windows that a worker was stopped. Prefer to wait for a worker, and continue the same one instead of starting another.
+
 ## 3. Which tool does what
 
 | Kata action | On Codex | Tools it needs |

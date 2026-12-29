@@ -40,7 +40,27 @@ from __future__ import annotations
 
 import os
 import tempfile
+import time
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
+
+#: Seconds between the attempts of :func:`patiently`, about two in all.
+WAITS = (0.05, 0.1, 0.2, 0.4, 0.6, 0.7)
+
+
+def patiently(action: Callable[..., Any], *args: Any, os_name: str = os.name, **options: Any) -> Any:
+    """Call *action*, and on Windows call it again for about two seconds while it raises ``PermissionError``.
+
+    Windows refuses to rename or replace a file while another program looks at it, for example a virus scanner or a
+    reader in another session. That passes. Elsewhere such an error is final and is raised at once.
+    """
+    for wait in WAITS if os_name == "nt" else ():
+        try:
+            return action(*args, **options)
+        except PermissionError:
+            time.sleep(wait)
+    return action(*args, **options)
 
 
 def atomic_write_text(path: Path, text: str, *, encoding: str = "utf-8") -> None:
@@ -79,7 +99,7 @@ def atomic_write_text(path: Path, text: str, *, encoding: str = "utf-8") -> None
             umask = os.umask(0)
             os.umask(umask)
             os.chmod(tmp_name, 0o666 & ~umask)
-        os.replace(tmp_name, dest)
+        patiently(os.replace, tmp_name, dest)
     except BaseException:
         if fd_owned:
             try:

@@ -18,10 +18,11 @@ import os
 import socket
 import stat
 import sys
+import time
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
@@ -51,6 +52,8 @@ STRICT = "strict"
 #: Seconds for ``codex --version`` and for a whole proof. Each connection of the proof gets ``CONNECT_WAIT``.
 START_WAIT = 60.0
 CONNECT_WAIT = 3.0
+#: Seconds before a proof is started again that could not start on Windows (AM-102).
+PROOF_WAITS = (3.0, 10.0, 20.0)
 
 
 @dataclass(frozen=True)
@@ -127,13 +130,49 @@ def _own_path(run: Run, command: list[str], env: Mapping[str, str], deps: Deps) 
 
     ``codex`` can look for its sandbox helper on ``PATH``, and that helper runs outside the sandbox. A worker can
     write in a project's environment, which stands first on the ``PATH`` of a check. So ``codex`` gets Kata's own
-    ``PATH``, and a shell inside the sandbox sets the one of the check. On Windows nothing is changed.
+    ``PATH``, and a shell inside the sandbox sets the one of the check. On Windows ``PATH`` stays as it is.
     """
+    if deps.os_name == "nt":
+        return _for_windows(command, env)
     wanted = env.get("PATH")
     own = program_path(run.record, environ=deps.environ)
-    if wanted in (None, own) or os.name == "nt":
+    if wanted in (None, own):
         return command, env
     return ["/bin/sh", "-c", 'PATH=$1; export PATH; shift; exec "$@"', "sh", wanted, *command], {**env, "PATH": own}
+
+
+def _for_windows(command: list[str], env: Mapping[str, str]) -> tuple[list[str], dict[str, str]]:
+    """The command and environment of a confined call on Windows, where the sandbox can run as another user.
+
+    That user's ``PATH`` would decide which program a plain name means, so the name is looked up here (AM-100). pytest
+    makes its temporary folders for its own user alone, so it gets a place that the operator's own pytest never uses (AM-99).
+    """
+    env = _outside_the_app(env, "nt")
+    if temporary := env.get("TEMP"):
+        place = os.path.join(temporary, "kata-checks")
+        with suppress(OSError):  # then pytest says what is wrong
+            os.makedirs(place, exist_ok=True)
+        env.setdefault("PYTEST_DEBUG_TEMPROOT", place)
+    name = command[0]
+    if not set(name) & set('/\\:'):
+        endings = [""] if PureWindowsPath(name).suffix else env.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";")
+        places = (os.path.join(folder, name + end) for folder in env.get("PATH", "").split(os.pathsep) if folder for end in endings)
+        name = next((place for place in places if os.path.isfile(place)), name)
+    return [name, *command[1:]], env
+
+
+def _outside_the_app(env: Mapping[str, str], os_name: str) -> dict[str, str]:
+    """Without the mark of the Codex app for Windows (AM-101).
+
+    With it ``codex`` starts its sandbox helper from the app's own folder, where Windows can refuse that. Without it
+    ``codex`` uses its copy. It says nothing about the profile, and the proof still decides.
+    """
+    return {name: value for name, value in env.items() if os_name != "nt" or name.upper() != "CODEX_WINDOWS_REGISTERED_CORE"}
+
+
+def _codex_env(run: Run, deps: Deps) -> dict[str, str]:
+    """The environment of a ``codex`` that runs nothing of the project."""
+    return {**_outside_the_app(operator_environ(deps.environ), deps.os_name), "PATH": program_path(run.record, environ=deps.environ)}
 
 
 # --------------------------------------------------------------------------- #
@@ -238,8 +277,7 @@ def _codex(run: Run, deps: Deps) -> str:
 
 
 def _version(run: Run, program: str, deps: Deps) -> str:
-    env = {**operator_environ(deps.environ), "PATH": program_path(run.record, environ=deps.environ)}
-    done = deps.run([program, "--version"], cwd=run.common, env=env, timeout=START_WAIT)
+    done = deps.run([program, "--version"], cwd=run.common, env=_codex_env(run, deps), timeout=START_WAIT)
     version = done.out.strip().removeprefix("codex-cli ")
     if done.exit != 0 or not version:
         raise Refusal("codex-unusable", f"{program} does not tell its version", (program,))
@@ -302,6 +340,12 @@ _TESTS = {
 }
 
 
+_STRONGER = (
+    'on Windows the "unelevated" sandbox of Codex does not block connections: set sandbox = "mxc" (a recent Windows 11) or '
+    'sandbox = "elevated" (needs an administrator) under [windows] in Codex\'s config.toml'
+)
+
+
 def prove(run: Run, root: str | os.PathLike[str], profile: str, *, deps: Deps = DEFAULT_DEPS) -> Proof:
     """Run the fixed probe once in ``profile`` and judge what it reports.
 
@@ -327,11 +371,13 @@ def prove(run: Run, root: str | os.PathLike[str], profile: str, *, deps: Deps = 
             write_in(folder.parent, f"{name}/made-by-kata", b"")
         except OSError as error:
             return Proof(False, (f"no folder could be made beside {folder}: {error.strerror}",))
-        done = deps.run(
-            sandbox_command(program, folder, profile, probe, deps.token),
-            cwd=folder, env={**operator_environ(deps.environ), "PATH": program_path(run.record, environ=deps.environ)},
-            timeout=START_WAIT,
-        )
+        for wait in (*(PROOF_WAITS if deps.os_name == "nt" else ()), None):
+            done = deps.run(
+                sandbox_command(program, folder, profile, probe, deps.token), cwd=folder, env=_codex_env(run, deps), timeout=START_WAIT
+            )
+            if wait is None or done.timed_out or done.exit == 0:
+                break
+            time.sleep(wait)  # Codex can still be giving its sandbox user access to the folders
     finally:
         # The probe removes what it could write, unless it was stopped in between.
         for place, rel in (
@@ -340,7 +386,10 @@ def prove(run: Run, root: str | os.PathLike[str], profile: str, *, deps: Deps = 
         ):
             with suppress(FileNotFoundError):
                 remove_in(place, rel)
-    return read_probe(profile, done)
+    proof = read_probe(profile, done)
+    if deps.os_name == "nt" and any(reason.startswith(_TESTS["internet"]) and reason.endswith(": allowed") for reason in proof.reasons):
+        proof = Proof(False, (*proof.reasons, _STRONGER))
+    return proof
 
 
 def read_probe(profile: str, done: Completed) -> Proof:

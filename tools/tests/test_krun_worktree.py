@@ -11,6 +11,7 @@ import subprocess
 import sys
 from argparse import Namespace
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
 
@@ -1606,6 +1607,48 @@ def test_l19_a_second_throwaway_worktree_is_refused_while_one_is_recorded(tmp_pa
     use_throwaway(kit, again)
 
 
+def test_am_98_what_could_not_be_deleted_yet_does_not_stop_the_next_check(tmp_path, monkeypatch):
+    kit, real = Kit(tmp_path), kw._delete_all
+    monkeypatch.setattr(kw, "_delete_all", lambda root, rel: [f"{rel}/busy.dll"])
+    use_throwaway(kit)
+    assert kit.do(kw.leftover_throwaway)["state"] == "removing"
+    with refused("throwaway-exists"):
+        use_throwaway(kit)
+    monkeypatch.setattr(kw, "_delete_all", real)
+    use_throwaway(kit)
+    assert kit.do(kw.leftover_throwaway) is None
+
+
+def test_am_98_on_windows_a_deletion_is_tried_again_and_a_read_only_file_goes(tmp_path, monkeypatch):
+    write(tmp_path / "top" / "sub" / "a.txt", "a")
+    (tmp_path / "top" / "sub" / "a.txt").chmod(0o400)
+    real, seen = kw.remove_in, []
+
+    def busy(root, rel):
+        if rel == "top/sub/a.txt":
+            seen.append(os.lstat(tmp_path / rel).st_mode & 0o200)
+            if len(seen) < 3:
+                raise PermissionError(13, "in use")
+        real(root, rel)
+    monkeypatch.setattr(kw, "remove_in", busy)
+    monkeypatch.setattr(kw.time, "sleep", lambda seconds: None)
+    assert kw._delete_all(tmp_path, "top", "posix") == ["top/sub/a.txt"] and len(seen) == 1
+    assert kw._delete_all(tmp_path, "top", "nt") == [] and seen[-1] and not (tmp_path / "top").exists()
+
+
+def test_am_99_on_windows_a_new_worktree_has_a_cache_folder_that_git_ignores(tmp_path):
+    kit = Kit(tmp_path, integration=False)
+
+    def on(name: str) -> Callable:
+        def act(run: Run) -> bool:
+            run.deps = replace(run.deps, os_name=name)  # not before the lock, which is another one on Windows
+            with kw.throwaway(run, "integration", kit.plan_commit) as path:
+                assert plain_git(path, "status", "--porcelain", "--untracked-files=all") == ""
+                return (path / ".pytest_cache" / ".gitignore").exists()
+        return act
+    assert kit.do(on("nt")) and not kit.do(on("posix")) and kit.do(kw.leftover_throwaway) is None
+
+
 @pytest.mark.parametrize(("point", "times", "state"), [
     ("item-planned", 1, "planned"), ("item-created", 1, "created"), ("remove-started", 1, "removing"),
 ])
@@ -1618,8 +1661,9 @@ def test_c_m3_a_leftover_throwaway_worktree_is_removed_from_every_state(tmp_path
     left = kit.do(kw.leftover_throwaway)
     path = Path(left["name"])
     assert left["state"] == state and path.exists() is (state != "planned")
-    with refused("throwaway-exists", str(path)):
-        use_throwaway(kit)
+    if state != "removing":  # its removal had begun, so the next check would only end it (AM-98)
+        with refused("throwaway-exists", str(path)):
+            use_throwaway(kit)
     assert kit.remove(path).removed and not path.exists() and str(path) not in kit.listed()  # through remove
     assert kit.path().exists()  # the task beside it is not touched
     assert kit.do(lambda run: kw.remove_throwaway(run, left)).removed is True

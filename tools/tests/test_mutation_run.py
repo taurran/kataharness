@@ -577,6 +577,16 @@ def test_portable_cmd_unchanged_on_windows_and_without_flag() -> None:
     assert mutation_run._portable_cmd("uv run pytest tests/ -q", posix=True) == "uv run pytest tests/ -q"
 
 
+def test_am_94_the_python_of_the_check_is_found_by_cmd_exe_too() -> None:
+    """The skill for workers writes ``"$KATA_CHECK_PYTHON"``, which cmd.exe would take literally."""
+    import mutation_run
+
+    for name in ("$KATA_CHECK_PYTHON", "${KATA_CHECK_PYTHON}", "%KATA_CHECK_PYTHON%"):
+        cmd = f'"{name}" -m pytest -q tests/test_a.py'
+        assert mutation_run._portable_cmd(cmd, posix=False) == '"%KATA_CHECK_PYTHON%" -m pytest -q tests/test_a.py'
+        assert name != "$KATA_CHECK_PYTHON" or mutation_run._portable_cmd(cmd, posix=True) == cmd
+
+
 # ---------------------------------------------------------------------------
 # Recorded copy folder, package links and the import path (codex-host-parity L23, L28)
 # ---------------------------------------------------------------------------

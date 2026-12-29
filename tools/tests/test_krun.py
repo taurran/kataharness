@@ -796,6 +796,17 @@ def test_am_41_begin_stores_the_base_python_and_the_program_folders(tmp_path, ca
     assert kit.record["programDirs"] == [str(tmp_path / "programs")] and kit.record["basePythons"] == {".": os.path.realpath(sys.executable)}
 
 
+def test_am_95_begin_refuses_a_program_folder_that_is_gone(tmp_path, capsys):
+    """An update of the Codex app moves it. Another codex on PATH would then be used without a word."""
+    folder = tmp_path / "programs"
+    folder.mkdir()
+    own = install(tmp_path / "installed", program_dirs=[str(folder)])
+    kit = Fresh(tmp_path, own, capsys)
+    folder.rmdir()
+    answer = kit.begin()
+    assert answer.exit == krun.ALTERED and answer.json["refusal"]["code"] == "program-folder-missing" and "--program-dir" in answer.json["refusal"]["message"]
+
+
 def refused_begin(kit: Fresh, code: str, exit: int = 2, **changes) -> Answer:
     """``begin`` stops, and nothing at all is different afterwards."""
     before = kit.state()

@@ -275,7 +275,7 @@ runner in `verify`. For example:
 {
   "testRunners": [
     {"id": "web", "kind": "vitest", "command": ["npx", "vitest", "run"], "cwd": "web"},
-    {"id": "tools", "kind": "pytest", "command": "uv run pytest -q", "cwd": "tools"}
+    {"id": "tools", "kind": "pytest", "command": ["uv", "run", "pytest", "-q"], "cwd": "tools"}
   ],
   "rebuildable": [".turbo"]
 }

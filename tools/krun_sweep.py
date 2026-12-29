@@ -29,6 +29,7 @@ import krun_process
 import krun_pushblock
 import krun_record
 import krun_worktree as kw
+from fs_atomic import patiently
 from krun_env import OpResult, Refusal, read_in, remove_in
 from krun_git import git, refs, scan_nested, worktrees
 from krun_record import Run, set_item
@@ -576,7 +577,7 @@ def _append(run: Run, entry: dict) -> None:
     except FileNotFoundError:
         entries = []
     except ValueError:
-        os.replace(run.dir / "sweep.json", run.dir / f"sweep-damaged-{run.deps.token(4)}.json")
+        patiently(os.replace, run.dir / "sweep.json", run.dir / f"sweep-damaged-{run.deps.token(4)}.json")
         entries = []
     krun_record._write_json(run.dir / "sweep.json", [*entries, entry])
 

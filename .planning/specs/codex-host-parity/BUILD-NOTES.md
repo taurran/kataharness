@@ -372,3 +372,9 @@ be told apart (AM-46).
   **But the window was blank.** The first look at it showed that Tk had lost its only drawing. The self-test that the plan had asked for reads the text of the canvas, not the screen, so it could not notice. `UNVERIFIED` was the
   right verdict. The conductor fixed it by hand, outside the run. Lesson for planning and evaluation, not built: a criterion about what a person sees needs a picture or a person, not a program's report about itself.
 - One thing to know from it: after the closeout Codex switched the main checkout to the integration branch. Its instructions asked only to leave the work there. `krun` had no part in it.
+- **Before the first real run on Windows:** five reviewers read one stage each of the way from the installer to the closeout, against the source of Codex, pytest and Python. None of them had Windows. They found what CI could not show: the
+  test repositories there switch `core.autocrlf` off, and the tests that run `codex` are skipped. Fixed: AM-91 to AM-103, tests first. The worst ones: a plan with Windows line ends could never be frozen, text commands lost their quotes, and an older
+  `codex` on `PATH` won over the one that the operator had named.
+- **Known limits on Windows, not fixed:** the proof cannot hold with the `unelevated` sandbox of Codex. With `mxc`, tried by hand on Windows 11 build 26200.10253 and Codex 0.180.0-alpha.5.1, a connection and a write outside the folder were refused. With `elevated`
+  checks run in the strict profile, so a test that needs a connection on this machine fails. Links to Node packages need Developer Mode. A pytest
+  below a subfolder makes its own `.pytest_cache`, which Kata may be unable to delete. After a void evaluation a document can come back with other line ends and be refused as `not-restored`. A scanner that is missing is reported as failed.

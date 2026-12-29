@@ -399,7 +399,7 @@ def _with_args(runner: dict, args: Sequence[str], root: Path) -> dict:
         args = [_full(root, arg) or arg for arg in args]
     command = runner["command"]
     if isinstance(command, str):
-        command = " ".join([command, shlex.join(args)]) if args else command
+        command = " ".join([command, krun_env.as_text(args)]) if args else command
     else:
         command = [*command, *args]
     return {**runner, "command": command, "args": list(args)}

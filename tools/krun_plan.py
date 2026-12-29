@@ -25,7 +25,7 @@ class Plan:
     """The front matter of one frozen plan.
 
     Every mapping has an entry for every task, empty when the plan says nothing. ``tasks`` is in plan
-    order. ``sha256`` is the hash of the whole file.
+    order. ``sha256`` is the hash of the whole file, with line endings as Git stores them (AM-92).
 
     - ``ownership``: task to paths with forward slashes. An entry is a file, or a folder with everything in it.
     - ``depends_on``: task to tasks. ``builds_against``: task to ``"<contract>@<hash>"``.
@@ -132,7 +132,7 @@ def parse_plan(text: str, path: str, commit: str | None = None, *, codex_builds:
     return Plan(
         path=path,
         commit=commit,
-        sha256=hashlib.sha256(text.encode("utf-8", "surrogateescape")).hexdigest(),
+        sha256=hashlib.sha256(text.replace("\r\n", "\n").encode("utf-8", "surrogateescape")).hexdigest(),
         tasks=tasks,
         ownership=ownership,
         depends_on=depends_on,
@@ -168,7 +168,7 @@ class _Loader(yaml.SafeLoader):
 
 
 def _front_matter(text: str) -> dict:
-    found = _FRONT_MATTER.match(text.replace("\r\n", "\n"))
+    found = _FRONT_MATTER.match(text.removeprefix("\ufeff").replace("\r\n", "\n"))
     if found is None:
         raise _bad("it has no front matter")
     try:

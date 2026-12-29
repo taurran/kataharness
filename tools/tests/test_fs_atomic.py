@@ -498,3 +498,39 @@ def test_gate_critical_writer_leaves_prior_artifact_intact_on_failure(
     assert not [p for p in tmp_path.iterdir() if p.name.endswith(".kata-tmp")], (
         "orphan tmp must be cleaned up on failure"
     )
+
+
+class TestPatiently:
+    """AM-96: on Windows a program that looks at a file can make a rename or a deletion fail for a moment."""
+
+    @staticmethod
+    def busy(times):
+        calls = []
+
+        def action(value):
+            calls.append(value)
+            if len(calls) <= times:
+                raise PermissionError(13, "in use")
+            return "done"
+        return action, calls
+
+    def test_a_short_refusal_is_waited_for_on_windows(self, monkeypatch):
+        import fs_atomic
+        monkeypatch.setattr(fs_atomic.time, "sleep", lambda seconds: None)
+        action, calls = self.busy(3)
+        assert fs_atomic.patiently(action, 1, os_name="nt") == "done" and len(calls) == 4
+
+    def test_a_lasting_refusal_is_raised(self, monkeypatch):
+        import fs_atomic
+        monkeypatch.setattr(fs_atomic.time, "sleep", lambda seconds: None)
+        action, calls = self.busy(1000)
+        with pytest.raises(PermissionError):
+            fs_atomic.patiently(action, 1, os_name="nt")
+        assert len(calls) == 1 + len(fs_atomic.WAITS)
+
+    def test_elsewhere_nothing_is_repeated(self):
+        import fs_atomic
+        action, calls = self.busy(1)
+        with pytest.raises(PermissionError):
+            fs_atomic.patiently(action, 1, os_name="posix")
+        assert len(calls) == 1

@@ -15,6 +15,7 @@ import hashlib
 import os
 import re
 import secrets
+import shlex
 import signal
 import stat
 import subprocess
@@ -26,6 +27,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
+
+from fs_atomic import patiently
 
 # --------------------------------------------------------------------------- #
 # Results and refusals
@@ -203,16 +206,19 @@ def _wait(proc: subprocess.Popen, data: bytes | None, timeout: float) -> tuple[b
         late = ended is None and now >= deadline
         if late or (ended is not None and now - ended >= STOP_WAIT):
             stop_group(proc, os.name)
-            return *_last_output(proc), late
+            return *_last_output(proc, os.name), late
 
 
-def _last_output(proc: subprocess.Popen) -> tuple[bytes, bytes]:
-    """What a stopped process had written. A program that left the group may still hold the pipes."""
+def _last_output(proc: subprocess.Popen, os_name: str) -> tuple[bytes, bytes]:
+    """What a stopped process had written. A program that left the group may still hold the pipes.
+
+    On Windows a thread reads each pipe, and closing one waits for that read without end. There they stay open (AM-97).
+    """
     try:
         return proc.communicate(timeout=STOP_WAIT)
     except subprocess.TimeoutExpired as late:
         for pipe in (proc.stdin, proc.stdout, proc.stderr):
-            if pipe is not None:
+            if pipe is not None and os_name != "nt":
                 pipe.close()
         return late.output or b"", late.stderr or b""
 
@@ -476,7 +482,7 @@ def write_in(root: str | os.PathLike[str], rel: str | os.PathLike[str], data: by
                     os.fchmod(file.fileno(), stat.S_IMODE(info.st_mode) & 0o777)
             if not new:
                 ends = {"src_dir_fd": at["dir_fd"], "dst_dir_fd": at["dir_fd"]} if at else {}
-                os.replace(made, place, **ends)
+                patiently(os.replace, made, place, **ends)
         except BaseException:
             os.unlink(made, **at)
             raise
@@ -642,12 +648,12 @@ def outside_folder(repo: str | os.PathLike[str], run_id: str, kind: str, deps: D
 def program_path(record: Mapping, *, environ: Mapping[str, str] | None = None) -> str:
     """The search path for everything Kata starts itself.
 
-    The inherited ``PATH`` and the recorded ``programDirs``, without relative entries and without any
-    entry that leads into the project.
+    The recorded ``programDirs``, then the inherited ``PATH``, without relative entries and without any
+    entry that leads into the project. The operator named the first ones, so they win (AM-91).
     """
     inherited = (os.environ if environ is None else environ).get("PATH", "")
     folders = project_folders(record["main"]["path"], record)
-    entries = [*inherited.split(os.pathsep), *(record.get("programDirs") or ())]
+    entries = [*(record.get("programDirs") or ()), *inherited.split(os.pathsep)]
     kept = [entry for entry in dict.fromkeys(entries) if os.path.isabs(entry) and not lies_in(entry, folders)]
     if not kept:  # an empty PATH would mean the current folder
         raise Refusal("no-program-path", "PATH has no usable folder outside the project")
@@ -697,6 +703,7 @@ def safe_git_options(common: Path) -> tuple[tuple[str, str], ...]:
         ("log.showSignature", "false"),
         ("status.showUntrackedFiles", "all"),
         ("core.fsmonitor", "false"),
+        ("core.longpaths", "true"),  # only Windows looks at it
     )
 
 
@@ -874,7 +881,18 @@ def source_folders(root: str | os.PathLike[str]) -> list[str]:
 # --------------------------------------------------------------------------- #
 
 _IN_FOLDER = 'cd "$1" && shift && exec "$@"'
-_IN_FOLDER_WINDOWS = "import subprocess, sys; sys.exit(subprocess.call(sys.argv[2:], cwd=sys.argv[1]))"
+#: cmd.exe does not understand the quotes of an argument list, so the text goes to Python as one argument (AM-93).
+_TEXT_WINDOWS = "import subprocess, sys; sys.exit(subprocess.call(sys.argv[1], shell=True))"
+#: Without ``which``, Windows would look beside Kata's own Python first (AM-100).
+_IN_FOLDER_WINDOWS = (
+    "import shutil, subprocess, sys; folder, *argv = sys.argv[1:]; "
+    "sys.exit(subprocess.call([shutil.which(argv[0]) or argv[0], *argv[1:]], cwd=folder))"
+)
+
+
+def as_text(args: Iterable[str], os_name: str = os.name) -> str:
+    """Arguments as they are written in a command text for the system's shell. ``cmd.exe`` knows no single quotes (AM-93)."""
+    return subprocess.list2cmdline(args) if os_name == "nt" else shlex.join(args)
 
 
 def wrap(command: str | Iterable[str], cwd: str | None = None, os_name: str = os.name) -> list[str]:
@@ -885,7 +903,7 @@ def wrap(command: str | Iterable[str], cwd: str | None = None, os_name: str = os
     """
     windows = os_name == "nt"
     if isinstance(command, str):
-        argv = ["cmd.exe", "/c", command] if windows else ["/bin/sh", "-c", command]
+        argv = [sys.executable, "-I", "-c", _TEXT_WINDOWS, command] if windows else ["/bin/sh", "-c", command]
     else:
         argv = [os.fspath(part) for part in command]
     if cwd is None or os.fspath(cwd) in ("", "."):

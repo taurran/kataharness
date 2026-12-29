@@ -64,6 +64,8 @@ board that it could show.
 - **The Git guard hook of Claude Code** does not resolve shell variables in a path, so it misses a commit to `main` that is written that way.
 - **Older than this run:** Codex workers that Claude Code starts get the unfiltered `PATH` (`tools/kata_dispatch.py`). If the operator's shell has a project folder on it, a program there could be started outside the
   sandbox. Found by reading, not reproduced; `master` does the same. Left for later.
+- **To be assessed with the operator:** a project's own tests and Git hooks run without internet access (D38, D39, L22), and where Codex cannot block connections, Kata refuses to run them. When this came up on Windows on 2026-12-28, the
+  operator had not expected it and doubted that it is right. It stays as designed until that is settled.
 - **In the app** the operator has to choose "Approve for me" in the chat before an unattended run.
 - More limits are in `docs/platforms/codex-cli.md` and `BUILD-NOTES.md`.
 
@@ -75,7 +77,7 @@ board that it could show.
   only show that a function is used, not that a rule is guarded.
 - Base `b09dd90`, still the public `master`. About 200 files.
 - Trials: table and notes in `adapters/codex/README.md`; differences from the plan in `BUILD-NOTES.md`, last section. The projects are on the operator's computer, not in the repository.
-- Decisions: `GRILL-LEDGER.md` (D1 to D40, EV-1). Changes to the frozen design: `DESIGN.md`, section 13 (AM-1 to AM-90; AM-90 came after the evaluation, from the first run of CI on Windows).
+- Decisions: `GRILL-LEDGER.md` (D1 to D40, EV-1). Changes to the frozen design: `DESIGN.md`, section 13 (AM-1 to AM-103; those from AM-90 on came after the evaluation, from the first run of CI on Windows and from preparing a run there).
 - Lessons for later: `LESSONS-HANDOFF.md`.
 
 ## Undo

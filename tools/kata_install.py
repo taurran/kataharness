@@ -1911,7 +1911,7 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         metavar="DIR",
         help=(
-            "a folder in which krun also looks for programs such as git; may be given several times. "
+            "a folder in which krun looks for programs such as codex and git, before PATH; may be given several times. "
             "Recorded with the installed copy and kept until given again. A temporary folder is refused"
         ),
     )

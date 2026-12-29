@@ -57,7 +57,7 @@ def tree(repo: Path) -> Path:
 
 FIXED = [
     "core.quotepath=off", "color.ui=false", "log.follow=false", "log.showSignature=false",
-    "status.showUntrackedFiles=all", "core.fsmonitor=false",
+    "status.showUntrackedFiles=all", "core.fsmonitor=false", "core.longpaths=true",
 ]
 
 
