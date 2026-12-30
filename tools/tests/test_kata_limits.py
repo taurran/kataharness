@@ -111,7 +111,7 @@ def test_a_long_run_goes_on_and_a_test_that_hangs_is_named_and_stopped(tmp_path)
         "def test_hangs():\n"
         "    time.sleep(60)\n", encoding="utf-8")
     env = {name: value for name, value in os.environ.items() if name != "KATA_TEST_LIMITED"}
-    env.update(TMPDIR=str(tmp_path), TEMP=str(tmp_path), TMP=str(tmp_path), PYTHONPATH=HERE)
+    env.update(TMPDIR=str(tmp_path), TEMP=str(tmp_path), TMP=str(tmp_path), PYTHONPATH=os.pathsep.join((str(HERE), str(Path(HERE).parent))))
     done = subprocess.run([sys.executable, "-B", "-m", "pytest", "-v", "-p", "no:cacheprovider", "--rootdir", str(tmp_path), str(tmp_path)],
                           env=env, cwd=tmp_path, capture_output=True, text=True, timeout=50)
     assert done.stdout.count("PASSED") == 5, done.stdout + done.stderr

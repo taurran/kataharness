@@ -88,12 +88,11 @@ class Setting:
     def whole_disk(self) -> bool:
         return (":root", "write") in self.files
 
-    @property
-    def opens_temporary(self) -> bool:
+    def opens_temporary(self, os_name: str) -> bool:
         """Whether a program may write in a temporary folder. Codex's workspace profile opens them unless a rule says otherwise."""
         rules = dict(self.files)
         usual = "write" if self.mode == WRITE else "read"
-        return self.mode != FULL_ACCESS and "write" in (rules.get(":slash_tmp", usual), rules.get(":tmpdir", usual))
+        return self.mode != FULL_ACCESS and "write" in [rules.get(name, usual) for name in _temporary(os_name)]
 
 
 @dataclass(frozen=True)
@@ -166,8 +165,7 @@ def _rights(run: Run, rules: tuple[Rule, ...], network: bool, gaps: list[str], d
         """Of two rules for one place the stricter counts, because two names can mean the same place."""
         files[where] = min(right, files.get(where, right), key=("deny", "read", "write").index)
 
-    # Codex opens these in its workspace profile, and not in its read-only one. Windows has only the second.
-    for name in (":tmpdir",) if deps.os_name == "nt" else (":slash_tmp", ":tmpdir"):
+    for name in _temporary(deps.os_name):
         access = special.get(name) or ("write" if ":root" in files else "read")
         if access != ("write" if mode == WRITE else "read"):
             add(name, access)
@@ -227,6 +225,11 @@ def _access(rules: Iterable[Rule], place: str | os.PathLike[str], main: Path) ->
         if level > depth:
             found, depth = access, level
     return found
+
+
+def _temporary(os_name: str) -> tuple[str, ...]:
+    """The temporary folders that Codex opens in its workspace profile, and not in its read-only one. Windows has no "/tmp"."""
+    return (":tmpdir",) if os_name == "nt" else (":slash_tmp", ":tmpdir")
 
 
 def _same(one: str, other: str) -> bool:
@@ -412,7 +415,7 @@ def _ready(run: Run, root: str | os.PathLike[str], deps: Deps, notes: list[str] 
     folder = _checked_root(run, root)
     program, setting = _codex(run, deps), session_setting(run, deps)
     digest, complete = codex_files_digest(folder)
-    exposed = _in_temporary(run, folder, deps) if setting.opens_temporary else ""
+    exposed = _in_temporary(run, folder, deps) if setting.opens_temporary(deps.os_name) else ""
     now = {"profile": setting.name, "files": [list(rule) for rule in setting.files], "gaps": list(setting.gaps), "temporary": bool(exposed),
            "codexVersion": _version(run, program, deps), "codexFilesDigest": digest, "windowsSandbox": _windows_sandbox(deps)}
     known = run.record.get("sandbox") or {}

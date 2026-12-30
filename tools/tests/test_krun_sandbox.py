@@ -45,6 +45,7 @@ def special(kind: str, access: str = "write", **more: str) -> dict:
 
 
 TEMPORARY = (special("slash_tmp"), special("tmpdir"))
+TEMPORARY_NAMES = krun_sandbox._temporary(os.name)
 
 
 def profile(*entries: object, network: str = "restricted", **more: object) -> dict:
@@ -222,7 +223,7 @@ def test_am_104_what_the_session_forbids_is_forbidden_to_a_check(project, runner
         rule(run.repo / "docs", "read"), rule(run.repo, "write"), {**rule(run.repo / ".git", "read"), "missing_path_behavior": "skip"}))
     confined(run, worktree)
     assert passed_on(runner) == (":workspace", False, {
-        ":slash_tmp": "read", ":tmpdir": "read", str(tmp_path / "private"): "deny",
+        **dict.fromkeys(TEMPORARY_NAMES, "read"), str(tmp_path / "private"): "deny",
         str(run.repo / "secret"): "deny", str(worktree / "secret"): "deny",
         str(run.repo / "**" / "*.key"): "deny", str(worktree / "**" / "*.key"): "deny",
         str(run.repo / "docs"): "read", str(worktree / "docs"): "read",
@@ -233,7 +234,7 @@ def test_am_104_the_old_form_closes_temporary_folders_too(project, runner):
     run, worktree, _ = project
     session(run, {"type": "workspace-write", "exclude_slash_tmp": True, "exclude_tmpdir_env_var": True})
     confined(run, worktree)
-    assert passed_on(runner) == (":workspace", False, {":slash_tmp": "read", ":tmpdir": "read"})
+    assert passed_on(runner) == (":workspace", False, dict.fromkeys(TEMPORARY_NAMES, "read"))
 
 
 @pytest.mark.parametrize("disk", [profile({**DISK, "access": "write"}), {"type": "managed", "file_system": {"type": "unrestricted"}, "network": "restricted"}])
@@ -282,7 +283,7 @@ def test_am_105_a_session_that_may_write_in_a_part_of_the_project_gives_no_more_
     notes: list[str] = []
     confined(run, worktree, notes=notes)
     assert passed_on(runner) == (":read-only", False, {
-        ":slash_tmp": "write", ":tmpdir": "write", str(worktree / "src"): "write", str(worktree / "web"): "write",
+        **dict.fromkeys(TEMPORARY_NAMES, "write"), str(worktree / "src"): "write", str(worktree / "web"): "write",
         str(run.repo / "web" / "fixed"): "read", str(worktree / "web" / "fixed"): "read",
     })
     assert len(notes) == 1 and "only in a part of the project" in notes[0]
@@ -474,6 +475,11 @@ def test_am_105_closed_temporary_folders_are_tried_and_protect_a_project_in_them
     krun_sandbox.ensure_proved(run, worktree, notes=notes)
     (probe,) = [argv for argv in runner.calls if "--probe" in argv]
     assert notes == [] and f"w{os.path.realpath('/tmp')}" in probe
+
+
+@pytest.mark.parametrize(("os_name", "opens"), [("nt", False), ("posix", True)])
+def test_am_105_windows_has_one_temporary_folder(os_name, opens):
+    assert krun_sandbox.Setting("workspace-write", False, ((":tmpdir", "read"),), (), ()).opens_temporary(os_name) is opens
 
 
 NAMES = ("", "a", "a/b", "a/b/c", "a [x]", "a [x]/b", "d")
