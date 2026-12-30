@@ -713,6 +713,19 @@ def _judge_freeze(run: Run, parent: str, tree: str, changed: list[str], trailers
     return _Follows(freeze=tree)  # ``_record_kind`` looks at the plan in it
 
 
+def _line_only_in_main(run: Run, commit: str) -> tuple[str, ...]:
+    """What to say when the line that ``begin --add-ignore-line`` added is missing in the run's branch (AM-108)."""
+    try:
+        there = read_in(run.repo, ".gitignore").decode("utf-8", "surrogateescape").splitlines()
+    except (Refusal, OSError):
+        return ()
+    here = (_blob(run, commit, ".gitignore") or b"").decode("utf-8", "surrogateescape").splitlines()
+    if not set(_KATA_LINES) & set(there) or set(_KATA_LINES) & set(here):
+        return ()
+    return ("The line for .kata is only in the .gitignore of the main checkout, not in this branch. Make one more freeze commit with "
+            "--from-main .gitignore (on Claude Code: commit that file, then record-commit).",)
+
+
 def _judge_contract(run: Run, parent: str, tree: str, changed: list[str], trailers: Mapping, message: str) -> _Follows:
     contract, pin = _superseded(trailers)
     known, builds = run.record["plan"], run.record["codexBuilds"]
@@ -893,6 +906,7 @@ def op_commit(run: Run, args: Namespace) -> OpResult:
     _record_kind(run, commit, follows[0])
     run.save()
     ran, notes = _told(hooks)
+    notes = [*notes, *(_line_only_in_main(run, commit) if kind == "freeze" else ())]
     return OpResult({"kind": kind, "commit": commit, "files": sorted(work.files), "invalidated": list(follows[0].invalidated), "hooks": ran},
                     notes=tuple(dict.fromkeys([*difference.notes, *notes])))
 
@@ -952,7 +966,8 @@ def op_record_commit(run: Run, args: Namespace) -> OpResult:
         raise Refusal("bad-commit", f"{args.commit!r} is not a full commit id", (str(args.commit),))
     data = _register_task(run, args.task, args.commit) if kind == "task" else _register_kind(run, kind, args.commit)
     run.save()
-    return OpResult({"kind": kind, "task": None, "state": None, "commit": args.commit, "invalidated": [], **data})
+    return OpResult({"kind": kind, "task": None, "state": None, "commit": args.commit, "invalidated": [], **data},
+                    notes=_line_only_in_main(run, args.commit) if kind == "freeze" else ())
 
 
 def _refuse_unless_tip(run: Run, branch: str, commit: str) -> None:

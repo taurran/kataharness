@@ -131,6 +131,26 @@ def test_r_each_sweep_is_added_to_the_record_with_names_only(tmp_path):
     assert ".env.local" in text and "hunter2" not in text
 
 
+def judged(kit: Kit, number: int, role: str, state: str = "matched", **more: object) -> None:
+    write(kit.dir / "fingerprints" / f"{number}.json", json.dumps({"id": number, "role": role, "state": state, "commit": kit.tip(), **more}))
+
+
+@pytest.mark.parametrize("verdict", ["PASS", "UNVERIFIED"])
+def test_am_108_a_missing_red_team_is_said_at_the_end(tmp_path, verdict):
+    kit = Kit(tmp_path, landed=("T1",))
+    assert not any("red team" in note for note in call(kit, "sweep").notes)  # there is no result yet
+    judged(kit, 1, "red-team")  # it saw an earlier state
+    judged(kit, 2, "evaluator", verdict={"verdict": verdict})
+    assert any("krun fingerprint --role red-team" in note for note in call(kit, "sweep").notes)
+    judged(kit, 3, "red-team", "void")
+    assert any("red team" in note for note in call(kit, "sweep").notes)
+    judged(kit, 4, "red-team")
+    assert not any("red team" in note for note in call(kit, "sweep").notes)
+    judged(kit, 5, "evaluator", verdict={"verdict": verdict})
+    done = close(kit)
+    assert done.exit == 0 and any("red team" in note and "Say so" in note for note in done.notes)
+
+
 def test_r_a_damaged_sweep_file_is_put_aside(tmp_path):
     kit = Kit(tmp_path, ONE)
     write(kit.dir / "sweep.json", "{half")

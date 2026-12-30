@@ -491,15 +491,16 @@ def remove(run: Run, item: Mapping) -> Removal:
         reasons, undeclared = _reasons_to_keep(run, item, path)
         if reasons:
             return Removal(False, "; ".join(reasons), size)
-        graph = os.path.lexists(path / _OWN_GRAPH) and _OWN_GRAPH not in _tree(run.repo, _head(run, path))
+        own = []
         if os.path.lexists(path):
             _save_own_files(run, item, path)
+            own = [name for code, name in _status(run.repo, path) if code == "??" and _is_own(name)]
     except (Refusal, OSError) as error:  # what cannot be looked at is kept
         return Removal(False, error.message if isinstance(error, Refusal) else str(error), size)
     set_item(run, item["id"], "removing")
     _unlink_packages(run, path)
-    if graph:  # it is saved, and Git would refuse because of it
-        remove_in(path, _OWN_GRAPH)
+    for name in own:  # they are saved or can be made again, and Git would refuse because of them
+        remove_in(path, name)
     done = git(run.repo, "worktree", "remove", str(path), check=False)
     if os.path.lexists(path) or str(path) in worktrees(run.repo):
         return _still_there(run, item, f"still in use. {_reason(done)}", size)
@@ -549,7 +550,7 @@ def _reasons_to_keep(run: Run, item: Mapping, path: Path) -> tuple[list[str], tu
     match_worktree(run.repo, path, branch)
     scan_nested(path, _submodules(tree))
     links = _right_links(run, path)
-    changed = [name for code, name in _status(run.repo, path) if name not in links and (code, name) != ("??", _OWN_GRAPH)]
+    changed = [name for code, name in _status(run.repo, path) if name not in links and not (code == "??" and _is_own(name))]
     if changed:
         reasons.append(f"uncommitted or untracked files: {_listed(changed)}")
     if hidden := _hidden(run.repo, path):
@@ -617,6 +618,11 @@ def _complete(run: Run, path: Path) -> None:
 def _status(repo: Path, path: Path) -> list[tuple[str, str]]:
     listing = git(repo, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", worktree=path).out
     return [(line[:2], line[3:]) for line in _names(listing)]
+
+
+def _is_own(name: str) -> bool:
+    """A file of Kata in a worktree. Where Git does not ignore ``.kata``, it names each of them as untracked (AM-108)."""
+    return name == _OWN_GRAPH or name.startswith(f"{_OWN_FOLDER}/")
 
 
 def _hidden(repo: Path, path: Path) -> list[str]:

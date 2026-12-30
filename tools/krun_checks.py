@@ -1115,7 +1115,11 @@ def op_verdict(run: Run, args: Namespace) -> OpResult:
     # A command killed before this leaves an evaluation without a result, which counts as none.
     kept = {name: data[name] for name in ("verdict", "reasons", "tested", "unverified", "notRun", "skippedTests")}
     write_in(run.dir, f"fingerprints/{number}.json", (json.dumps({**closed, "verdict": kept}, sort_keys=True, indent=2) + "\n").encode())
-    return OpResult(data, 0 if verdict == "PASS" else 1, found.notes)
+    notes = found.notes
+    if verdict in ("PASS", "UNVERIFIED"):
+        notes = (*notes, "Next comes the red team, if this build changes code or a contract: krun fingerprint --role red-team before it, "
+                         "krun fingerprint --compare <N> after it.")
+    return OpResult(data, 0 if verdict == "PASS" else 1, notes)
 
 
 def _reasons_for_work(run: Run, evaluator: str, full: Iterable[Mapping]) -> list[str]:

@@ -565,6 +565,10 @@ def _finished(run: Run, op: str, report: Report, more: dict) -> OpResult:
         notes.append(f"These references changed, and Kata's action log does not say why: {', '.join(entry['name'] for entry in more['references'])}")
     if more.get("safetyCopy") == "kept":
         notes.append(f"The safety copy of the main checkout stays in {run.dir / 'safety'}, because files changed since the run began.")
+    if op in ("sweep", "close") and not more.get("incomplete") and krun_record.lacks_red_team(run):
+        what = ("Say so in your final message, if the build changed code or a contract." if op == "close" else
+                "If the build changes code or a contract, start it before you close: krun fingerprint --role red-team. Otherwise say in the closeout why there was none.")
+        notes.append(f"No red team has looked at the final result. {what}")
     return OpResult({**data, "commit": None, "files": []}, exit=5 if report.unexplained else 0, notes=tuple(notes))
 
 

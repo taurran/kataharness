@@ -1119,6 +1119,28 @@ def test_l19_a_merged_and_checked_worktree_is_removed_and_its_branch_stays(tmp_p
     assert kit.remove(path) == kw.Removal(True, "it was removed before", 0)
 
 
+def test_am_108_katas_own_files_do_not_keep_a_worktree_where_git_does_not_ignore_them(tmp_path):
+    """``begin --add-ignore-line`` adds the line only to ``<main>``. Without it in the freeze commit Git calls these files untracked."""
+    kit = Kit(tmp_path, landed=("T1",), files={".gitignore": "__pycache__/\n"})
+    path = kit.path()
+    write(path / ".kata" / "reports" / "py.json", "{}\n")
+    write(path / ".kata" / "uv-cache" / "x", "cache\n")
+    write(path / "notes.txt", "mine\n")
+    keep(kit, path, "notes.txt")
+    assert ".kata" not in kit.remove(path).why
+    (path / "notes.txt").unlink()
+    assert kit.remove(path).removed and not path.exists() and str(path) not in kit.listed()
+    assert everything(kit.dir / "diffs" / f"worktree-{kit.item(path)['id']}") == {".kata/reports/py.json": "{}\n"}
+
+
+@posix
+def test_am_108_a_link_among_katas_untracked_files_still_keeps_the_worktree(tmp_path):
+    kit = Kit(tmp_path, landed=("T1",), files={".gitignore": "__pycache__/\n"})
+    write(kit.path() / ".kata" / "x", "")
+    os.symlink("/etc/hosts", kit.path() / ".kata" / "y")
+    keep(kit, kit.path(), ".kata/y")
+
+
 def keep(kit: Kit, path: Path, *words: str) -> None:
     """The worktree must be kept, untouched and with the reason."""
     files, item, listed = everything(path), kit.item(path), kit.listed()

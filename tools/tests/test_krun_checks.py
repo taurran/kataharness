@@ -1175,6 +1175,16 @@ def test_the_second_mismatch_in_a_row_names_its_question(ready):
 
 
 @posix
+def test_am_108_a_good_verdict_names_the_red_team_as_the_next_step(ready):
+    store(ready)
+    done = ready.verdict(ready.number, "NEEDS_WORK")
+    assert not any("red team" in note for note in done.notes)
+    number = ready.take()
+    store(ready, number)
+    assert any("krun fingerprint --role red-team" in note for note in ready.verdict(number).notes)
+
+
+@posix
 def test_verdict_takes_only_an_evaluator_and_only_its_two_words(ready):
     red = ready.take("red-team")
     store(ready, red)

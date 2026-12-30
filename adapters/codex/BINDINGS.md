@@ -170,13 +170,13 @@ If the answer is `unconfirmed`, start no replacement, and tell the operator that
 | Run-start questions | One at a time: starting commit; approval (`automatic`: Codex decides about requests; `on-the-spot`: the operator does); attended or not (unattended needs `automatic`); push block; and "Is a `/goal` active in this chat? If so, please pause it: it could restart work past a stop." Ask the last one also for an unattended run, unless the prompt already answers it. |
 | Start | `krun begin --host codex --slug <name> --start-commit <commit> --approval automatic --attended --goal-paused "<the operator's own words>" --push-block yes`, with `on-the-spot`, `--unattended` or `no` as answered. Add `--add-ignore-line` if the operator agreed to add `.kata/` to `.gitignore`. |
 | Check the start | `krun start-checks --plan <plan>`, with `--scan "<command>"` if the project has a security scan. Repeat it after each answer until it exits 0. |
-| Freeze | `krun commit --kind freeze --file <file> --message "<message>"`, with `--from-main <file>` for a document that is still in `<main>` |
+| Freeze | `krun commit --kind freeze --file <file> --message "<message>"`, with `--from-main <file>` for a document that is still in `<main>`. After `--add-ignore-line` also `--from-main .gitignore` |
 | Each task | section 5 |
 | New packages | `krun install-packages --task <task>` installs nothing yet; it exits 3 and shows what it would install. Ask the operator. Only after a yes `krun install-packages --task <task> --approved "<the operator's own words>"`. |
 | Changed contract | `krun commit --kind contract --file <file> --message "<message>"` |
 | Finding in merged work | `krun task-start --task <task> --repair "<reason>" --worker codex-native` |
 | Integration worktree was changed | `krun restore-integration`, with `--fingerprint <N>` after a void verdict |
-| Gate, in this order | commit your own notes with `krun commit --kind closeout`; `krun integration-check`; `krun check --level mutation --select <file>`; `krun fingerprint --role evaluator`; `krun check --level evaluation --fingerprint <N>`; start the evaluator, with `<N>` and the number of that result in its brief; `krun verdict --fingerprint <N> --evaluator PASS`, or `NEEDS_WORK`, with `--unverified <criterion>` for each criterion that nobody saw |
+| Gate, in this order | commit your own notes with `krun commit --kind closeout`; `krun integration-check`; `krun check --level mutation --select <file>`; `krun fingerprint --role evaluator`; `krun check --level evaluation --fingerprint <N>`; start the evaluator, with `<N>` and the number of that result in its brief; `krun verdict --fingerprint <N> --evaluator PASS`, or `NEEDS_WORK`, with `--unverified <criterion>` for each criterion that nobody saw. If the build changes code or a contract: `krun fingerprint --role red-team`, start the red team, `krun fingerprint --compare <N>` |
 | File for the next run | `krun save --name RESULT.json --from <file>` |
 | Benchmark copy | `krun register-copy --purpose benchmark --path <folder>` |
 | End | `krun commit --kind closeout --file <file> --message "<message>"`, `krun sweep`, `krun close` |

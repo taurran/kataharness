@@ -1024,6 +1024,19 @@ def test_a_freeze_commit_may_add_the_kata_line_to_gitignore_and_nothing_else(tmp
     assert kit.commit("freeze", ".gitignore").exit == 0
 
 
+def test_am_108_a_freeze_commit_says_when_the_kata_line_is_only_in_main(tmp_path):
+    kit = Kit(tmp_path, start={}, files={".gitignore": "/INTENT.md\n/kata.config\n"})
+    write(kit.integration / "CONTEXT.md", "one\n")
+    assert kit.commit("freeze", "CONTEXT.md").notes == ()  # nothing was added to <main>
+    write(kit.repo / ".gitignore", "/INTENT.md\n/kata.config\n.kata/\n")
+    kit.do(lambda run: krun_fingerprint.accept_main(run, krun_fingerprint.compare_main(run).sha256))  # ``begin`` does it before it looks
+    write(kit.integration / "CONTEXT.md", "two\n")
+    [note] = kit.commit("freeze", "CONTEXT.md").notes
+    assert "--from-main .gitignore" in note
+    write(kit.integration / ".gitignore", "/INTENT.md\n/kata.config\n.kata/\n")
+    assert kit.commit("freeze", ".gitignore").notes == ()
+
+
 def test_a_later_freeze_does_not_change_a_contract_in_use(tmp_path):
     """Its changed surface would strand tasks without anybody being told. That is what a contract commit is for."""
     kit = Kit(tmp_path, start={}, files={"contracts/api/index.py": "def f(): ...\n"})
