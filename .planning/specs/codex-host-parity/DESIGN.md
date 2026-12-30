@@ -723,17 +723,18 @@ with the profile always named (P57). `codex` is found with `krun_env.find_progra
 - `<p>` is a new random name per call, `k` plus 16 hex characters. A project's own Codex settings cannot widen a name they do not know (P65, P66) and
   cannot redefine a built-in one (P58).
 - **All of it comes from the rules for files (AM-105)**, which Codex records in `permission_profile`, not from its word for the mode: Codex calls a session `workspace-write` also when it may write only
-  in one folder of the project. For a place the nearest rule above it counts. An older record without the profile has the shorter `sandbox_policy`, which is read as the same rules.
+  in one folder of the project. For a place the nearest rule above it counts, and of two for the same place deny, then write, then read. An older record without the profile has the shorter
+  `sandbox_policy`, which is read as the same rules. If the record also has a fuller form that Kata does not understand, that counts as an unknown rule.
 - The worktree takes the place of `<main>`, wherever in the project the session was started and however a rule spells the path. A rule that closes something in `<main>` is passed on for both. One that opens
   something there is passed on for the worktree only. An opened folder that holds `<main>` or `<common>`, or lies in `<common>`, is left out, because workers and checks work in worktrees.
-- Codex takes a name with `*`, `?` or `[` for a pattern, and a pattern can only deny. A denied place is written as a pattern for exactly that name. An opened one is left out and named.
+- Codex takes a name with `*`, `?`, `[` or `]` for a pattern, and a pattern can only deny. A denied place is written as a pattern for exactly that name. An opened one is left out and named.
 - **Whatever cannot be passed on is said and counts as not shown:** a rule that Kata does not know, a read-only place with such a name, a pattern of which Kata cannot tell whether it covers the worktree, and
-  connections under a profile that the operator wrote, because the record does not tell which addresses it allows.
+  a setting that changed to something Kata cannot read, so that the one from `begin` is used, and connections under a profile that the operator wrote, because the record does not tell which addresses it allows.
 - When Claude Code conducts and Codex builds, it is the setting with which Kata starts the Codex workers: `workspace-write`.
 
 `prove(run, root, setting) -> Proof` runs one fixed script of the set inside the profile. It gets `<main>` and `<common>` from the record. It looks whether a write to `<main>`, to a
 sibling folder and to `<common>` is refused and, when the setting blocks connections, whether a direct internet connection is refused. When the project is read-only, it also tries to write at the top of
-the worktree. Each existing place that a rule closes is tried too, for reading or writing (AM-105). Patterns are passed on and not tried.
+the worktree. Each existing file or folder that a rule closes is tried too, also the temporary folders, for reading or writing (AM-105). Patterns and sockets are passed on and not tried.
 
 The connection test is one TCP connect to `1.1.1.1:443` with a 3-second timeout. It sends no data and closes at once.
 

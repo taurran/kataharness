@@ -8,6 +8,7 @@ from __future__ import annotations
 import errno
 import json
 import os
+import random
 import shutil
 import socket
 import subprocess
@@ -403,6 +404,109 @@ def test_am_105_a_project_whose_name_codex_takes_for_a_pattern(tmp_path, runner)
     confined(run, worktree)
     assert runner.commands[-1][4:7] == ("-P", ":workspace", "--")
     assert "read-only" in run.record["sandbox"]["reasons"][0] and not run.record["sandbox"]["holds"]
+
+
+@pytest.mark.parametrize("order", [("deny", "read"), ("read", "deny"), ("deny", "write"), ("write", "deny")])
+def test_am_105_two_rules_for_one_place_count_as_codex_decides(project, runner, order):
+    run, worktree, _ = project
+    session(run, None, usual_profile(run, *(rule(run.repo / "secret", access) for access in order)))
+    confined(run, worktree)
+    assert passed_on(runner)[2] == {str(run.repo / "secret"): "deny", str(worktree / "secret"): "deny"}
+
+
+@posix_only
+def test_am_105_one_closed_place_under_two_names_stays_closed(project, runner, tmp_path):
+    run, worktree, _ = project
+    (tmp_path / "link").symlink_to(run.repo, target_is_directory=True)
+    session(run, None, usual_profile(run, rule(run.repo / "src", "read"), rule(tmp_path / "link" / "src", "read")))
+    confined(run, worktree)
+    assert passed_on(runner)[2][str(worktree / "src")] == "read"
+
+
+@pytest.mark.parametrize("more", [
+    {"permission_profile": {"type": "new"}}, {"permission_profile": {**profile(DISK), "file_system": {"type": "new", "entries": []}}},
+    {"file_system_sandbox_policy": {"kind": "restricted"}},
+])
+def test_am_105_a_fuller_form_that_kata_does_not_understand_is_said(project, more):
+    run, worktree, _ = project
+    session(run, {"type": "workspace-write"})
+    (record,) = (run.repo.parent / "codex-home").rglob("*.jsonl")
+    entry = json.loads(record.read_text(encoding="utf-8"))
+    entry["payload"].update(more)
+    record.write_text(json.dumps(entry) + "\n", encoding="utf-8")
+    krun_sandbox.ensure_proved(run, worktree)
+    assert run.record["sandbox"]["holds"] is False and "does not know" in run.record["sandbox"]["reasons"][0]
+
+
+def test_am_105_the_stored_setting_is_named_when_the_present_one_is_not_understood(project):
+    run, worktree, _ = project
+    session(run, {"type": "something-new"})
+    notes: list[str] = []
+    assert krun_sandbox.ensure_proved(run, worktree, notes=notes) == "workspace-write"
+    assert len(notes) == 1 and "from the start of the run" in notes[0]
+
+
+def test_am_105_an_open_project_below_a_closed_folder_stays_readable(project, runner, tmp_path):
+    run, worktree, _ = project
+    session(run, None, usual_profile(run, rule(tmp_path, "deny")))
+    notes: list[str] = []
+    confined(run, worktree, notes=notes)
+    assert passed_on(runner) == (":workspace", False, {str(tmp_path): "deny", str(run.repo): "read"})
+    assert len(notes) == 1 and "above the project" in notes[0] and run.record["sandbox"]["holds"]
+
+
+@posix_only
+def test_am_105_only_files_and_folders_are_tried_out(project, runner, tmp_path):
+    run, worktree, _ = project
+    os.mkfifo(tmp_path / "pipe")
+    session(run, None, usual_profile(run, rule(tmp_path / "pipe", "deny")))
+    krun_sandbox.ensure_proved(run, worktree)
+    (probe,) = [argv for argv in runner.calls if "--probe" in argv]
+    assert probe[probe.index("--probe") + 6:] == ()
+
+
+@posix_only
+def test_am_105_closed_temporary_folders_are_tried_and_protect_a_project_in_them(project, runner, tmp_path):
+    run, worktree, _ = project
+    run.deps = replace(run.deps, temp_dirs=(tmp_path,))
+    session(run, None, profile(DISK, rule(run.repo, "write")))
+    notes: list[str] = []
+    krun_sandbox.ensure_proved(run, worktree, notes=notes)
+    (probe,) = [argv for argv in runner.calls if "--probe" in argv]
+    assert notes == [] and f"w{os.path.realpath('/tmp')}" in probe
+
+
+NAMES = ("", "a", "a/b", "a/b/c", "a [x]", "a [x]/b", "d")
+
+
+def test_am_105_a_check_never_gets_more_than_its_session(project, tmp_path):
+    """Several hundred sessions with rules drawn by a fixed seed. Codex's way to decide is written down here a second time."""
+    run, worktree, _ = project
+    draw, order = random.Random(105), ("read", "write", "deny").index
+
+    def right(rules: list[tuple[str, str]], place: Path) -> str:
+        """The nearest rule counts, and for one place deny before write before read."""
+        near = [(len(Path(where).parts), order(access), access) for where, access in rules if place.is_relative_to(where)]
+        return max(near)[2] if near else "read"
+
+    unequal = 0
+    for number in range(400):
+        own = [(tmp_path, "deny")] * draw.choice((0, 0, 1)) + [(run.repo, draw.choice(("write", "write", "read")))]
+        own += [(run.repo / draw.choice(NAMES), draw.choice(("read", "write", "deny"))) for _ in range(draw.randrange(5))]
+        draw.shuffle(own)
+        session(run, None, profile(DISK, *TEMPORARY, *(rule(*one) for one in own)))
+        setting = krun_sandbox.session_setting(run, run.deps)
+        passed = [(krun_sandbox._name(where) or where, access) for where, access in krun_sandbox._placed(worktree, setting) if where[0] != ":"]
+        if setting.mode == "workspace-write":
+            passed.append((str(worktree), "write"))
+        for name in NAMES:
+            of_session, of_check = right(own, run.repo / name), right(passed, worktree / name)
+            more = ("deny", "read", "write").index(of_check) > ("deny", "read", "write").index(of_session)
+            assert not more or setting.gaps, (number, own, name, of_session, of_check)
+            assert of_check == of_session or setting.gaps or setting.hints, (number, own, name, of_session, of_check)
+            unequal += of_check != of_session
+            assert right(passed, run.repo / name) != "write", (number, own, name)  # the main checkout is never opened
+    assert unequal < 400  # most of the 2800 comparisons are exact
 
 
 def test_am_105_a_limit_on_addresses_cannot_be_passed_on_and_that_is_said(project):
@@ -1296,7 +1400,7 @@ def test_l22_real_project_in_a_temporary_folder_is_not_protected(real, tmp_path)
 def test_am_105_real_closed_places_hold_in_the_worktree(real):
     """The proof itself tries them, also in a folder whose name Codex would take for a pattern."""
     _, _, base = real
-    run, worktree = make_run(base / "app [old]", real[0].deps)
+    run, worktree = make_run(base / "app [old] x]y", real[0].deps)
     for place in (run.repo, worktree):
         (place / "secret").write_text("x", encoding="utf-8")
         (place / "a.key").write_text("x", encoding="utf-8")

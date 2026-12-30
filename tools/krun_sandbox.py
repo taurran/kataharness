@@ -16,6 +16,7 @@ import errno
 import hashlib
 import json
 import os
+import re
 import socket
 import stat
 import sys
@@ -69,7 +70,7 @@ class Setting:
     """The rights of a check: what the session may do in the project, whether it may connect, and its other rules for files.
 
     ``files`` holds (place, access) as Codex takes it. A place that starts with "./" lies in the worktree of the check, and
-    one with ``*``, ``?`` or ``[`` is a pattern. ``gaps`` says what Kata cannot pass on or show; such a setting never counts
+    one with ``*``, ``?``, ``[`` or ``]`` is a pattern. ``gaps`` says what Kata cannot pass on or show; such a setting never counts
     as shown. ``hints`` says where a check may do less than the session.
     """
 
@@ -86,6 +87,13 @@ class Setting:
     @property
     def whole_disk(self) -> bool:
         return (":root", "write") in self.files
+
+    @property
+    def opens_temporary(self) -> bool:
+        """Whether a program may write in a temporary folder. Codex's workspace profile opens them unless a rule says otherwise."""
+        rules = dict(self.files)
+        usual = "write" if self.mode == WRITE else "read"
+        return self.mode != FULL_ACCESS and "write" in (rules.get(":slash_tmp", usual), rules.get(":tmpdir", usual))
 
 
 @dataclass(frozen=True)
@@ -111,7 +119,8 @@ _UNREAD = "Kata could not read the sandbox setting of this session and uses the 
 _UNKNOWN = "the session has a rule for files that Kata does not know and cannot pass on"
 _LIMITS = "the session's own permission profile allows connections, perhaps only to some addresses. Kata cannot see or pass on such a limit"
 _WHOLE_DISK = "the session may write on the whole disk"
-_PATTERN = frozenset("*?[")
+_CHANGED = "Kata could not read the sandbox setting that this session has now and uses the one from the start of the run"
+_PATTERN = frozenset("*?[]")
 
 
 def session_setting(run: Run, deps: Deps) -> Setting:
@@ -126,6 +135,7 @@ def session_setting(run: Run, deps: Deps) -> Setting:
     home = deps.environ.get("CODEX_HOME") or deps.home / ".codex"
     info = codex_session.read_session(krun_record.session_id("codex", deps.environ), home)
     mode, network, rules, unknown, own = info.sandbox_mode, info.network, info.files, info.other_rules, info.own_profile
+    changed = mode != codex_session.UNKNOWN and not rules  # the record is there, and Kata does not understand it
     if mode != FULL_ACCESS and not rules:
         kept = run.record.get("approval") or {}
         mode, network, unknown, own = kept.get("sandboxMode"), kept.get("network"), kept.get("otherRules"), kept.get("ownProfile")
@@ -134,7 +144,7 @@ def session_setting(run: Run, deps: Deps) -> Setting:
         return Setting(FULL_ACCESS, True)
     if not rules:
         return Setting(gaps=(_UNREAD,))
-    gaps = [_UNKNOWN] if unknown else []
+    gaps = [text for text, found in ((_CHANGED, changed), (_UNKNOWN, unknown)) if found]
     if own and network == "allowed":
         gaps.append(_LIMITS)
     return _rights(run, rules, network == "allowed", gaps, deps)
@@ -161,8 +171,8 @@ def _rights(run: Run, rules: tuple[Rule, ...], network: bool, gaps: list[str], d
         access = special.get(name) or ("write" if ":root" in files else "read")
         if access != ("write" if mode == WRITE else "read"):
             add(name, access)
-    for number, (kind, place, access) in enumerate(rules):
-        others = (*rules[:number], *rules[number + 1:])
+    for kind, place, access in rules:
+        others = [other for other in rules if other[0] != "path" or not _same(other[1], place)]
         if kind == "pattern":
             add(place, access)
             here = _pattern_here(place, main)
@@ -175,6 +185,9 @@ def _rights(run: Run, rules: tuple[Rule, ...], network: bool, gaps: list[str], d
         elif kind == "path":
             if access == "read" and _access(others, place, main) == "read" and not lies_in(place, deps.temp_dirs):
                 continue  # nothing opens it
+            if access == "deny" and in_project != "deny" and lies_in(main, [place]):
+                add(str(main), "read")  # the nearer rule opens the project, and a check needs Git's folder and what is linked from there
+                hints.append(f"The session may not read {place}, above the project. Git and other programs that look there can fail in checks and hooks.")
             for closed in (place, *_here(run, place)):
                 if exact := _exact(closed, access, main):
                     add(exact, access)
@@ -185,7 +198,7 @@ def _rights(run: Run, rules: tuple[Rule, ...], network: bool, gaps: list[str], d
     return Setting(mode, network, tuple(files.items()), tuple(dict.fromkeys(gaps)), tuple(dict.fromkeys(hints)))
 
 
-def _opened(run: Run, others: tuple[Rule, ...], place: str, add: Callable[[str, str], None], hints: list[str]) -> None:
+def _opened(run: Run, others: Iterable[Rule], place: str, add: Callable[[str, str], None], hints: list[str]) -> None:
     """Pass on a place that the session may write in. The project's own checkout and Git's folder are never opened for a check."""
     main = _main(run)
     if any(lies_in(other, [place]) for other in (main, run.common)) or lies_in(place, [run.common]):
@@ -214,6 +227,10 @@ def _access(rules: Iterable[Rule], place: str | os.PathLike[str], main: Path) ->
         if level > depth:
             found, depth = access, level
     return found
+
+
+def _same(one: str, other: str) -> bool:
+    return lies_in(one, [other]) and lies_in(other, [one])
 
 
 def _below(place: str | os.PathLike[str], folder: Path) -> Path | None:
@@ -253,7 +270,14 @@ def _exact(place: str, access: str, main: Path) -> str | None:
 
 
 def _escaped(place: str) -> str:
-    return "".join(f"[{letter}]" if letter in _PATTERN else letter for letter in place)
+    """The pattern for exactly this name. A "]" stands for itself; Codex on macOS does not understand "[]]"."""
+    return "".join(f"[{letter}]" if letter in "*?[" else letter for letter in place)
+
+
+def _name(place: str) -> str | None:
+    """The name that ``_escaped`` made ``place`` from, or None for a real pattern."""
+    plain = re.sub(r"\[([*?[])\]", r"\1", place)
+    return plain if place == _escaped(plain) else None
 
 
 # --------------------------------------------------------------------------- #
@@ -388,7 +412,7 @@ def _ready(run: Run, root: str | os.PathLike[str], deps: Deps, notes: list[str] 
     folder = _checked_root(run, root)
     program, setting = _codex(run, deps), session_setting(run, deps)
     digest, complete = codex_files_digest(folder)
-    exposed = _in_temporary(run, folder, deps) if setting.mode != FULL_ACCESS else ""
+    exposed = _in_temporary(run, folder, deps) if setting.opens_temporary else ""
     now = {"profile": setting.name, "files": [list(rule) for rule in setting.files], "gaps": list(setting.gaps), "temporary": bool(exposed),
            "codexVersion": _version(run, program, deps), "codexFilesDigest": digest, "windowsSandbox": _windows_sandbox(deps)}
     known = run.record.get("sandbox") or {}
@@ -609,13 +633,15 @@ def _closed(folder: Path, setting: Setting) -> list[str]:
     Only what exists and what Kata itself can reach, since a refusal proves nothing otherwise. Patterns are not tried.
     """
     found = [f"w{folder}"] if setting.mode == READ_ONLY and not setting.whole_disk else []
-    for place, access in _placed(folder, setting):
-        if os.path.isabs(place) and not _PATTERN & set(place):
+    named = {":slash_tmp": os.path.realpath("/tmp"), ":tmpdir": os.path.realpath(tempfile.gettempdir())}
+    for rule, access in _placed(folder, setting):
+        place = named.get(rule) or _name(rule)
+        if place and os.path.isabs(place) and (os.path.isfile(place) or os.path.isdir(place)):
             if access == "deny" and os.access(place, os.R_OK):
-                found.append(f"r{place}")
+                found.append(f"r{os.path.realpath(place)}")
             elif access == "read" and os.access(place, os.W_OK):
-                found.append(f"w{place}")
-    return found
+                found.append(f"w{os.path.realpath(place)}")
+    return list(dict.fromkeys(found))
 
 
 def read_probe(profile: str, done: Completed, *, closed: bool = False, whole_disk: bool = False) -> Proof:

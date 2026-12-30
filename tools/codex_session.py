@@ -120,8 +120,13 @@ def _tag(value: object) -> object:
     return value.get("type") if isinstance(value, dict) else value
 
 
-def _is_place(value: object) -> bool:
-    return isinstance(value, str) and os.path.isabs(value) and value.isprintable()
+def _place(value: object) -> str | None:
+    """An absolute path as it is usually written, or None. Windows has a longer form of the same path."""
+    if not isinstance(value, str) or not value.isprintable():
+        return None
+    if os.name == "nt" and value.startswith("\\\\?\\"):
+        value = value[4:] if value[4:8].upper() != "UNC\\" else "\\\\" + value[8:]
+    return value if os.path.isabs(value) else None
 
 
 _Sandbox = tuple[str, str, tuple[tuple[str, str, str], ...], bool]
@@ -152,7 +157,7 @@ def _from_profile(settings: dict) -> _Sandbox | None:
         if rule is None:
             unknown = True
         elif rule:
-            found[rule[:2]] = rule[2]  # for the same place the last one counts
+            found[rule[:2]] = max(rule[2], found.get(rule[:2], rule[2]), key=("read", "write", "deny").index)  # as Codex decides
     files = tuple((*place, access) for place, access in found.items())
     writes = any(access == "write" and place not in (":slash_tmp", ":tmpdir") for _, place, access in files)
     return "workspace-write" if writes else "read-only", network, files, unknown or ("special", ":root") not in found
@@ -173,17 +178,19 @@ def _rule(entry: object, project: object) -> tuple[str, str, str] | tuple[()] | 
         if name in ("project_roots", "current_working_directory"):
             below = value.get("subpath")
             if below is None:
-                return ("path", project, access) if _is_place(project) else ("special", ":project", access)
-            place = os.path.join(project, below) if _is_place(project) and isinstance(below, str) else None
-            return ("path", place, access) if _is_place(place) else None
+                return ("path", folder, access) if (folder := _place(project)) else ("special", ":project", access)
+            place = _place(os.path.join(str(_place(project)), below)) if isinstance(below, str) else None
+            return ("path", place, access) if place else None
         place = f":{name}"
         return ("special", place, access) if place in SPECIAL[:3] and (place, access) != (":root", "deny") else None
     if path.get("type") == "glob_pattern":  # Codex takes patterns only to deny
-        return ("pattern", path["pattern"], access) if _is_place(path.get("pattern")) and access == "deny" else None
-    if path.get("type") != "path" or not _is_place(path.get("path")):
+        pattern = _place(path.get("pattern"))
+        return ("pattern", pattern, access) if pattern and access == "deny" else None
+    place = _place(path.get("path"))
+    if path.get("type") != "path" or not place:
         return None
     # Codex protects .git, .codex and the like in every folder that it opens, and marks those entries.
-    return () if access == "read" and "missing_path_behavior" in entry else ("path", path["path"], access)
+    return () if access == "read" and "missing_path_behavior" in entry else ("path", place, access)
 
 
 def _from_policy(settings: dict) -> _Sandbox:
@@ -198,12 +205,14 @@ def _from_policy(settings: dict) -> _Sandbox:
         return mode, network, (), False
     files = [("special", ":root", "read")]
     if mode == "workspace-write":
-        files.append(("path", project, "write") if _is_place(project) else ("special", ":project", "write"))
+        files.append(("path", folder, "write") if (folder := _place(project)) else ("special", ":project", "write"))
         files += [("special", name, "write") for flag, name in (("exclude_slash_tmp", ":slash_tmp"), ("exclude_tmpdir_env_var", ":tmpdir"))
                   if policy.get(flag) is not True]
         roots = policy.get("writable_roots")
-        files += [("path", root, "write") for root in (roots if isinstance(roots, list) else []) if _is_place(root)]
-    return mode, network, tuple(files), False
+        files += [("path", place, "write") for root in (roots if isinstance(roots, list) else []) if (place := _place(root))]
+    # Codex also wrote its rules in fuller forms. One that is there and was not understood can hold more than this short one.
+    fuller = any(settings.get(name) is not None for name in ("permission_profile", "file_system_sandbox_policy"))
+    return mode, network, tuple(files), fuller
 
 
 def _plain(value: object) -> object:
