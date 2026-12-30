@@ -782,6 +782,9 @@ def preflight(repo: Path, known: Mapping, args: argparse.Namespace, deps: Deps) 
     ignored = _is_ignored(repo, deps)
     if not ignored:
         notes.append(".kata is not ignored by Git here. Ask whether Kata may add the line to .gitignore (begin --add-ignore-line).")
+    if missing := [name for name in (krun_record.INTENT_INPUT, krun_record.CONFIG_INPUT) if not (repo / name).is_file()]:
+        notes.append(f"{' and '.join(missing)} {'do' if missing[1:] else 'does'} not exist yet. begin copies INTENT.md and kata.config, and the run reads only these copies. "
+                     "If this run is to have them, write them before begin.")
     if session is None:
         notes.append("The host gives no session id, so two sessions cannot be told apart. Work on a run in one session only.")
     if obstacle := krun_pushblock.obstacle(repo):
@@ -965,7 +968,7 @@ def _copy_inputs(run: Run, notes: list[str]) -> None:
             data = krun_env.read_in(run.repo, name)
         except FileNotFoundError:
             if name == krun_record.INTENT_INPUT:
-                notes.append(f"{name} does not exist, so an evaluator will have no copy of it.")
+                notes.append(f"{name} does not exist, so an evaluator will have no copy of it. If it is to have one, close this run now, write the file and begin again.")
             continue
         krun_env.write_in(run.dir, f"inputs/{name}", data, new=True)
     krun_record.config(run)

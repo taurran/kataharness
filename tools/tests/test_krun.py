@@ -1404,6 +1404,14 @@ def test_l35_each_other_sandbox_mode_is_described_as_it_is(fresh, mode, said):
     assert said in " ".join(preflight(fresh, deps).json["notes"]) and said in fresh.begin(deps=deps).json["question"]["text"]
 
 
+def test_am_112_preflight_names_the_documents_that_begin_will_copy(fresh):
+    def said() -> str:
+        return " ".join(note for note in preflight(fresh).json["notes"] if "copies" in note)
+    assert "INTENT.md and kata.config do not exist yet" in said() and "before begin" in said()
+    write(fresh.repo / "INTENT.md", "# Intent\n")
+    assert said().startswith("kata.config does not exist yet")
+
+
 def test_l34_preflight_says_that_there_can_be_no_push_block(fresh):
     _own_hook(fresh, None)
     assert any("own pre-push hook" in note for note in preflight(fresh).json["notes"])
