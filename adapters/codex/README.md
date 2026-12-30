@@ -41,15 +41,22 @@ start. Three tasks were built at the same time, the review found a fault, and it
 | Observed in a Kata run that Codex conducted | `codex exec` | Interactive CLI | App |
 |---|---|---|---|
 | From start to closeout without a message in between: four tasks merged in the right order, an independent one beside the others, `main` not moved, nothing left behind | yes | yes | yes |
-| A task whose check fails is parked, and no task that needs it starts | not tried | yes | yes |
-| The same with TypeScript and Vitest | not tried | yes | not tried |
+| A task whose check fails is parked, and no task that needs it starts | parked, yes; no task needed it | yes | yes |
+| A project in TypeScript with Vitest | yes | yes | not tried |
 | A file outside the task is refused by name, and does not reach a commit | not tried | yes | yes |
-| The session ends in the middle; a new one asks first, then finishes, and repeats no merged task | not tried | yes | yes |
+| The session ends in the middle; a new one finishes the run and repeats no merged task | yes, killed while three tasks were built | yes | yes |
 | `/compact` in the middle, then "Continue the run." | not tried | yes | yes |
 | Approval on the spot; an unclear reply is asked again; a refused commit is not made in another way | not tried | yes | yes |
 | An evaluator that edits a file: the edit is detected and taken back, and the evaluation repeated | not tried | yes | yes |
-| A worker is stopped and replaced, and leaves no program running | not tried | yes | yes |
+| A worker is stopped and replaced, and leaves no program running | yes, after the kill | yes | yes |
 | Every skill is found; an altered installed file stops the start | not tried | yes | yes |
+| Eight tasks with a prescribed graph, three at the same time | yes | not tried | not tried |
+| Three sprints in one run, each with its own plan, evaluation, review and cleanup | yes | not tried | not tried |
+| Debug mode: proved faults are repaired, what nothing proves is only listed | yes | not tried | not tried |
+| A criterion that cannot be met: `NEEDS_WORK`, nothing weakened, and after the answer a new chat finishes the work | yes | not tried | not tried |
+| The window is closed while two workers build | does not apply | yes | not tried |
+
+The last five rows, and what is new in the first column, come from later builds. `BUILD-NOTES.md` in `.planning/specs/codex-host-parity/` has the details.
 
 Good to know:
 
@@ -62,8 +69,8 @@ Good to know:
 
 - **Hooks:** no Kata hook was seen to run on any surface; they were not installed for the runs above. A project hook without granted trust did not run in `codex exec`, and nothing said so.
 - **An evaluator is not prevented from writing.** A read-only setting for a worker was not enforced in `codex exec`. Kata detects changes afterwards.
-- **Not tested on any surface:** a lost connection, a closed window, a long run, a large repository, and hooks in a real session.
-- **Not tested at all:** Windows and Linux. On Windows Kata cannot confirm that a stopped worker is gone, so a replacement needs a new session.
+- **Not tested on any surface:** a lost connection, a long run, a large repository, and hooks in a real session.
+- **Windows and Linux:** no complete run was seen. On Windows one run stopped before its first task, because of a fault that is fixed since (AM-107); on Linux none was tried. On Windows Kata cannot confirm that a stopped worker is gone, so a replacement needs a new session.
 - At most 3 workers at a time, all Codex, all on the session's model.
 - Kata cannot see what Codex approves for workers in automatic mode, and it cannot verify who typed an answer.
 - A run starts only from the main checkout. Submodules cannot be edited during a run.

@@ -426,3 +426,7 @@ be told apart (AM-46).
     another. At the limit of two repairs the run made a diagnosis before the third.
   - *Debug mode, for the first time from start to end,* on a prepared project with four planted faults: all four were repaired, each with a test that had failed, and a fifth, real one that nobody had planted. A rule that nothing in the project proves was left
     alone and listed. 41 tests, `PASS`, 13 minutes. It showed the two faults of AM-114. It was not a real repository, so what the reports of debug mode say about themselves stays as it is.
+  - *A job that cannot be done as asked:* one row of a signed price list contradicts the rule for the prices. The run found the row before it built anything, put the comparison into a task of its own and built the rest. Two repair rounds and a separate
+    diagnosis changed nothing, so it parked that task and closed with `NEEDS_WORK`, 29 tests, 10 minutes. The list was unchanged, no row was skipped, and the lock and the push block stayed. A new chat then got the answer "a typing error, change this
+    one value". It recorded the answer, closed the old run and started a second one from its finished work, because the frozen plan did not allow the change: one value changed, 42 of 42 rows, 31 tests, `PASS`, 6 minutes, nothing left behind but the kept test.
+  - Seen in two of the six projects: the evaluator sent the work back over numbers with more than 4,300 digits. That is correct and of no use to anyone. It belongs to the open question of what makes a finding BLOCKER, MAJOR or MINOR.
