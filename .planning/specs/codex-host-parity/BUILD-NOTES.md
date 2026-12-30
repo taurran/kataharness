@@ -316,7 +316,6 @@ be told apart (AM-46).
 - The tests check order, place, field names and that `krun`'s parser takes each call. They do not show that a session follows the text; only the live acceptance does.
 - Claude Code with Codex workers was not walked through from start to end. `krun commit` has no kind for the test suite that a debug run leaves; the text uses an ordinary, approved commit after the closeout commit.
 - The final security scan of the finished work has no `krun` operation. On Codex the evaluator runs it.
-- `kata-debrief` still names `.kata/CLOSEOUT.md` and `.kata/closeout.html`. `kata-closeout` says which files are meant.
 - Conductor corrections: the texts on sprint series and on the kept verdict (AM-68, AM-69), the order of an install in `BINDINGS.md`, two places in `CONTEXT.md` and `BRAND.md`.
 
 ## T25, the whole flow
@@ -415,4 +414,15 @@ be told apart (AM-46).
 - **A closed terminal window, twice, build `b683928`, macOS, interactive `codex`:** two workers were building when the window went. With Codex as it starts by default, only the display ended; its background server and the workers went on, and `codex resume`
   showed the turn still running. With `--no-daemon` everything died within a second. One plain sentence after `codex resume` went on in the same session; Kata did not start a replacement until both workers had said that their programs were gone, and
   then built both tasks again in new worktrees. The unfinished file of the first attempt was still there, byte for byte. Both runs ended `PASS`, with 34 and 33 tests that passed again in fresh clones. Kata recognised the session by itself both times.
-  Not tried: a new chat instead of `resume`, a reboot, and a window that closes during a merge or an evaluation. AM-108 holds the two faults that this test found, neither of them caused by the window.
+  Not tried: a reboot, and a window that closes during a merge or an evaluation. A new chat instead of `resume` was tried later, below. AM-108 holds the two faults that this test found, neither of them caused by the window.
+- **Smoke checks of the flow, build `c5803de`, macOS, `codex exec`, unattended, one message each.** A script compared each run's record with its frozen plans: the order of the starts, the number of workers at once, the files of each task, the
+  merges, the evaluations and the cleanup. The results were tested again in fresh clones and tried by hand.
+  - *Eight tasks with a prescribed graph* (a small build tool): each task started only after the ones it needs, never more than three at once, each merged once, 72 tests, `PASS`, 16 minutes. The freeze commit was refused three times, because the documents
+    lay in the top folder (AM-113).
+  - *Existing code with a failing test and a wrong sentence in the brief:* the repair came first, then two tasks at once, then the command. The evaluator sent it back once, two repairs ran at once, 40 tests, `PASS`, 14 minutes. The first `begin` came before
+    `INTENT.md` existed and was closed empty (AM-112).
+  - *Killed while three tasks were built, then a new chat:* nothing went on running. The new chat found the run, built the three tasks again in new worktrees and kept the unfinished files of the old ones, 32 tests, `PASS`, 13 minutes in all.
+  - *Three sprints with "go on while green":* three plans, eleven merges, both prescribed pairs ran at once, an evaluation, a review and a sweep for each sprint, 40 tests, `PASS`, 28 minutes. In sprint 1 the review found three faults in rare paths one after
+    another. At the limit of two repairs the run made a diagnosis before the third.
+  - *Debug mode, for the first time from start to end,* on a prepared project with four planted faults: all four were repaired, each with a test that had failed, and a fifth, real one that nobody had planted. A rule that nothing in the project proves was left
+    alone and listed. 41 tests, `PASS`, 13 minutes. It showed the two faults of AM-114. It was not a real repository, so what the reports of debug mode say about themselves stays as it is.
