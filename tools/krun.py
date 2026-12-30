@@ -636,22 +636,26 @@ def verify_install(repo: Path, args: argparse.Namespace, deps: Deps) -> OpResult
 # What preflight and begin look at
 # --------------------------------------------------------------------------- #
 
-#: What Kata cannot do (DESIGN section 4). The operator hears it before a run, not after.
+#: What Kata cannot do (DESIGN section 4), on either host. The operator hears it before a run, not after.
 LIMITS = (
     "A change that an evaluator makes to the work is detected, not prevented.",
     "Edits inside installed packages are not detected, and neither are files that Git ignores.",
-    "On Codex, tests, scans and hooks run with the sandbox setting of the session. Its usual setting blocks every connection, also one on this machine; "
-    "with network access allowed they can reach the internet and other services on this machine.",
     "The push block guards against mistakes. It can be bypassed on purpose.",
     "In automatic mode the host can approve requests, also from workers, that Kata does not see.",
-    "A worker that is confirmed stopped means that nothing was found, not that nothing can be running. On Windows a stopped Codex worker can never "
-    "be confirmed, so a retry needs a new session.",
+    "A worker that is confirmed stopped means that nothing was found, not that nothing can be running.",
     "Kata cannot verify who typed an answer.",
-    "Submodules cannot be edited during a run on Codex.",
-    "Project hooks do not run for merges. Scripts outside the hook folder run as they are in the worktree.",
+    "Project hooks do not run for merges.",
     "A hostile worker that runs during an integration check could write into the folder that is being tested.",
     "A task check can be changed by a settings file that another worker planted above its worktree.",
     "Kata copies the changed and untracked files of the main checkout before a run. Files that Git ignores, such as .env, and later edits are not in the copy.",
+)
+#: What holds in addition where Codex conducts, or works for a run of Claude Code (``--codex-builds``).
+CODEX_LIMITS = (
+    "On Codex, tests, scans and hooks run with the sandbox setting of the session. Its usual setting blocks every connection, also one on this machine; "
+    "with network access allowed they can reach the internet and other services on this machine.",
+    "On Windows a stopped Codex worker can never be confirmed, so a retry needs a new session.",
+    "Submodules cannot be edited during a run on Codex.",
+    "Scripts outside the hook folder run as they are in the worktree.",
 )
 APPROVALS = "about 8 + 4 x tasks"
 
@@ -771,8 +775,9 @@ def preflight(repo: Path, known: Mapping, args: argparse.Namespace, deps: Deps) 
     runs = [{"runId": lock["runId"], "host": lock["host"], "openedAt": lock["openedAt"], "thisSession": session is not None and lock["session"] == session}
             for lock in krun_record.locks(repo)]
     if runs:
+        alone = "A run on Codex never works beside another one, and two" if "codex" in (args.host, *(run["host"] for run in runs)) else "Two"
         notes.append(f"Open runs in this repository: {', '.join(run['runId'] for run in runs)}. "
-                     "Resume one, or close it. A run on Codex never works beside another one, and two runs at once can get in each other's way.")
+                     f"Resume one, or close it. {alone} runs at once can get in each other's way.")
     last = _unmerged_last_run(repo, {run["runId"] for run in runs}, (head, start["commit"]), notes, deps)
     ignored = _is_ignored(repo, deps)
     if not ignored:
@@ -789,7 +794,7 @@ def preflight(repo: Path, known: Mapping, args: argparse.Namespace, deps: Deps) 
                     "network": info.network},
         "start": start, "main": {"branch": branch, "commit": head}, "openRuns": runs, "lastRun": last, "kataIgnored": ignored,
         "codexVersion": version, "approvals": APPROVALS,
-    }, notes=(*notes, *LIMITS))
+    }, notes=(*notes, *LIMITS, *(CODEX_LIMITS if args.host == "codex" else ())))
 
 
 def _unprotected(mode: str) -> str:
@@ -895,6 +900,8 @@ def begin(repo: Path, known: Mapping, args: argparse.Namespace, deps: Deps, call
         raise
     call.run_id = run_id
     call.notes += notes
+    if builds and host != "codex":  # preflight could not know that Codex takes part
+        call.notes += CODEX_LIMITS
     if status != "matches":
         call.notes.append("The approval mode is what the operator said. Kata could not check it.")
     known = run.record["integration"]

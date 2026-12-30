@@ -1315,15 +1315,30 @@ def test_l32_preflight_says_what_a_run_would_start_from_and_changes_nothing(fres
 
 #: One word or more for each limit of section 4 that the operator hears at the start.
 LIMITS = (
-    "detected, not prevented", "installed packages", "sandbox setting of the session", "bypassed on purpose", "automatic mode", "nothing was found", "who typed",
-    "ubmodule", "merge", "hostile worker", "settings file", "outside the hook folder", "Windows", "about 8 + 4 x tasks", "ignores",
+    "detected, not prevented", "installed packages", "bypassed on purpose", "automatic mode", "nothing was found", "who typed",
+    "merge", "hostile worker", "settings file", "about 8 + 4 x tasks", "ignores",
 )
+#: The same for those that hold only where Codex takes part.
+CODEX_LIMITS = ("sandbox setting of the session", "Windows", "ubmodule", "outside the hook folder")
 
 
 @pytest.mark.parametrize("host", ["codex", "claude"])
 def test_section_4_preflight_says_every_honest_limit(tmp_path, installed, capsys, host):
     notes = " ".join(preflight(Fresh(tmp_path, installed, capsys, host)).json["notes"])
     assert [word for word in LIMITS if word not in notes] == []
+    assert [word for word in CODEX_LIMITS if word in notes] == (list(CODEX_LIMITS) if host == "codex" else [])
+    assert ("Codex" in notes) is (host == "codex")
+
+
+def test_section_4_a_run_of_claude_code_with_codex_workers_hears_the_limits_of_codex(claude):
+    """``preflight`` cannot know yet that Codex takes part, so ``begin`` says them."""
+    notes = " ".join(claude.begin(codex_builds="").json["notes"])
+    assert [word for word in CODEX_LIMITS if word not in notes] == []
+
+
+def test_section_4_a_run_of_claude_code_alone_hears_nothing_about_codex(claude):
+    answer = claude.begin()
+    assert answer.exit == 0 and "Codex" not in " ".join([*answer.json["notes"], *preflight(claude).json["notes"]])
 
 
 def test_l11_preflight_shows_the_remote_branch_and_when_it_was_fetched(fresh):

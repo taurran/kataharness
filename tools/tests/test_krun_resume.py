@@ -713,6 +713,14 @@ def test_l4_a_damaged_hooks_file_counts_as_not_seen(tmp_path, content):
     assert status(kit).data["hooks"] == "not seen"
 
 
+def test_l4_a_run_of_claude_code_does_not_say_that_its_hooks_were_not_seen(tmp_path):
+    """Its hooks leave no file, so ``not seen`` would be said even after one that did run."""
+    kit = Kit(tmp_path, ONE, host="claude")
+    assert status(kit).data["hooks"] == "not recorded"
+    write(kit.repo / ".kata" / "hooks-seen" / f"{SESSION}.json", json.dumps({"session": SESSION}))
+    assert status(kit).data["hooks"] == "active"
+
+
 def test_l6_status_answers_for_every_session_and_writes_nothing(tmp_path):
     kit = Kit(tmp_path, TWO)
     kit.start()

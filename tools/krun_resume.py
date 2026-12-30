@@ -481,7 +481,7 @@ def no_record(repo: str | os.PathLike[str], run_id: str, host: str) -> Refusal:
 def op_status(run: Run, args: Namespace) -> OpResult:
     """Read-only. Answers for any session and for a closed run.
 
-    ``data``: ``host``, ``open``, ``thisSession`` (whether this session holds the run), ``hooks`` (``active`` or ``not seen``),
+    ``data``: ``host``, ``open``, ``thisSession`` (whether this session holds the run), ``hooks`` (:func:`hooks_state`),
     ``integration`` (``branch``, ``path``, ``commit``, ``check``), ``next`` (steps for the whole run, in order), ``tasks`` (each with ``state``,
     ``next``, ``agrees``, ``problems``, and ``attempt`` and ``path`` of the newest attempt), ``questions`` (the open ones) and ``problems``.
     """
@@ -517,14 +517,18 @@ def _is_new_session(run: Run, lock: Mapping) -> bool:
 
 
 def hooks_state(run: Run) -> str:
-    """``active`` only when a hook of Kata left its file for this session. Nothing depends on it (L4)."""
+    """``active`` only when a hook of Kata left its file for this session, otherwise ``not seen``. Nothing depends on it (L4).
+
+    Only the hooks for Codex leave one. In a run of Claude Code no file means nothing, so the answer is ``not recorded``.
+    """
+    unknown = "not seen" if run.record["host"] == "codex" else "not recorded"
     if not run.session or not _SESSION_NAME.fullmatch(run.session):
-        return "not seen"
+        return unknown
     try:
         seen = json.loads(krun_env.read_in(run.repo, f".kata/hooks-seen/{run.session}.json"))
     except (OSError, ValueError, Refusal):
-        return "not seen"
-    return "active" if isinstance(seen, dict) and seen.get("session") == run.session else "not seen"
+        return unknown
+    return "active" if isinstance(seen, dict) and seen.get("session") == run.session else unknown
 
 
 # --------------------------------------------------------------------------- #
