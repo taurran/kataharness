@@ -220,7 +220,9 @@ def test_l29_the_look_up_runs_in_the_sandbox_of_the_session(make):
     assert project.problems() == []
     [command] = project.runner.commands
     before, after = command[:command.index("--")], kit.confined_command(command)
-    assert before[1:] == ["sandbox", "-C", str(project.root), "-P", ":workspace"]
+    assert before[1:6] == ["sandbox", "-C", str(project.root), "-P", ":workspace"]
+    names = [value.split(".")[2].split("=")[0] for value in before[7::2]]
+    assert set(before[6::2]) == {"-c"} and {"PYTHONPATH", "UV_OFFLINE", "UV_NO_SYNC", "KATA_CHECK_PYTHON"} <= set(names)  # AM-107
     assert after[:5] == [project.env()["KATA_CHECK_PYTHON"], "-E", "-S", "-B", "-c"]
     assert after[6:] == [str(project.main), str(project.root), "pkg", "single"]
 

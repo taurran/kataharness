@@ -27,6 +27,7 @@ from collections.abc import Callable, Iterable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
+from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 if __name__ == "__main__":  # the proof starts this file with -I, which leaves its own folder out
@@ -288,16 +289,20 @@ def _name(place: str) -> str | None:
 # --------------------------------------------------------------------------- #
 
 
-def sandbox_command(program: str, root: Path, setting: Setting, argv: Iterable[str], token: Callable[[int], str]) -> list[str]:
+def sandbox_command(
+    program: str, root: Path, setting: Setting, argv: Iterable[str], token: Callable[[int], str], values: Mapping[str, str] = MappingProxyType({})
+) -> list[str]:
     """``codex sandbox`` around ``argv``. The permission profile is always named (P57).
 
     Codex's own profiles start with ":" and cannot be redefined (P58). One with connections or rules for files gets a
     new random name each time, because a project's own Codex settings can widen a name that they know (P65, P66).
+    ``values`` are environment variables that must arrive although Codex can be set to drop them (AM-107).
     """
+    argv = [*(part for name, value in values.items() for part in ("-c", _variable(name, value))), "--", *argv]
     command = [program, "sandbox", "-C", str(root), "-P"]
     base = ":workspace" if setting.mode == WRITE else f":{setting.mode}"
     if setting.mode == FULL_ACCESS or not (setting.network or setting.files):
-        return [*command, base, "--", *argv]
+        return [*command, base, *argv]
     name = "k" + token(16)
     command += [name, "-c", f'permissions.{name}.extends="{base}"']
     if setting.network:
@@ -305,7 +310,21 @@ def sandbox_command(program: str, root: Path, setting: Setting, argv: Iterable[s
     if setting.files:
         table = ", ".join(f'{json.dumps(place, ensure_ascii=False)}="{access}"' for place, access in _placed(root, setting))
         command += ["-c", f"permissions.{name}.filesystem={{{table}}}"]
-    return [*command, "--", *argv]
+    return [*command, *argv]
+
+
+def _variable(name: str, value: str) -> str:
+    return f"shell_environment_policy.set.{name}={json.dumps(value, ensure_ascii=False)}"
+
+
+def _own_values(env: Mapping[str, str], deps: Deps) -> dict[str, str]:
+    """What Kata itself added or changed in the environment of a check.
+
+    Codex passes on the rest as the operator set it (``shell_environment_policy``). ``PATH`` has its own way (AM-89).
+    """
+    before = operator_environ(deps.environ)
+    return {name: value for name, value in sorted(env.items())
+            if before.get(name) != value and name.upper() != "PATH" and re.fullmatch(r"[A-Za-z0-9_-]+", name)}
 
 
 def _placed(root: Path, setting: Setting) -> list[tuple[str, str]]:
@@ -336,7 +355,8 @@ def confined(
         raise ValueError("no command to run")
     program, folder, setting = _ready(run, root, deps, notes)
     command, env = _own_path(run, command, env, deps)
-    return deps.run(sandbox_command(program, folder, setting, command, deps.token), cwd=folder, env=env, timeout=timeout)
+    full = sandbox_command(program, folder, setting, command, deps.token, _own_values(env, deps))
+    return deps.run(full, cwd=folder, env=env, timeout=timeout)
 
 
 def _own_path(run: Run, command: list[str], env: Mapping[str, str], deps: Deps) -> tuple[list[str], Mapping[str, str]]:

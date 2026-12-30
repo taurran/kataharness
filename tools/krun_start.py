@@ -273,6 +273,8 @@ def _check_origins(run: Run, root: Path) -> Question | None:
         "pyproject.toml of the runner's folder in the main checkout, or an environment from an approved install. Put it in order, then answer, and "
         "start-checks looks again.",
     ]
+    if run.record["host"] == "codex":
+        lines.append("If Codex's config.toml has include_only under [shell_environment_policy], it must also name PYTHONPATH.")
     return Question("import-origins", "\n".join(lines), (STOP, "check again"), dict.fromkeys(item for problem in problems for item in problem.items))
 
 

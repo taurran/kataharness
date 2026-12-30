@@ -148,12 +148,13 @@ def runner() -> Runner:
 def project(tmp_path, runner):
     """(run, worktree, program) with a recorded runner instead of ``codex``."""
     program = program_in(tmp_path / "bin")
-    deps = kit.make_deps(run=runner, environ={"PATH": str(program.parent), "GIT_DIR": "wrong", "KEEP": "yes"})
+    deps = kit.make_deps(run=runner, environ={"PATH": str(program.parent), "GIT_DIR": "wrong", "KEEP": "yes", "A": "1"})
     run, worktree = make_run(tmp_path, deps)
     return run, worktree, program
 
 
 def confined(run, root, argv=("true",), **options):
+    """A check with an environment that Kata did not change; ``project`` has the same "A"."""
     return krun_sandbox.confined(run, root, list(argv), {"A": "1"}, 9, deps=run.deps, **options)
 
 
@@ -393,7 +394,7 @@ def test_am_104_an_opened_folder_that_codex_takes_for_a_pattern_is_left_out_and_
 def test_am_105_a_project_whose_name_codex_takes_for_a_pattern(tmp_path, runner):
     """A closed place is written so that it means exactly this name. One that is read-only cannot be, and that is said."""
     program = program_in(tmp_path / "bin")
-    run, worktree = make_run(tmp_path / "app [old]", kit.make_deps(run=runner, environ={"PATH": str(program.parent)}))
+    run, worktree = make_run(tmp_path / "app [old]", kit.make_deps(run=runner, environ={"PATH": str(program.parent), "A": "1"}))
     session(run, None, usual_profile(run, rule(run.repo / "secret", "deny")))
     confined(run, worktree)
     assert passed_on(runner)[2] == {str(place / "secret").replace("[", "[[]"): "deny" for place in (run.repo, worktree)}
@@ -879,7 +880,7 @@ def test_l22_the_probe_gets_main_a_sibling_and_common(project, runner):
     script = os.path.realpath(krun_sandbox.__file__)
     assert command[command.index("--") + 1:][:6] == (sys.executable, "-I", "-B", script, "--probe", "blocked")
     assert runner.options[0]["cwd"] == worktree
-    assert runner.options[0]["env"] == {"PATH": run.deps.environ["PATH"], "KEEP": "yes"}
+    assert runner.options[0]["env"] == {"PATH": run.deps.environ["PATH"], "KEEP": "yes", "A": "1"}
 
 
 def test_l22_an_error_while_proving_leaves_nothing_behind(project, runner):
@@ -1387,6 +1388,33 @@ def test_l22_real_check_root_outside_the_project(real):
 
 
 @pytest.mark.codex_local
+def test_am_107_what_kata_sets_is_named_and_nothing_else(project, runner):
+    run, worktree, _ = project
+    run.deps = replace(run.deps, environ={**run.deps.environ, "OTHER": "before"})
+    env = {**run.deps.environ, "OTHER": 'a "b" \\ ü', "PYTHONPATH": "src", "PATH": "/project", "ODD.NAME": "x"}
+    del env["GIT_DIR"]
+    krun_sandbox.confined(run, worktree, ["true"], env, 9, deps=run.deps)
+    given = [value for flag, value in zip(runner.commands[-1], runner.commands[-1][1:], strict=False) if flag == "-c" and value.startswith("shell_")]
+    if os.name == "nt":
+        given = [value for value in given if "PYTEST_DEBUG_TEMPROOT" not in value]
+    assert [tomllib.loads(value) for value in given] == [
+        {"shell_environment_policy": {"set": {"OTHER": 'a "b" \\ ü'}}}, {"shell_environment_policy": {"set": {"PYTHONPATH": "src"}}}]
+
+
+@pytest.mark.codex_local
+@posix_only
+@pytest.mark.parametrize("policy", ['inherit = "core"', 'inherit = "none"', 'exclude = ["PYTHON*", "UV_*"]', 'set = { PYTHONPATH = "other", MINE = "kept" }'])
+def test_am_107_real_checks_keep_what_kata_sets_whatever_codex_drops(real, policy):
+    """The operator's rule for environment variables stays in force for everything else."""
+    run, worktree, _ = real
+    Path(run.deps.environ["CODEX_HOME"], "config.toml").write_text(f"[shell_environment_policy]\n{policy}\n", encoding="utf-8")
+    run.deps = replace(run.deps, environ={**run.deps.environ, "OF_THE_OPERATOR": "x"})
+    env = {**run.deps.environ, "PYTHONPATH": "/a b:/c", "UV_OFFLINE": "1"}
+    done = krun_sandbox.confined(run, worktree, ["/bin/sh", "-c", 'echo "$PYTHONPATH|$UV_OFFLINE|$OF_THE_OPERATOR|$MINE"'], env, 60, deps=run.deps)
+    theirs = "" if "inherit" in policy else "x"
+    assert done.out.strip() == f"/a b:/c|1|{theirs}|{'kept' if 'MINE' in policy else ''}", done
+
+
 @posix_only
 def test_l22_real_project_in_a_temporary_folder_is_not_protected(real, tmp_path):
     run, worktree = make_run(tmp_path / "project", real[0].deps)
