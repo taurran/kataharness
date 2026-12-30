@@ -163,7 +163,8 @@ re-implement engine logic here — call the engine.
 **Public engine surfaces (verify-before-reuse — `protocol/reuse-claims.md`; cited by stable symbol name,
 not line number, per the cite-by-anchor discipline — line numbers drift, names don't):**
 
-- `run_preflight(repo_root, *, kata_config, runner, snyk_check, sandbox_check, home_dir, approved_hash_path, project_path, branch) -> dict`
+- `run_preflight(repo_root, *, kata_config, runner, snyk_check, sandbox_check, home_dir, approved_hash_path, project_path, branch) -> dict`. Pass `repo_root` as an absolute path.
+  The engine's own runner starts every program there; a `runner` of your own must do the same.
   — the deterministic PRE-FLIGHT engine. Returns the N3 `preflight.json` schema dict.
 - `preflight_required(repo_root) -> bool` — True iff `kata.dependencies.json` is present at `repo_root`.
   Used by `kata-orchestrate` Preconditions (N5) to determine whether the gate applies.

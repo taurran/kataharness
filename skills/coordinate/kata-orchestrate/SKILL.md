@@ -508,8 +508,8 @@ sweep** as the board so the first dispatch starts from an empty roster.
      `kata-orient`, not here (D24d). No `kata.graph.json` / module files ⇒ kata-orient degrades to the vertical
      rollup; never blocks a dispatch.
    - **IaC activation (per dispatch, N4 — ADDITIVE; BC: no IaC ⇒ unchanged):** call
-     `iac_detect.classify_task(task.owned_files, overrides=<kata.config.iac.forceClassify or None>)` on the
-     task's owned file list. **`forceClassify` (the operator's glob→kind override map) MUST be passed** — it is
+     `iac_detect.classify_task(task.owned_files, overrides=<kata.config.iac.forceClassify or None>, root=<absolute path of the integration worktree>)` on the
+     task's owned file list. A template that the task will only create does not exist yet and raises `FileNotFoundError`: classify it by the plan or with `forceClassify`. **`forceClassify` (the operator's glob→kind override map) MUST be passed** — it is
      the documented mitigation for auto-detection false-negatives (MAJOR-5); a matched override wins over
      auto-detection. An **empty set ⇒ no IaC in this task — all downstream behavior unchanged (BC)**.
      A non-empty set ⇒ inject the matching IaC specialist profile alongside `[[kata-tdd]]` in the worker's
@@ -1588,7 +1588,7 @@ After the frontier drains (all tasks integrated), in this order. The calls are t
 1. Commit your own notes, such as `DEFERRED.md` and `ASSUMPTIONS.md`: `krun commit --kind closeout --file <file> --message "<message>"`.
 2. `krun integration-check`, always after the last commit, so that `RESULT.json` names the present commit (steps 1 and 2 below).
 3. `krun check --level mutation --select <specs file>` for a code-bearing run (step 2), then the other evidence files (steps 3 and 4).
-4. `krun fingerprint --role evaluator`, `krun check --level evaluation --fingerprint <N>`, the evaluator and `krun verdict --fingerprint <N> --evaluator PASS` (step 5).
+4. `krun fingerprint --role evaluator`, `krun check --level evaluation --fingerprint <N>`, the evaluator and `krun verdict --fingerprint <N> --evaluator PASS --report <file>` (step 5).
 5. `krun fingerprint --role red-team`, the red team, `krun fingerprint --compare <N>` (step 7).
 6. `krun save`, the closeout commit, `krun sweep`, `krun close` (step 8).
 
@@ -1691,7 +1691,8 @@ From the fingerprint of the evaluator or the red team until its comparison, comm
    - **Claude Code: the evaluator,** as [[kata-evaluate]] says, with `gate_emit --out .kata/reports/evaluation`, never over `RESULT.json`. When it has reported, you register that result:
      `krun record-check --level evaluation --fingerprint <N> --result <absolute path>/.kata/reports/evaluation/RESULT.json`.
 
-   Then close it: `krun verdict --fingerprint <N> --evaluator PASS`, or `--evaluator NEEDS_WORK` if the evaluator said so. Add `--unverified "<criterion>"` for each criterion that nobody saw, also for one that
+   Write the evaluator's whole answer, unchanged, to `.kata/reports/evaluation/evaluator.md` in the integration worktree; the red team and a repair read the copy that
+   `report` in the next answer names, below `<run>`. Then close it: `krun verdict --fingerprint <N> --evaluator PASS --report <absolute path of that file>`, or `--evaluator NEEDS_WORK` if the evaluator said so. Add `--unverified "<criterion>"` for each criterion that nobody saw, also for one that
    only a skipped test covers: `krun` lists the skipped tests, but cannot know which criterion they belong to. `krun` answers with one of four results. Only `PASS` exits 0.
 
    | Result | What follows |

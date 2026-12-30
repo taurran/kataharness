@@ -930,7 +930,7 @@ PROTOCOL_PINNED_CLAUSES: dict[str, list[str]] = {
 PROTOCOL_FINGERPRINTS: dict[str, str] = {
     "advice.md": "c811801ef8701f0873a8e2dc9edd093da891d17a1c1eb250e1fd8fdca69f500a",
     "authored-artifact-gate.md": "236bcdffbca4359034d1424d4b3879970030ade48f8274c623175bad427c7699",
-    "board.md": "30df4ea775519fdb3709c7d9ddd0e6982a38189f9b23ae9a47cf018035d310ba",
+    "board.md": "e6e64cec234d33d15f25d245248767c43a5f2b4e1e19f990cc2cda09e9fc0585",
     "dependencies.md": "8bf904f7e5197aa59cb71d4c442f399589e27c24888c242885781658102e723e",
     "engram.md": "ad01a873d4aff387c85f3798db7494ed6750aab4c1054b876e9282c9fbf2d879",
     "escalation.md": "ac9724a093c7f4890fbe567efec8849465517b36cb4f048f1842b9348e116a76",

@@ -276,6 +276,7 @@ it, because it could restart work past an approval stop. `begin` needs that answ
 | `messages/<n>` | Commit messages (L26) |
 | `evidence/<n>/` | Copy of gate evidence taken with "before" fingerprint `<n>` |
 | `fingerprints/<n>.json` | Fingerprints (L18) |
+| `fingerprints/<n>.md` | What the evaluator wrote (`verdict --report`) |
 | `safety/` | `manifest.json` and `files/` (L15) |
 | `diffs/<name>.patch`, `diffs/<name>/` | Saved differences and untracked files |
 | `results/<n>.json`, `results/<n>.log` | Check and hook results |
@@ -834,7 +835,7 @@ Missing, renamed, disabled or not run at the final evaluation counts as failing.
 and closeout lists it with the operator's quote. At the fix limit the operator may stop or skip it; unattended, the run ends
 incomplete.
 
-*Overall result.* `krun verdict --fingerprint N --evaluator PASS|NEEDS_WORK [--unverified AC]...` compares the fingerprint and
+*Overall result.* `krun verdict --fingerprint N --evaluator PASS|NEEDS_WORK [--report F] [--unverified AC]...` compares the fingerprint and
 returns, in this order: void; a refusal (exit 2, the fingerprint stays open) if no full evaluation check is stored for that
 fingerprint at the recorded integration commit, or only a partial one; `NEEDS_WORK` if the evaluator said so, any full evaluation check for that fingerprint failed, even if a later one passed, or an expected-to-fix test is
 not passing; `UNVERIFIED` if any criterion is unverified; otherwise `PASS`. `UNVERIFIED` is neither pass nor needs-work. Red-team
@@ -1025,7 +1026,7 @@ All operations take `--repo <main>` and, except `preflight`, `verify-install` an
 | `restore-integration` | `[--fingerprint N]` | L14 |
 | `check` | `--level evaluation\|mutation [--fingerprint N] [--select ...]` | L21 |
 | `fingerprint` | `--role R` or `--compare N` | L18 |
-| `verdict` | `--fingerprint N --evaluator PASS\|NEEDS_WORK [--unverified AC]...` | Overall result (L24) |
+| `verdict` | `--fingerprint N --evaluator PASS\|NEEDS_WORK [--report F] [--unverified AC]...` | Overall result (L24) |
 | `install-packages` | `--task --approved "<answer>"` | L28, L29 |
 | `register-copy` | `--purpose mutation`, or `--purpose benchmark --path` | L19. For `mutation` it returns the folder |
 | `record-commit` | `--kind task\|freeze\|contract\|closeout --commit [--task]` | Claude-conducted runs (L17) |
@@ -1668,4 +1669,6 @@ offline experiment before it was written.
 | AM-106 | L30 | Found by the first real run on Claude Code. The load guard finds the skills through Claude Code's links, because the installed copy for Claude Code holds none. The skills say how the installed copy's other tools are started, how a Python `.venv` is used from a worktree, which agent type can evaluate, how to read `withinFootprint`, where the plan's summary goes, and when the file of validation misses is committed. No test can reach the real folder of installed copies any more. |
 | AM-107 | L22, L23, L29 | What Kata sets in the environment of a check or hook is named in the call of `codex sandbox`. Found by the first real run on Windows: Codex was set to `inherit = "core"`, which dropped `PYTHONPATH`, so `start-checks` stopped at `import-origins`. It was the same on macOS, and `UV_OFFLINE` was dropped too. |
 | AM-108 | L18, L19, L17 | Two silent gaps are said or closed. **Cleanup:** files of Kata below `.kata/` no longer keep a finished worktree where Git does not ignore them; they are saved in the record first, as before. A freeze commit says when the line for `.kata` is only in the main checkout. **Red team:** after `PASS` or `UNVERIFIED`, `verdict` names it as the next step, and `sweep` and `close` say when none has looked at the final result. It stays a judgment of the conductor, so nothing is refused. Found by a real run whose terminal window was closed twice: ten finished worktrees stayed, and one run ended without a red team and without a word about it. |
+| AM-109 | L7, L10, L17 | The texts now say what `krun` and the tools do: the authors of design and plan are started with the agent tool of the host and write one draft; the board lies in `<main>/.kata` and `concurrency.json` in the integration worktree; the closeout commit comes before the sweep; no manifest without external dependencies, and the conductor records the approval of one; the red team answers SHIP or HOLD; `kata-diagnose` defaults to `full` and only diagnoses when it is started for a verdict; a subagent never answers for the operator. A locked absolute states its scope before the freeze, and the evaluator holds the build to that wording; only a recorded decision of the operator authorizes a deviation. The first real run on Claude Code followed wrong or contradictory texts and needed six repairs, all but one because of one locked absolute without a scope. |
+| AM-110 | L4, L21, L24, section 4 | Evidence says what it proves. `concurrency.json` pairs each `CLAIM` with its own `DONE` and names those without one. `verdict --report F` keeps what the evaluator wrote as `<run>/fingerprints/<n>.md`. A mutation record names its file, line, test command and commit; a mutant with a syntax error is no proof, and where a Python file would not parse without the line, `pass` or `if False:` takes its place. `preflight` names the limits of Codex only for Codex, and `begin --codex-builds` names them on Claude Code. `status` says `not recorded` about the hooks of a Claude run. `run_preflight` works in the project's root, and `classify_task` takes `root`. Before, repairs looked like parallel work, the evaluator's words were lost, a proof could not be tied to a commit, and a syntax error counted as proof. |
 | AM-38 | Front text, sections 6 and 13 | Stale text corrected | Consistency | C-m7 |

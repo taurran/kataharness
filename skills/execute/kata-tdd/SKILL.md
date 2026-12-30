@@ -73,9 +73,12 @@ mechanism for the PROVE step — not a manual hand-edit.  It automates the full 
 (the D1 phantom-corruption fix — the live tree is never written): (1) copies the project root
 (marker-derived from `pyproject.toml`/`.git`, or explicit `project_root=`) to a temp tree and
 path-redirects `test_cmd` into it; (2) runs the redirected command on the pristine copy →
-`baseline_passed`; (3) applies `mutation_check.apply_line_removal` and writes the mutated text to
-the SANDBOX copy; (4) runs again → `mutated_passed`; (5) removes the sandbox in `finally`;
-(6) returns the `mutation_check.mutation_verdict` dict `{testWentRed, nonVacuous}`.
+`baseline_passed`; (3) removes the line, or puts `pass` or `if False:` in its place where a Python file
+would not parse without it (`replacedBy`), and writes the result to the SANDBOX copy; (4) runs again → `mutated_passed`; (5) removes the sandbox in `finally`;
+(6) returns `{testWentRed, nonVacuous}` with the facts of the proof: `file`, `line`, `lineNumber`, `testCmd`, `commit`, `uncommitted`, `mutantParses`.
+
+`mutantParses: false` means that the file had a syntax error without the line. Every test fails then, so it is no proof: name another line. `null` means that Kata has no
+parser for this language: look at the test's output and make sure that it did not go red through a syntax error.
 
 **Name the interpreter in every proof command:** the Python of the project's own environment, as an absolute path.
 The sandbox excludes `.venv`, and that path survives redirection by design, so the proof reuses the live environment. A bare

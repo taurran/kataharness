@@ -969,7 +969,8 @@ def op_stop_check(run: Run, args: Namespace) -> OpResult:
         elsewhere = []
         notes.append(f"Programs elsewhere in the project could not be listed: {refusal.message}")
     if status != "confirmed":
-        notes.append("Nothing shows that the worker has stopped, so no replacement may start. Ending the host's session stops its programs.")
+        notes.append("Nothing shows that the worker has stopped, so no replacement may start. Ending the host's session stops its programs. "
+                     "If that session has ended already, wake the worker if you can, ask it whether its programs have ended, and call this again with its answer.")
     facts = {**_stop_facts(run, args.task, attempt), "status": status, "found": _programs(found), "elsewhere": _programs(elsewhere)}
     return OpResult(facts, exit=0 if status == "confirmed" else 1, notes=tuple(notes))
 

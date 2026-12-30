@@ -80,7 +80,7 @@ folder, `<common>/kata/runs/<run-id>/` (`protocol/state.md`, *The run record*). 
 - `notRun` names the tests that the operator skipped (`choices`, kind `skip-test`). `tests` gives the state of every test. A test that the operator skipped is
   "not run": it is neither a failure nor evidence. Any other skipped test counts as before (item 2).
 - `profile: null` means that Claude Code registered the result. Kata checked its numbers and its commit, not how it was made. A registered mutation result has
-  `commit: null`, so check yourself that the proof belongs to the commit you grade.
+  a `commit` only if every record was made at that commit without other changes. If it is `null`, compare `file`, `line` and `commit` of each record with the commit you grade.
 - `withinFootprint` in `footprint.json` covers the plan's files and Kata's own commits. A file outside does not fail the check. You judge it in item 4.
   On Claude Code `gate_emit` knows only the paths of `--footprint`, so Kata's own commits (`.planning/`, `CONTEXT.md`, `.gitignore`) make it `false` and the exit code 1
   although the tests passed. Look at `outOfFootprint`: if it names only such files, item 4 holds.
@@ -242,7 +242,7 @@ to the emitter):
 |---|---|---|
 | Gate result | `.kata/RESULT.json` | The pinned `run_result.build_result` schema (see table above) |
 | Footprint manifest | `.kata/footprint.json` | `footprint`, `changed`, `inFootprint`, `outOfFootprint`, `withinFootprint`, `diffstat`, `codeBearing` (bool — present when produced by MAJOR-3+; absent in older artifacts) |
-| Mutation proof | `.kata/mutation.json` | `records` (list of `{testWentRed, nonVacuous}`) + `allNonVacuous` (bool) — **REQUIRED for any run that introduces or changes executable logic** (`allNonVacuous: true` must be present; absent or `false` ⇒ rubric item 1 is NEEDS_WORK); exempt for pure data/config/docs tasks |
+| Mutation proof | `.kata/mutation.json` | `records` (list of `{testWentRed, nonVacuous, …}`; each also names `file`, `line`, `lineNumber`, `testCmd`, `commit` and `uncommitted`. `mutantParses: false` means a syntax error without the line, so it is no proof; `null` means that Kata has no parser for the language: look at the test's output yourself) + `allNonVacuous` (bool) — **REQUIRED for any run that introduces or changes executable logic** (`allNonVacuous: true` must be present; absent or `false` ⇒ rubric item 1 is NEEDS_WORK); exempt for pure data/config/docs tasks |
 | Concurrency evidence | `.kata/concurrency.json` | None on Codex: the attempts in the run record take its place. `maxInFlight` (int), `genuinelyParallel` (bool), `workerCount` (int), `workers` (map of task-id → `{agent, start, end, sec}`), `overlaps` (list of `[iso-start, iso-end]` windows where ≥2 workers were in-flight), `source` (string); emitted by the canonical snippet in `protocol/board.md` (Concurrency evidence) |
 | IaC findings | `.kata/iac.json` | `tasks` (list of per-task entries, schema `protocol/iac-safety.md §7`): each entry carries `taskId`, `kind`, `scanner` (counts + `wired` bool), `smells`, `destructive`, and `verdict:"pass"\|"fail"\|"escalate"`. **Present only when IaC-classed tasks ran; absent on non-IaC runs (N/A — not a failure, BC, MINOR-7).** |
 
@@ -265,7 +265,8 @@ entry per `protocol/iac-safety.md §7` and apply these default-FAIL rules:
 **Absent / malformed `.kata/iac.json` — do NOT trust presence alone (reproduce, item 9).** Presence-of-artifact
 cannot distinguish "no IaC ran" from "the IaC gate was skipped or crashed without emitting." So **independently
 re-derive** whether the run touched IaC: classify the footprint's changed files (`.kata/footprint.json` →
-`changed`) with `iac_detect.classify_task(changed)`.
+`changed`) with `iac_detect.classify_task(changed, root=<absolute path of the graded worktree>)`. Leave out files that the change deleted and look at
+those yourself: a deleted `.yaml`, `.yml`, `.json` or `.template` file raises `FileNotFoundError`.
 - changed files classify as IaC **and** `.kata/iac.json` is absent or malformed ⇒ **NEEDS_WORK** (the IaC gate
   did not run / did not emit — it cannot pass as "no IaC"; symmetric with the malformed-RESULT.json rule above).
 - no changed file classifies as IaC **and** `.kata/iac.json` absent ⇒ **N/A — not a failure** (BC, MINOR-7).
@@ -301,8 +302,9 @@ used for rubric items 1–2 so the record is self-contained.
 **Unverified criteria.** Name each one, with its surface or its skipped tests. Kata cannot know which test covers what: if you leave one out, the run gets a
 clean result that it did not earn. Your PASS with such a list is not a pass of the run.
 
-**The conductor** then asks for the overall result, with one `--unverified` for each criterion on the list:
-`krun verdict --fingerprint <N> --evaluator PASS --unverified "<criterion>"`, or `krun verdict --fingerprint <N> --evaluator NEEDS_WORK`.
+**The conductor** then writes your whole answer, unchanged, to `.kata/reports/evaluation/evaluator.md` in the integration worktree and asks for the overall result, with
+one `--unverified` for each criterion on the list: `krun verdict --fingerprint <N> --evaluator PASS --report <absolute path of that file> --unverified "<criterion>"`, or
+the same with `--evaluator NEEDS_WORK`. Kata keeps a copy for each round; `report` in the answer names it, below the run's record.
 
 ### What `krun verdict` answers
 Only a clean pass gives exit 0. Exit 1 means one of the other three results. Exit 2 with `no-evaluation-check` means that the full evaluation check of this commit is

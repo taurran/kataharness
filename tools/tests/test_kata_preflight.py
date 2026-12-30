@@ -15,6 +15,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import shlex
+import sys
 from pathlib import Path
 
 import pytest
@@ -961,6 +964,29 @@ class TestTargetEnvProbe:
         assert result["status"] == "degraded"
         assert result["targetEnv"]["runnable"] is False
         assert any("target" in w.lower() or "gate" in w.lower() for w in result["warnings"])
+
+    @pytest.mark.parametrize("program", ["named in full", "below the project"])
+    def test_gate_runs_in_the_project_from_whatever_folder(self, repo: Path, fake_home: Path, tmp_path, monkeypatch, program):
+        """First run on Claude Code, point 27: a gate with relative paths read as ``degraded`` from another folder."""
+        _mp, ap = _setup_repo(repo, [])
+        (repo / "check.py").write_text("print('ok')\n", encoding="utf-8")
+        gate = f"{shlex.quote(Path(sys.executable).as_posix())} check.py"
+        if program == "below the project":
+            if os.name == "nt":
+                pytest.skip("needs a program that is a text file")
+            (repo / "run-gate").write_text("#!/bin/sh\ntest -f check.py\n", encoding="utf-8")
+            (repo / "run-gate").chmod(0o755)
+            gate = "./run-gate"
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        monkeypatch.chdir(elsewhere)
+        cfg = {"preflight": {"allowed_registries": [], "scan_required": False, "sandbox_required": False},
+               "target": {"kind": "existing", "baselineGate": gate}}
+        result = pf.run_preflight(repo, kata_config=cfg, approved_hash_path=ap, home_dir=fake_home, sandbox_check=lambda: True)
+        assert (result["status"], result["targetEnv"]["runnable"], result["warnings"]) == ("ready", True, [])
+        (repo / "check.py").unlink()
+        result = pf.run_preflight(repo, kata_config=cfg, approved_hash_path=ap, home_dir=fake_home, sandbox_check=lambda: True)
+        assert (result["status"], result["targetEnv"]["runnable"]) == ("degraded", False)
 
     def test_no_target_config_targetenv_is_none(self, repo: Path, fake_home: Path):
         mp, ap = _setup_repo(repo, [])

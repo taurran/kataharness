@@ -647,7 +647,8 @@ def test_l23_copy_imports_the_mutated_module_with_pythonpath_on_the_project(tmp_
 
     no_kata.setenv("KATA_COPY_ROOT", str(root / ".kata" / "copies"))
     result = mutation_run.prove_non_vacuous(str(source), line, cmd)
-    assert result == {"testWentRed": True, "nonVacuous": True}
+    assert result == {"testWentRed": True, "nonVacuous": True, "file": "src/calc.py", "line": line, "lineNumber": 3, "testCmd": cmd,
+                      "commit": None, "uncommitted": None, "mutantParses": True}
     assert line in source.read_text(encoding="utf-8")
     assert list((root / ".kata" / "copies").iterdir()) == []
 
@@ -871,7 +872,11 @@ def test_bc_9_without_the_variables_nothing_is_different(tmp_path, no_kata):
     class _Ok:
         returncode = 0
 
+    real_run = subprocess.run
+
     def spy_run(cmd, **kwargs):
+        if isinstance(cmd, list):  # Git, asked for the commit of the record
+            return real_run(cmd, **kwargs)
         copy = Path(kwargs["cwd"])
         calls.append((cmd, kwargs, sorted(p.name for p in copy.iterdir())))
         return _Ok()
@@ -920,8 +925,9 @@ def test_l21_command_writes_the_records_of_prove_many(tmp_path, no_kata):
     out = root / ".kata" / "records.json"
     done = start([good], out)
     assert done.returncode == 0, done.stderr
-    assert out.read_text(encoding="utf-8") == (
-        '[\n  {\n    "nonVacuous": true,\n    "testWentRed": true\n  }\n]\n')
+    record = {"nonVacuous": True, "testWentRed": True, "file": "src/calc.py", "line": good["asserted_line"], "lineNumber": 3, "testCmd": cmd,
+              "commit": None, "uncommitted": None, "mutantParses": True}
+    assert out.read_text(encoding="utf-8") == json.dumps([record], indent=2, sort_keys=True) + "\n"
 
     done = start([empty, good], out)
     assert done.returncode == 1, "a test that proves nothing is a failure"
@@ -970,3 +976,66 @@ def test_l21_command_leaves_no_older_records_after_an_error(tmp_path, no_kata, c
     assert mutation_run.main(["--specs", str(tmp_path / "bad.json"), "--out", str(out)]) == 2
     assert mutation_run.main(["--specs", str(specs), "--out", str(specs)]) == 2
     assert specs.is_file(), "the specs file is never removed or replaced"
+
+
+# ---------------------------------------------------------------------------
+# What a record says about its proof (first run on Claude Code, point 12)
+# ---------------------------------------------------------------------------
+
+def _repository(root: Path) -> tuple[Path, str, str]:
+    """The project of ``_importing_project`` in a folder of a repository, its command and its commit."""
+    source, cmd = _importing_project(root / "app")
+
+    def git(*args: str) -> str:
+        return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, check=True).stdout.strip()
+    git("init", "-q")
+    for name, value in (("user.email", "t@example.invalid"), ("user.name", "t"), ("commit.gpgsign", "false"), ("core.autocrlf", "false")):
+        git("config", name, value)
+    git("add", "-A")
+    git("commit", "-q", "-m", "base")
+    return source, cmd, git("rev-parse", "HEAD")
+
+
+def test_a_record_names_file_line_test_and_commit(tmp_path, no_kata):
+    import mutation_run
+
+    source, cmd, commit = _repository(tmp_path)
+    no_kata.setenv("PYTHONPATH", "src")
+    spec = {"source_path": str(source), "asserted_line": "    total += 0 if a else 1", "test_cmd": cmd}
+    (tmp_path / ".kata").mkdir()
+    (tmp_path / ".kata" / "specs.json").write_text("[]", encoding="utf-8")  # Kata's own files do not make it another state
+    [record] = mutation_run.prove_many([{**spec, "tests": ["check.py"]}])
+    assert record == {"testWentRed": True, "nonVacuous": True, "file": "app/src/calc.py", "line": spec["asserted_line"], "lineNumber": 3,
+                      "testCmd": cmd, "tests": ["check.py"], "commit": commit, "uncommitted": False, "mutantParses": True}
+    (tmp_path / "app" / "check.py").write_text("import calc\nassert calc.add(0, 1) > 1\n", encoding="utf-8")
+    [record] = mutation_run.prove_many([spec])
+    assert (record["commit"], record["uncommitted"]) == (commit, True) and "tests" not in record
+
+
+def test_red_only_through_a_syntax_error_is_no_proof(tmp_path, no_kata):
+    """The test asserts nothing about ``add``. It goes red because nothing can import the file any more."""
+    import mutation_run
+
+    source, cmd = _importing_project(tmp_path)
+    source.write_text("def add(a, b):\n    for _ in range(a):\n        b += 1\n    return b\n", encoding="utf-8")
+    (tmp_path / "check.py").write_text("import calc\n", encoding="utf-8")
+    no_kata.setenv("PYTHONPATH", "src")
+    record = mutation_run.prove_non_vacuous(str(source), "    for _ in range(a):", cmd)
+    assert (record["testWentRed"], record["mutantParses"], record["nonVacuous"]) == (True, False, False)
+    # The only line of a block: ``pass`` takes its place, and now it depends on the test.
+    empty = mutation_run.prove_non_vacuous(str(source), "        b += 1", cmd)
+    assert (empty["testWentRed"], empty["replacedBy"], empty["nonVacuous"]) == (False, "        pass", False)
+    (tmp_path / "check.py").write_text("import calc\nassert calc.add(1, 1) == 2\n", encoding="utf-8")
+    good = mutation_run.prove_non_vacuous(str(source), "        b += 1", cmd)
+    assert (good["testWentRed"], good["mutantParses"], good["nonVacuous"]) == (True, True, True)
+
+
+def test_a_language_without_a_parser_says_so(tmp_path):
+    import mutation_run
+
+    _write_project(tmp_path, _SOURCE)
+    source = tmp_path / "a.go"
+    source.write_text("package a\nfunc f() {\n}\n", encoding="utf-8")
+    answers = iter([True, False])
+    record = mutation_run.prove_non_vacuous(str(source), "}", "x", runner=lambda *_: next(answers))
+    assert (record["mutantParses"], record["nonVacuous"]) == (None, True)

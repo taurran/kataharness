@@ -6,8 +6,8 @@ classify_file when content is not supplied).
 
 Public API
 ----------
-classify_file(path, content=None) -> "terraform"|"cloudformation"|"cdk"|None
-classify_task(owned_files) -> set[str]
+classify_file(path, content=None, *, root=None) -> "terraform"|"cloudformation"|"cdk"|None
+classify_task(owned_files, overrides=None, *, root=None) -> set[str]
 force_classify(path, overrides) -> str|None
 scan_tf_plan(plan_json: dict) -> list[dict]
 scan_cfn_changeset(desc: dict) -> list[dict]
@@ -178,6 +178,8 @@ def _is_cfn_stateful(resource_type: str) -> bool:
 def classify_file(
     path: str | Path,
     content: str | None = None,
+    *,
+    root: str | Path | None = None,
 ) -> str | None:
     """Classify a single file as an IaC kind or None.
 
@@ -186,16 +188,18 @@ def classify_file(
                  ``content`` is supplied).
         content: File text.  When None, the file at ``path`` is read; the
                  caller must ensure the file exists.
+        root:    Folder that a relative ``path`` starts at, normally the top of the
+                 checkout that is judged.  Default: the current folder.
 
     Returns:
         ``"terraform"`` | ``"cloudformation"`` | ``"cdk"`` | ``None``.
 
     Raises:
-        ValueError: if ``path`` contains a ``..`` segment (CWE-23).
+        ValueError: if ``path`` or ``root`` contains a ``..`` segment (CWE-23).
         OSError:    if ``content`` is None and the file cannot be read.
     """
     # CWE-23: always validate the path (even when content bypasses the read).
-    safe = _safe_abs(path)
+    safe = _safe_abs(path if root is None else Path(root) / path)
     p = PurePath(path)
 
     # Case-insensitive matching: on Windows/macOS (and per CloudFormation, which
@@ -236,6 +240,8 @@ def classify_file(
 def classify_task(
     owned_files: list[str | Path],
     overrides: dict[str, str] | None = None,
+    *,
+    root: str | Path | None = None,
 ) -> set[str]:
     """Return the set of IaC kinds present across a task's owned files.
 
@@ -249,6 +255,11 @@ def classify_task(
     Args:
         owned_files: List of file paths belonging to the task.
         overrides:   Optional ``{glob: kind}`` force-classify map (``iac.forceClassify``).
+                     The globs are matched against the paths as given, without ``root``.
+        root:        Folder that relative paths start at.  Give the top of the checkout that
+                     holds the files unless that is the current folder: a template that is
+                     looked for in another folder raises ``FileNotFoundError``, because its
+                     kind is in its text and an unread file must not pass as "no IaC".
 
     Returns:
         A set of kind strings (subset of ``{"terraform","cloudformation","cdk"}``).
@@ -257,7 +268,7 @@ def classify_task(
     for f in owned_files:
         kind = force_classify(f, overrides) if overrides else None
         if kind is None:
-            kind = classify_file(f)
+            kind = classify_file(f, root=root)
         if kind is not None:
             kinds.add(kind)
     return kinds
