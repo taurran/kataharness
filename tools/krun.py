@@ -315,6 +315,7 @@ def _parser() -> tuple[_Parser, dict[str, argparse.ArgumentParser]]:
     one = operation("verdict")
     one.add_argument("--fingerprint", required=True, type=int)
     one.add_argument("--evaluator", required=True)
+    one.add_argument("--report")
     several(one, "--unverified")
 
     one = operation("install-packages")

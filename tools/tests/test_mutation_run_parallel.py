@@ -64,7 +64,9 @@ def test_parallel_matches_serial(tmp_path: Path) -> None:
 def test_default_call_is_unchanged(tmp_path: Path) -> None:
     specs = _specs(_project(tmp_path))
     out = mutation_run.prove_many(specs, runner=lambda cmd, cwd: True)
-    assert out == [{"testWentRed": False, "nonVacuous": False}] * 4
+    assert [{key: r[key] for key in ("testWentRed", "nonVacuous")} for r in out] == [{"testWentRed": False, "nonVacuous": False}] * 4
+    assert [(r["file"], r["line"], r["testCmd"]) for r in out] == [(f"m{i}.py", line, "dummy") for i, line in enumerate(_LINES)]
+    assert not any({"id", "carried", "baselinePassed", "tests"} & set(r) for r in out)
 
 
 def test_worker_env_applied_and_slots_never_shared(tmp_path: Path) -> None:
@@ -220,6 +222,7 @@ def test_since_carries_unchanged_and_reruns_changed_and_new(tmp_path: Path) -> N
         assert out[i]["nonVacuous"] == previous[out[i]["id"]]["nonVacuous"]
         assert out[i]["carried"]["base"] == base
         assert out[i]["carried"]["matched"] == []
+        assert (out[i]["commit"], out[i]["file"], out[i]["line"]) == (base, f"m{i}.py", _LINES[i])  # where it was proved
 
 
 def test_since_requires_repo(tmp_path: Path) -> None:

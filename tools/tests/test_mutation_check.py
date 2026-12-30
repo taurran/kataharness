@@ -1,3 +1,5 @@
+import pytest
+
 import mutation_check
 
 
@@ -215,3 +217,54 @@ def test_l29_named_test_really_runs_with_that_python(monkeypatch, tmp_path):
     monkeypatch.setenv("PATH", "")  # uv could not be found
     assert mutation_check.run_named_test("test_s.py", "test_exe", cwd=str(tmp_path)) is True
     assert mutation_check.run_named_test("test_s.py", "test_bad", cwd=str(tmp_path)) is False
+
+
+# --------------------------------------------------------------------------- #
+# A mutant with a syntax error proves nothing
+# --------------------------------------------------------------------------- #
+
+
+def test_a_mutant_that_does_not_parse_is_no_proof():
+    assert mutation_check.mutation_verdict(True, False, False) == {"testWentRed": True, "nonVacuous": False}
+    for known in (True, None):
+        assert mutation_check.mutation_verdict(True, False, known) == {"testWentRed": True, "nonVacuous": True}
+
+
+@pytest.mark.parametrize(("suffix", "source", "expected"), [
+    (".py", "x = 1\n", True), (".PY", "x = (\n", False), (".py", "\ufeffx = 1\r\n", True), (".py", "return 1\n", False), (".py", "x = '\0'\n", False),
+    (".ts", "const x: number = 1;\n", True), (".ts", "const x: number = {;\n", False), (".js", "const x = <b/>;\n", True), (".mjs", "f(\n", False),
+    (".go", "package main\n", None), (".tf", "}{\n", None), ("", "x = (\n", None),
+])
+def test_parses_knows_python_typescript_and_javascript(suffix, source, expected):
+    assert mutation_check.parses(source, suffix) is expected
+
+
+def test_plant_names_the_line_and_what_became_of_the_file():
+    text = "def f(a):\n    for _ in a:\n        a += 1\n    a += 2\n    return a\n"
+    assert mutation_check.plant(text, "    a += 2", ".py") == (text.replace("    a += 2\n", ""), {"lineNumber": 4, "mutantParses": True})
+    mutated, facts = mutation_check.plant(text, "    for _ in a:", ".py")
+    assert facts == {"lineNumber": 2, "mutantParses": False} and mutated == text.replace("    for _ in a:\n", "")
+    assert mutation_check.plant("package a\nfunc f() {\n}\n", "}", ".go")[1] == {"lineNumber": 3, "mutantParses": None}
+    assert mutation_check.plant("function f() {\n  return 1;\n}\n", "}", ".js")[1]["mutantParses"] is False
+
+
+@pytest.mark.parametrize("ending", ["\n", "\r\n", ""])
+def test_the_only_line_of_a_block_makes_room_for_pass(ending):
+    """Without anything in the block every test goes red, whatever it looks at."""
+    mutated, facts = mutation_check.plant(f"def f():\n    return 1{ending}", "    return 1", ".py")
+    assert mutated == f"def f():\n    pass{ending}"
+    assert facts == {"lineNumber": 2, "mutantParses": True, "replacedBy": "    pass"}
+
+
+@pytest.mark.parametrize(("head", "instead"), [("if a:  # why", "if False:"), ("while a:", "while False:"), ("for a in b:", None), ("iffy = [", None)])
+def test_the_head_of_a_condition_makes_room_for_false(head, instead):
+    """What it guards never happens then, which is what the proof of a guard is about."""
+    rest = "        return 1\n" if head.endswith((":", "why")) else "        1]\n"
+    mutated, facts = mutation_check.plant(f"def f(a):\n    {head}\n{rest}    return 2\n", f"    {head}", ".py")
+    assert facts.get("replacedBy") == (instead and f"    {instead}") and facts["mutantParses"] is (instead is not None)
+    assert mutated == f"def f(a):\n{f'    {instead}' + chr(10) if instead else ''}{rest}    return 2\n"
+
+
+def test_a_file_that_this_python_cannot_read_is_not_judged():
+    """The project may use syntax that Kata's own Python does not know."""
+    assert mutation_check.plant("x = 1\nmatch match match\n", "x = 1", ".py")[1] == {"lineNumber": 1, "mutantParses": None}

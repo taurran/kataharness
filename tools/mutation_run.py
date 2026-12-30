@@ -44,6 +44,14 @@ Environment of a prepared check (codex-host-parity L23, L28; unset ⇒ behaviour
   mutated copy would otherwise import the unmutated code.
 - ``KATA_PACKAGE_SOURCE``: the checkout whose installed ``node_modules`` the copy links to.
 
+Record of a proof
+-----------------
+``testWentRed`` and ``nonVacuous`` are the verdict.  The other fields say what was proved: ``file`` (from the top of the
+checkout), ``line`` and ``lineNumber``, ``testCmd`` as it was given, ``tests`` when the spec names them, ``commit`` (the
+checked-out commit) and ``uncommitted`` (whether anything outside ``.kata`` differed from it), both null when Git cannot
+say, and ``mutantParses``, with ``replacedBy`` when another line took the place of the removed one.  A mutant with a syntax error (``mutantParses: false``) is never non-vacuous.  Null means that
+Kata has no parser for the language: then only the test's own output shows why it went red.
+
 Command line
 ------------
 ``mutation_run.py --specs <json> --out <json>`` runs ``prove_many`` over a JSON list of specs and
@@ -373,18 +381,19 @@ def prove_non_vacuous(
        ``node_modules``) and PATH-REDIRECT ``test_cmd`` into it (live-root
        substitution with a ``.venv`` lookahead + the residual live-root guard).
     4. Run the redirected command in the pristine sandbox → ``baseline_passed``.
-    5. Apply ``mutation_check.apply_line_removal`` and write the mutated text to
-       the SANDBOX copy of the source; run again → ``mutated_passed``.
+    5. Apply ``mutation_check.plant`` (the line removed, or ``pass`` / ``if False:`` in
+       its place where a Python file would not parse without it) and write the mutated
+       text to the SANDBOX copy of the source; run again → ``mutated_passed``.
     6. In a ``finally`` block: remove the sandbox (best-effort — a leaked temp
        dir on a hard kill is harmless).
-    7. Return ``mutation_check.mutation_verdict(baseline_passed, mutated_passed)``.
+    7. Return ``mutation_check.mutation_verdict(...)`` with the facts of the proof.
 
     Args:
         source_path:   Path to the source file to mutate.  Must not contain ``..``
                        and must live under the project root.
         asserted_line: The exact content of the line to remove for the mutation
                        (no trailing newline needed).  Passed to
-                       ``mutation_check.apply_line_removal``; a missing line raises
+                       ``mutation_check.plant``; a missing line raises
                        ``ValueError`` — surfaced to the caller (the live file was
                        never touched).
         test_cmd:      Shell command to run (identical to the gate's ``command``).
@@ -406,8 +415,8 @@ def prove_non_vacuous(
                        when omitted the call is unchanged (``runner(cmd, cwd)``).
 
     Returns:
-        ``{testWentRed: bool, nonVacuous: bool}`` — the verdict dict from
-        ``mutation_check.mutation_verdict``.
+        ``{testWentRed: bool, nonVacuous: bool, ...}`` — the verdict dict from
+        ``mutation_check.mutation_verdict`` and the facts named at the top of this file.
 
     Raises:
         ValueError:  if ``source_path``/``project_root`` contains a ``..`` segment,
@@ -445,7 +454,8 @@ def prove_non_vacuous(
 
     # Compute the mutated text BEFORE paying for the sandbox copy
     # (raises ValueError if the line is not found — nothing was copied or run).
-    mutated_text = mutation_check.apply_line_removal(original_text, asserted_line)
+    mutated_text, planted = mutation_check.plant(original_text, asserted_line, path.suffix)
+    facts = {**_place(path, root), "line": asserted_line, **planted, "testCmd": test_cmd}
 
     # 3. Sandbox + redirect (grill D1/D4/D5).
     holder, sandbox_root, links = _make_sandbox(root)
@@ -475,9 +485,23 @@ def prove_non_vacuous(
         _remove_sandbox(holder, links)
 
     # 7. Return verdict
-    verdict = mutation_check.mutation_verdict(baseline_passed, mutated_passed)
-    # Only on request, because the record is otherwise exactly {testWentRed, nonVacuous}.
+    verdict = {**mutation_check.mutation_verdict(baseline_passed, mutated_passed, planted["mutantParses"]), **facts}
+    # Only on request.
     return {**verdict, "baselinePassed": False} if say_baseline and not baseline_passed else verdict
+
+
+def _place(path: Path, root: Path) -> dict:
+    """``file``, ``commit`` and ``uncommitted`` of a source file. They only describe the proof, so no Git is no error."""
+    import delta_select  # noqa: PLC0415 — sibling tool, holds the one registered Git call
+
+    try:
+        top = Path(delta_select._git(str(root), ["rev-parse", "--show-toplevel"]).strip()).resolve()
+        commit = delta_select._resolve(str(top), "HEAD")
+        changed = delta_select._changed_files(str(top), commit, commit, worktree=True)
+        return {"file": path.relative_to(top).as_posix(), "commit": commit,
+                "uncommitted": any(name.split("/", 1)[0] != ".kata" for name in changed)}
+    except (delta_select.SelectionError, ValueError):
+        return {"file": path.relative_to(root).as_posix(), "commit": None, "uncommitted": None}
 
 
 def mutation_spec_id(spec: dict, repo_root: Path) -> str:
@@ -504,6 +528,10 @@ def mutation_spec_id(spec: dict, repo_root: Path) -> str:
         sort_keys=True, ensure_ascii=False,
     )
     return hashlib.sha256(canon.encode("utf-8")).hexdigest()[:16]
+
+
+#: What a record says about its proof. A carried record keeps them, so ``commit`` is the one that it was made at.
+_FACTS = ("file", "line", "lineNumber", "testCmd", "tests", "commit", "uncommitted", "mutantParses", "replacedBy")
 
 
 def _delta_plan(
@@ -543,7 +571,8 @@ def _delta_plan(
         # holds — a weakened test would let the mutant survive — so it always re-runs.
         if cid in evidence and specs[i].get("inputs"):
             prior = previous[cid]
-            carried[i] = {"testWentRed": prior["testWentRed"], "nonVacuous": prior["nonVacuous"],
+            carried[i] = {**{key: prior[key] for key in _FACTS if key in prior},
+                          "testWentRed": prior["testWentRed"], "nonVacuous": prior["nonVacuous"],
                           "id": cid, "carried": evidence[cid]}
     return ids, carried
 
@@ -569,6 +598,7 @@ def prove_many(
         ``test_cmd``      — the shell command to run
     and may contain:
         ``project_root``  — explicit tree root to sandbox (else marker-derived)
+        ``tests``         — the ids of the tests that prove it; they are repeated in the record
         ``inputs``        — extra repo-relative paths/globs the verdict depends on
                             (the test files the command runs, shared helpers); ``since``
                             mode only, and REQUIRED there: a spec without them always re-runs
@@ -579,7 +609,7 @@ def prove_many(
     passing to ``gate_emit.emit_gate_artifacts(mutation_records=...)``.
 
     Delta gate (all optional; with none of them the behaviour is the original
-    serial loop and the records are exactly ``{testWentRed, nonVacuous}``):
+    serial loop and the records are those of ``prove_non_vacuous``):
 
     - ``workers`` > 1 runs independent specs in a thread pool.  Every run keeps
       its own sandbox, so the live tree is still never written.
@@ -651,6 +681,8 @@ def prove_many(
             )
         finally:
             slots.put(slot)
+        if "tests" in spec:
+            verdict = {**verdict, "tests": spec["tests"]}
         if ids is not None:
             verdict = {**verdict, "id": ids[i]}
         return verdict

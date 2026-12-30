@@ -683,6 +683,7 @@ def tree_of(run: Run, worktree: str | os.PathLike[str], extra: Iterable[str] = (
 # --------------------------------------------------------------------------- #
 
 _SPEC_TEXTS = ("source_path", "asserted_line", "test_cmd")
+_UNREADABLE = "without the line the file has a syntax error, so every test fails. Name another line of the same behaviour"
 
 
 def _read_specs(select: Sequence[str]) -> list[dict]:
@@ -769,9 +770,10 @@ def _why_not_proved(ran: _Ran, records: list[dict] | None) -> list[str]:
         reasons.append(f"the proofs were stopped after {TIMEOUT:g} seconds")
     if records is None:
         return reasons or ["nothing was proved"]
-    return reasons + [f"record {number} proves nothing: its test " + (
-        "does not fail without the line" if record.get("baselinePassed", True) else
-        "fails already with the line in place. Look at test_cmd first: it runs in the nearest folder above the source file with a pyproject.toml")
+    return reasons + [f"record {number} proves nothing: " + (
+        "its test fails already with the line in place. Look at test_cmd first: it runs in the nearest folder above the source file with a pyproject.toml"
+        if not record.get("baselinePassed", True) else _UNREADABLE if record.get("mutantParses") is False else
+        "its test does not fail without the line")
                       for number, record in enumerate(records, 1) if not record["nonVacuous"]]
 
 
@@ -914,6 +916,8 @@ def op_check(run: Run, args: Namespace) -> OpResult:
         except FileNotFoundError:
             pass
         return _finished(result, notes, [".kata/mutation.json"])
+    # Kata made this checkout itself, and in the sandbox Git may not have been able to look.
+    records = [{**record, "commit": result.commit, "uncommitted": False} for record in records]
     evidence = {"records": records, "allNonVacuous": all(record["nonVacuous"] for record in records)}
     return _finished(result, notes, [_write_evidence(folder, "mutation.json", evidence)])
 
@@ -973,7 +977,12 @@ def op_record_check(run: Run, args: Namespace) -> OpResult:
     data = _json(_given(run, args.result, [folder]), args.result)
     if level == "mutation":
         verdict, reasons, command = _judge_mutation(data, args.result)
-        commit = None  # the file does not say which commit it belongs to
+        records = data["records"]
+        elsewhere = [f"record {place}" for place, one in enumerate(records, 1) if one.get("commit") != commit or one.get("uncommitted") is not False]
+        if records and not elsewhere:
+            tree = _tested(run, commit)["tree"]
+        else:  # each record has to say it, otherwise nobody knows what the file as a whole belongs to
+            commit = None
     else:
         verdict, reasons, command = _judge_registered(data, args.result, level)
         if commit is not None:
@@ -990,6 +999,9 @@ def op_record_check(run: Run, args: Namespace) -> OpResult:
     }, str(data.get("stdoutTail") or ""))
     checked = "numbers and the commit" if commit or own else "numbers"
     notes = [f"Kata checked the {checked} of this result, not {'its commit or ' if not (commit or own) else ''}how it was made."]
+    if level == "mutation" and elsewhere:
+        notes.append(f"Not made at the integration commit without other changes, or they do not say so: {', '.join(elsewhere)}. "
+                     "Compare the file and line that each one names.")
     if level == "integration":
         return _finished(result, notes, tasks=_after_integration(run, result))
     if level == "task":
@@ -1031,7 +1043,8 @@ def _judge_mutation(data: Mapping, source: str) -> tuple[str, list[str], None]:
     if not isinstance(records, list) or not all(isinstance(one, dict) and isinstance(one.get("nonVacuous"), bool) for one in records):
         raise Refusal("bad-result", f"{source} holds no mutation records", ("records",))
     reasons = [] if records else ["it holds no proof"]
-    reasons += [f"record {number} proves nothing" for number, one in enumerate(records, 1) if not one["nonVacuous"]]
+    reasons += [f"record {number} proves nothing" + (f": {_UNREADABLE}" if one.get("mutantParses") is False else "")
+                for number, one in enumerate(records, 1) if not one["nonVacuous"] or one.get("mutantParses") is False]
     if data.get("allNonVacuous") is not True and not reasons:
         reasons.append("allNonVacuous is not true")
     return (FAIL if reasons else PASS), reasons, None
@@ -1069,12 +1082,15 @@ def _after_task(run: Run, task: str, result: CheckResult) -> str:
 
 
 def op_verdict(run: Run, args: Namespace) -> OpResult:
-    """``--fingerprint N --evaluator PASS|NEEDS_WORK [--unverified AC]...`` (``args.unverified`` is a list or None).
+    """``--fingerprint N --evaluator PASS|NEEDS_WORK [--report F] [--unverified AC]...`` (``args.unverified`` is a list or None).
 
     ``data["verdict"]`` is ``void``, ``NEEDS_WORK``, ``UNVERIFIED`` or ``PASS``, in this order of precedence. Only ``PASS`` exits 0. Each of the four
     closes the fingerprint; a refusal leaves it open. ``notRun`` and ``skippedTests`` name every test that did not run: a criterion that only
     such a test covers must be given with ``--unverified``, because Kata cannot know which test covers what. The result is kept with the
     fingerprint (``krun_record.last_verdict``).
+
+    ``F`` holds what the evaluator wrote, in the project or the integration worktree. Kata does not read it. It keeps a copy
+    next to the fingerprint, and ``data["report"]`` is its path below ``<run>``, so every round keeps its own.
     """
     if args.evaluator not in ("PASS", "NEEDS_WORK"):
         raise Refusal("bad-arguments", "--evaluator is PASS or NEEDS_WORK")
@@ -1089,6 +1105,12 @@ def op_verdict(run: Run, args: Namespace) -> OpResult:
     if found.matched and not any(result["commit"] == commit for result in full):
         raise Refusal("no-evaluation-check", f"no full evaluation check of {commit} is stored for fingerprint {number}. It stays open",
                       (str(number),))
+    report, source = None, getattr(args, "report", None)
+    if source is not None:
+        words = _given(run, source, [Path(run.record["integration"]["path"])])  # also when the branch was moved, which voids
+        if not words.strip():
+            raise Refusal("empty-report", f"{source} is empty. Put the evaluator's whole answer into it", (source,))
+        report = f"fingerprints/{number}.md"
     found = krun_fingerprint.settle(run, number)
     reasons = _reasons_for_work(run, args.evaluator, full)
     if not any(result["commit"] == commit for result in full):  # a change that was gone at the second look hid this from the refusal
@@ -1110,12 +1132,15 @@ def op_verdict(run: Run, args: Namespace) -> OpResult:
         "notRun": sorted({name for result in full for name in result["notRun"]}),
         "skippedTests": sorted({name for result in full for name, status in result["tests"].items() if status == "skipped"}),
         "checks": [result["id"] for result in full], "changed": found.changed, "then": found.then, "diff": closed["diff"],
-        "shown": found.inputs.sha256 if found.inputs.files else None, "question": closed.get("question"), "commit": None, "files": [],
+        "shown": found.inputs.sha256 if found.inputs.files else None, "question": closed.get("question"), "report": report, "commit": None, "files": [],
     }
+    if report:
+        write_in(run.dir, report, words)
     # A command killed before this leaves an evaluation without a result, which counts as none.
-    kept = {name: data[name] for name in ("verdict", "reasons", "tested", "unverified", "notRun", "skippedTests")}
+    kept = {name: data[name] for name in ("verdict", "reasons", "tested", "unverified", "notRun", "skippedTests", "report")}
     write_in(run.dir, f"fingerprints/{number}.json", (json.dumps({**closed, "verdict": kept}, sort_keys=True, indent=2) + "\n").encode())
-    return OpResult(data, 0 if verdict == "PASS" else 1, found.notes)
+    notes = found.notes if report else (*found.notes, "The record does not hold what the evaluator wrote. Next time give its answer with --report.")
+    return OpResult(data, 0 if verdict == "PASS" else 1, notes)
 
 
 def _reasons_for_work(run: Run, evaluator: str, full: Iterable[Mapping]) -> list[str]:

@@ -363,7 +363,7 @@ class Kit:
     def take(self, role: str = "evaluator") -> int:
         return self.do(krun_fingerprint.take, role)
 
-    def verdict(self, fingerprint: int, evaluator: str = "PASS", *unverified: str) -> krun_env.OpResult:
+    def verdict(self, fingerprint: int, evaluator: str = "PASS", *unverified: str, report: str | None = None) -> krun_env.OpResult:
         """With every task built: the tests here are about the other reasons."""
         def built(run: Run) -> None:
             for task in krun_worktree._plan(run).tasks:
@@ -371,7 +371,7 @@ class Kit:
                     put_in_state(run, task, "merged-and-checked")
             run.save()
         self.do(built)
-        return self.do(kc.op_verdict, Namespace(fingerprint=fingerprint, evaluator=evaluator, unverified=list(unverified) or None))
+        return self.do(kc.op_verdict, Namespace(fingerprint=fingerprint, evaluator=evaluator, unverified=list(unverified) or None, report=report))
 
     def register(self, level: str, result: Path | str, task: str | None = None, fingerprint: int | None = None) -> krun_env.OpResult:
         return self.do(kc.op_record_check, Namespace(level=level, result=str(result), task=task, fingerprint=fingerprint))
@@ -1086,6 +1086,49 @@ def test_l24_a_planned_task_that_is_not_built_is_needs_work(ready):
     assert (done.exit, done.data["verdict"]) == (1, "NEEDS_WORK") and done.data["reasons"] == ["planned, but not merged and checked: T2 (parked)"]
 
 
+@posix
+@pytest.mark.parametrize("host", ["codex", "claude"])
+def test_l24_the_evaluators_words_stay_in_the_record_of_each_round(tmp_path, host):
+    """Whatever the numbers say: the red team, the repair and the report need what the evaluator wrote."""
+    kit = Kit(tmp_path, host=host)
+    words = kit.integration / ".kata" / "reports" / "evaluation" / "evaluator.md"
+    for text in ("AC-2 is not met: roman(4) is IIII\n", "Now it is met. \u00e9\n"):
+        number = kit.take()
+        store(kit, number, tests={}, expectedToFix={})
+        write(words, text)  # it is no evidence, so writing it does not void the evaluation
+        done = kit.verdict(number, "NEEDS_WORK", report=str(words))
+        assert done.data["verdict"] == "NEEDS_WORK" and done.data["report"] == f"fingerprints/{number}.md" == kit.fingerprint(number)["verdict"]["report"]
+        assert (kit.dir / done.data["report"]).read_bytes() == text.encode()
+    assert len(list((kit.dir / "fingerprints").glob("*.md"))) == 2
+    assert kit.do(krun_record.last_verdict)["verdict"] == "NEEDS_WORK"
+
+
+@posix
+def test_l24_a_void_evaluation_keeps_its_report_too(ready):
+    """Also when the evaluator moved the branch: then nothing but the report says what it did."""
+    store(ready)
+    write(ready.repo / ".kata" / "evaluator.md", "I fixed it myself.\n")
+    plain_git(ready.integration, "commit", "-q", "--allow-empty", "-m", "x")
+    done = ready.verdict(ready.number, report=".kata/evaluator.md")
+    assert done.data["verdict"] == "void" and (ready.dir / done.data["report"]).read_text(encoding="utf-8") == "I fixed it myself.\n"
+
+
+@posix
+def test_l24_a_report_that_cannot_be_read_leaves_the_evaluation_open(ready):
+    store(ready)
+    write(ready.top / "outside.md", "x\n")
+    write(ready.repo / ".kata" / "empty.md", " \n")
+    for source, code in ((ready.top / "outside.md", "outside-project"), (".kata/missing.md", "file-missing"), (".kata/empty.md", "empty-report")):
+        with refused(code):
+            ready.verdict(ready.number, report=str(source))
+    (ready.repo / ".kata" / "link.md").symlink_to(ready.top / "outside.md")
+    with pytest.raises(Refusal):
+        ready.verdict(ready.number, report=".kata/link.md")
+    assert ready.fingerprint(ready.number)["state"] == "open" and not list((ready.dir / "fingerprints").glob("*.md"))
+    done = ready.verdict(ready.number)
+    assert done.data["verdict"] == "PASS" and done.data["report"] is None and any("--report" in note for note in done.notes)
+
+
 def test_a_failed_partial_check_does_not_decide(ready):
     store(ready, partial=True, verdict="FAIL", reasons=["x"])
     store(ready)
@@ -1216,6 +1259,12 @@ RETURNS = {"source_path": "app.py", "asserted_line": "    return a + b"}
 COMMAND = f"{sys.executable} -B -m pytest -q -p no:cacheprovider {ONE}"
 
 
+def proved(kit: Kit, command: str = COMMAND, holds: bool = True, **more) -> dict:
+    """The record of a proof with ``RETURNS``: its verdict, and which line, test and commit it is about."""
+    return {"testWentRed": holds, "nonVacuous": holds, "file": "app.py", "line": RETURNS["asserted_line"], "lineNumber": 2, "testCmd": command,
+            "commit": kit.commit, "uncommitted": False, "mutantParses": True, "replacedBy": "    pass", **more}
+
+
 def specs(kit: Kit, *given: Mapping) -> str:
     write(kit.integration / ".kata" / "specs.json", json.dumps([{**RETURNS, "test_cmd": COMMAND, **one} for one in given]))
     return str(kit.integration / ".kata" / "specs.json")
@@ -1227,7 +1276,7 @@ def test_c_b2_mutation_json_is_there_afterwards_and_equals_that_of_gate_emit(tmp
     where = kit.top / "where"
     kit.watch = look
     done = kit.check("mutation", select=[specs(kit, {"test_cmd": f"pwd >> {where} && {COMMAND}"})])
-    records = [{"testWentRed": True, "nonVacuous": True}]
+    records = [proved(kit, f"pwd >> {where} && {COMMAND}")]
     assert done.exit == 0 and done.data["files"] == [".kata/mutation.json"] and kit.throwaways == []
     mine = (kit.integration / ".kata" / "mutation.json").read_bytes()
     assert json.loads(mine) == {"records": records, "allNonVacuous": True}
@@ -1247,7 +1296,7 @@ def test_c_b2_a_proof_that_shows_nothing_fails_and_is_recorded(tmp_path):
     done = kit.check("mutation", select=[specs(kit, {}, {"test_cmd": "true"})])
     assert done.exit == 1 and "record 2" in " ".join(done.data["result"]["reasons"])
     assert kit.evidence("mutation.json") == {
-        "records": [{"testWentRed": True, "nonVacuous": True}, {"testWentRed": False, "nonVacuous": False}], "allNonVacuous": False}
+        "records": [proved(kit), proved(kit, "true", holds=False)], "allNonVacuous": False}
 
 
 @posix
@@ -1258,6 +1307,24 @@ def test_l21_a_proof_whose_test_fails_already_says_so(tmp_path):
     first, second = kit.results[-1]["reasons"]
     assert done.exit == 1 and "record 1" in first and "with the line in place" in first and "test_cmd" in first
     assert second == "record 2 proves nothing: its test does not fail without the line"
+
+
+@posix
+def test_l21_red_only_through_a_syntax_error_fails_and_says_so(tmp_path):
+    kit = Kit(tmp_path)
+    done = kit.check("mutation", select=[specs(kit, {"asserted_line": "def add(a, b):"})])
+    [record] = kit.evidence("mutation.json")["records"]
+    assert done.exit == 1 and (record["testWentRed"], record["mutantParses"], record["nonVacuous"]) == (True, False, False)
+    assert kit.results[-1]["reasons"] == ["record 1 proves nothing: without the line the file has a syntax error, so every test fails. "
+                                          "Name another line of the same behaviour"]
+
+
+@posix
+def test_l21_records_name_the_commit_also_when_git_did_not_run_in_the_sandbox(tmp_path, monkeypatch):
+    kit, read = Kit(tmp_path), kc._read_records
+    monkeypatch.setattr(kc, "_read_records", lambda *args: [{**one, "commit": None, "uncommitted": None} for one in read(*args)])
+    assert kit.check("mutation", select=[specs(kit, {"test_cmd": COMMAND})]).exit == 0
+    assert kit.evidence("mutation.json")["records"] == [proved(kit)]
 
 
 @posix
@@ -1296,7 +1363,7 @@ def test_a2_3_a_proof_with_a_skipped_test_is_left_out_and_named(tmp_path):
     kit = Kit(tmp_path, SKIP)
     skipped = {"test_cmd": COMMAND.replace(ONE, TWO)}
     done = kit.check("mutation", select=[specs(kit, skipped, {}, {"tests": [TWO]})])
-    assert done.exit == 0 and kit.evidence("mutation.json")["records"] == [{"testWentRed": True, "nonVacuous": True}]
+    assert done.exit == 0 and kit.evidence("mutation.json")["records"] == [proved(kit)]
     assert sum(TWO in note for note in done.notes) == 2 and done.data["result"]["notRun"] == [TWO]
     with refused("nothing-to-prove"):
         kit.check("mutation", select=[specs(kit, skipped)])
@@ -1477,6 +1544,16 @@ def test_c_b1_mutation_records_are_registered(tmp_path):
         emitted(kit, out, records=records)
         assert kit.register("mutation", out / "mutation.json").exit == code
         assert kit.results[-1]["level"] == "mutation" and kit.results[-1]["commit"] is None
+    here = {**holds, "commit": kit.commit, "uncommitted": False}
+    for records, commit, named in (([here], kit.commit, None), ([here, {**here, "commit": "0" * 40}], None, "record 2"),
+                                   ([{**here, "uncommitted": True}], None, "record 1"), ([here, holds], None, "record 2")):
+        emitted(kit, out, records=records)
+        done = kit.register("mutation", out / "mutation.json")
+        assert done.exit == 0 and kit.results[-1]["commit"] == commit
+        assert kit.results[-1]["tree"] == (commit and plain_git(kit.integration, "rev-parse", "HEAD^{tree}"))
+        assert any("Not made at the integration commit" in note and named in note for note in done.notes) is (named is not None)
+    emitted(kit, out, records=[{**here, "mutantParses": False}])  # not made by Kata's own tool, which never says both
+    assert kit.register("mutation", out / "mutation.json").exit == 1 and "syntax error" in kit.results[-1]["reasons"][0]
     for records, flag in (([holds], False), ([holds, empty], True)):
         write(out / "mutation.json", json.dumps({"records": records, "allNonVacuous": flag}))
         assert kit.register("mutation", out / "mutation.json").exit == 1

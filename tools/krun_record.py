@@ -749,7 +749,8 @@ def open_fingerprints(run: Run) -> list[dict]:
 
 
 def last_verdict(run: Run) -> dict | None:
-    """What ``verdict`` said last: ``verdict``, ``reasons``, ``tested`` (the commit), ``unverified``, ``notRun`` and ``skippedTests``.
+    """What ``verdict`` said last: ``verdict``, ``reasons``, ``tested`` (the commit), ``unverified``, ``notRun``, ``skippedTests`` and ``report``
+    (the copy of what the evaluator wrote, below ``<run>``, or None).
 
     It is kept with the evaluator's fingerprint. None when the newest one has no verdict, for example because it is still open.
     """
