@@ -16,8 +16,8 @@ design-doc was incomplete; go back, don't decide in the plan.
 Decompose by **vertical tracer-slices** — each task cuts through the layers it needs end-to-end (mattpocock
 to-issues; [[kata-tdd]] "vertical slices, never horizontal"). THEN take each slice's touched files as its
 ownership set. **File-ownership is the isolation mechanism, not the decomposition axis** — never carve
-horizontal layer-tasks just to make files disjoint. If two vertical slices genuinely share a file, sequence
-them in the DAG (one wave after another) rather than splitting into horizontal layers.
+horizontal layer-tasks just to make files disjoint. If two vertical slices genuinely share a file, one file has one owner:
+make them one task, or give the shared part a file and an owner of its own that the others wait for.
 
 ## The load-bearing property: DISJOINT file ownership
 

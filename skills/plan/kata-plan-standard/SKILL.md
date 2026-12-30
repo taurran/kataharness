@@ -46,7 +46,7 @@ the worker's behalf.
 Run the **full method** as defined in the RUBRIC:
 
 - Decompose into well-scoped vertical slices, each cutting end-to-end through the layers it needs.
-- Assign **disjoint file ownership** across all tasks; sequence shared-file contention in the DAG.
+- Assign **disjoint file ownership** across all tasks: one file has one owner, also when tasks run one after another.
 - Build the complete `ownership` / `waves` / `depends_on` frontmatter from the partition.
 - Every task has a **runnable `verify`** (default-FAIL), **`read_first`**, **`action`** (LOCKED decisions
   quoted verbatim from the DESIGN), and **falsifiable acceptance criteria**.

@@ -433,3 +433,13 @@ def test_l19_removal_rules():
     for wanted in ("merged", "integration check passed", "uncommitted", "still uses", "deletes no branch", "never forced"):
         assert wanted in text, wanted
     assert "--also-remove-finished" in text and "Never delete" in text
+
+
+def test_am_114_findings_that_share_a_file_share_a_task():
+    """`krun` refuses a plan in which two tasks own one file, so no text may ask for that."""
+    phase = _flat(_text().partition("\n## Fix-application phase")[2].partition("\n## ")[0])
+    assert "Findings whose repairs touch the same file share one task" in phase
+    rubric = _flat((ROOT / "skills/plan/kata-plan/RUBRIC.md").read_text(encoding="utf-8"))
+    standard = _flat((ROOT / "skills/plan/kata-plan-standard/SKILL.md").read_text(encoding="utf-8"))
+    assert "(one wave after another)" not in rubric and "sequence shared-file contention" not in standard
+    assert "one file has one owner" in rubric and "one file has one owner" in standard
