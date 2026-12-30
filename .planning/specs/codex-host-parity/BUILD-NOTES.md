@@ -396,3 +396,15 @@ be told apart (AM-46).
   tool for INI files whose run was cut off: the whole process group of `codex` was killed while three workers were building, two of them with files that were not committed. `codex exec resume` with one plain sentence went on in the same
   session, `krun resume` found nothing to repair, the three workers finished their own files, each task was merged once, and the run closed with verdict `PASS` and 29 tests. Both results passed again in separate clones or by hand. A
   lost connection, and a closed window in the app or the interactive terminal, were not tried.
+- **First real run on Claude Code, build `336fe1f`, macOS, unattended:** a Roman-numeral library and command, conducted by an agent that had only the brief and the installed skills. It went from initiation to `krun close`: two tasks,
+  93 tests, verdict `PASS`, 50 minutes. The tests passed again in a separate clone. It needed six repairs. All but one came from one sentence that the run itself had locked, "No other exception leaves the two functions for any argument", which
+  made evaluators hunt for hostile metaclasses. The same brief on Codex, build `8bff2dd`, took one attempt for each of three tasks, 68 tests, verdict `PASS`; that session had its shared temporary folder closed, and the record shows that the
+  checks had it closed too. AM-106 holds what was fixed. A lesson for the grill: a locked absolute about unrealistic input costs more than the feature.
+- **Found by that run and left as it was,** because it is older than this work, stopped nothing, and changes how Kata works on Claude Code:
+  1. `protocol/board.md`: the concurrency snippet joins the first `CLAIM` of a task with its last `DONE`. After a repair `concurrency.json` claims an overlap that did not happen.
+  2. `kata-design-doc` and `kata-plan-*` send the author through `kata_dispatch`, which has no adapter for Claude Code and wants a frozen plan that does not exist yet. The agent tool of the host does it.
+  3. `krun record-check --level evaluation` stores the numbers of the tests. What the evaluator wrote is stored nowhere, so a red team cannot read it.
+  4. `mutation.json` names no file, line, test or commit, and a line that goes red only through a syntax error counts as proof.
+  5. Contradictions: whether a grill needs its convergence check before the freeze; whether `kata.dependencies.json` is required; `SHIP-WITH-FIXES` against `SHIP / HOLD`; whether an evaluator may run the tests itself; sweep before or after
+     the closeout commit; append-only `DEFERRED.md` after a repair; a vault that is `absent`; the skill `kata-freeze` that `protocol/dependencies.md` names and that does not exist.
+  6. Not said: what an unattended run does with ELEVATE and with a small deviation from a locked decision; the default tier of `kata-diagnose`; that `iac_detect` and `run_preflight` must run in the project folder.

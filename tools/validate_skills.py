@@ -95,6 +95,20 @@ def load_skills(root: Path = None, roots: list[Path] | None = None) -> list[Skil
     return skills
 
 
+def load_installed_skills() -> list[Skill]:
+    """The skills that a run can use, also when this file belongs to Kata's installed copy for Claude Code, which holds none (AM-106).
+
+    Claude Code has links to the skills of the checkout. Raises rather than report that there are no skills.
+    """
+    if SKILLS_DIR.exists():
+        return load_skills()
+    link = Path.home() / ".claude" / "skills" / "kata-orchestrate"
+    skills = link.resolve().parent.parent
+    if not (skills / "coordinate" / link.name / "SKILL.md").is_file():
+        raise FileNotFoundError(f"no skills beside {REPO_ROOT} and none linked at {link}; use load_skills(roots=[<checkout>/skills, <checkout>/modules])")
+    return load_skills(roots=[skills, skills.parent / "modules"])
+
+
 CHECKS: list[Callable[[list[Skill]], list[Finding]]] = []
 
 

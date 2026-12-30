@@ -56,6 +56,8 @@ actions of this skill to Codex tools. The conductor and initiation skills load i
 - On Codex, request every call outside the sandbox (`BINDINGS.md` section 2).
 - Give each value as one argument. Never build a shell command from a file name, a message or an answer. If a value starts with `-`,
   write `--answer=<value>`.
+- Every other tool of the installed copy runs as `"<python>" -B "<set>/tools/<tool>.py"`, also where a skill says `uv run`. `uv run` in `<set>`
+  would change the installed copy, and then `krun` refuses with exit 6.
 - It prints one JSON object. Go by `exit`. Tell the operator what `refusal`, `question` and `notes` say.
 
 ### If the command is missing or too old
@@ -141,7 +143,7 @@ To give a run up instead of resuming it, ask the operator, then `krun close-old 
 0. **Load `kata.config`** (`protocol/config.md`). **Absent ⇒ assume Standard** (D25) and proceed. Present ⇒
    **fail closed (GB12):** malformed JSON at the read step ⇒ **STOP and escalate**; a parsed config is then
    validated mechanically via `kata_config.validate_core_config(config, available_skills, provided_modules)`
-   (`tools/kata_config.py`; derive both input sets from `validate_skills.load_skills()` output via
+   (`tools/kata_config.py`; derive both input sets from `validate_skills.load_installed_skills()` output via
    `kata_config.available_from_skills`). It RAISES on: a `mode` outside `essential|standard|advanced`; a
    `tiers[family]` that names no `kata-<family>-<tier>` skill — with the one legal carve-out
    `tiers["kata-grill"] == "skip"` (D71/D73); or a `modules[]` entry with no provider skill (no skill tagged
@@ -1820,7 +1822,8 @@ From the fingerprint of the evaluator or the red team until its comparison, comm
      `guard_ref`, `decision_ref`, `run_id`) and call
      `validation_misses.append_miss(entry, ".planning/validation-misses.jsonl")` (`tools/validation_misses.py`).
      **A `False` return or any error is surfaced as a NOTE in the conversation — it NEVER fails the build or
-     changes any gate verdict.** Logging is a pure side-effect (T1, observe-only; `protocol/validation-misses.md`
+     changes any gate verdict.** In a `krun` run commit the file in the integration worktree at once, as a closeout commit (step 8), before a
+     repair: with an uncommitted file `krun record-check` and then `krun integrate` refuse. Logging is a pure side-effect (T1, observe-only; `protocol/validation-misses.md`
      §Observe-only). Skip silently if [[kata-review]] flagged no conformance-escapes.
      - **`run_id` stamping (T2 — LOCKED, one id per run; grill #1).** Mint **one** `run_id` for this whole
        Final-gate emit and stamp the **SAME** value onto **every** miss entry appended in this run before

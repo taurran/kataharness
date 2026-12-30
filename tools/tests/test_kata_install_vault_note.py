@@ -264,9 +264,10 @@ def test_verb_exclusion_confirm(fake_home, tmp_path, capsys, monkeypatch):
         raise FileNotFoundError(cmd[0])
 
     monkeypatch.setattr(ki, "_real_probe_runner", absent_runner)
-    rc = ki.main(["--platform", "codex", "--home", str(fake_home), "--confirm"])
+    rc = ki.main(["--platform", "codex", "--home", str(fake_home), "--install-root", str(tmp_path / "installed"), "--confirm"])
     out, err = capsys.readouterr()
     assert rc == 1  # probe not confirmed -> prints the probe dict, not an install result
+    assert (tmp_path / "installed" / ".kata-settings.json").is_file()  # AM-106: not in the user's own home folder
     assert "PokeVault" not in err
     assert "vault_recommendation" not in out
 

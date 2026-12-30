@@ -38,6 +38,9 @@ it.** ([[LESSONS-LEARNED]] L5.)
 Change nothing in the project: no edit, no commit, no test run, no install. If you did change a file, say so and do not repair it. The
 conductor restores the files, and a new evaluator starts.
 
+**On Claude Code it depends on the agent type.** A dispatched agent has the tools of its type; the frontmatter above does not take any away. Use a type
+that can write `.kata/reports/evaluation/`, because the result below goes there. Write nothing else. A run with `krun` compares before and after here too.
+
 ## Inputs
 The frozen DESIGN + PLAN (acceptance criteria + LOCKED decisions + the file-ownership partition), and the
 integration branch to grade. **On a grill-skip run, the priming prompt IS the frozen spec** (no grill ran, D71);
@@ -79,6 +82,8 @@ folder, `<common>/kata/runs/<run-id>/` (`protocol/state.md`, *The run record*). 
 - `profile: null` means that Claude Code registered the result. Kata checked its numbers and its commit, not how it was made. A registered mutation result has
   `commit: null`, so check yourself that the proof belongs to the commit you grade.
 - `withinFootprint` in `footprint.json` covers the plan's files and Kata's own commits. A file outside does not fail the check. You judge it in item 4.
+  On Claude Code `gate_emit` knows only the paths of `--footprint`, so Kata's own commits (`.planning/`, `CONTEXT.md`, `.gitignore`) make it `false` and the exit code 1
+  although the tests passed. Look at `outOfFootprint`: if it names only such files, item 4 holds.
 
 ## Rubric — score each PASS / NEEDS_WORK + a one-line reason with evidence
 An acceptance criterion can get a third mark, **`UNVERIFIED`**: nobody could see it in this run. Use it only when every test that covers it was skipped by
@@ -302,7 +307,7 @@ missing: run it, then ask again. The fingerprint stays open until then. Kata kee
 | `reasons` | Why it is not a pass |
 | `fingerprint`, `tested`, `checks` | The fingerprint, the commit, and the numbers of the full evaluation checks |
 | `unverified` | The criteria given with `--unverified` |
-| `notRun`, `skippedTests` | Tests that the operator skipped, and every test that was reported as skipped. In a run that Claude Code conducts `skippedTests` is empty, because its results name no tests: use `skipped` in `.kata/reports/RESULT.json` |
+| `notRun`, `skippedTests` | Tests that the operator skipped, and every test that was reported as skipped. In a run that Claude Code conducts `skippedTests` is empty, because its results name no tests: use `skipped` in `.kata/reports/evaluation/RESULT.json` |
 | `changed`, `diff` | What changed since the fingerprint, by part, and where in `<run>/` the difference is. `main` and `kept` are only reported |
 | `then` | What follows a changed file: `again` (restore, then a new evaluator), `operator` (an input changed: ask), `stop` (the second time in a row: ask). `accept`: nothing changed that counts |
 | `shown`, `question` | The hash of the changed inputs, for `krun choice --kind accept-inputs --shown <hash> --answer "<the operator's own words>"`, and the number of the question that Kata recorded |

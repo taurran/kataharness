@@ -51,6 +51,8 @@ These are the calls that concern worktrees, in the order of a run. [[kata-orches
 1. `krun begin` makes the integration branch at the starting commit and its worktree. The operator's
    checkout stays as it is. [[kata-orchestrate]] § Run start has the whole call for each host.
 2. `krun task-start --task <task>` makes the branch and the worktree of one task, from the present integration commit. It returns the absolute path.
+   Installed npm packages are linked into it. A Python `.venv` is not: on Claude Code start the tests in the worktree with `<main>/.venv/bin/python -m pytest`
+   (on Windows `<main>\.venv\Scripts\python.exe`), and put that into the worker's brief. If the project is installed there in editable form, make sure that the worktree's code is imported.
 3. `krun integrate --task <task>` merges the committed task into the integration branch. With disjoint files there is no conflict. If there is one, the merge is taken back and the call is refused.
 4. `krun task-start --task <task> --retry` makes a new worktree on a new branch for a replacement, once the stop of the old worker is settled. The old attempt stays where it is.
 5. `krun sweep` removes what is finished. `krun close` ends the run and removes the integration worktree last.

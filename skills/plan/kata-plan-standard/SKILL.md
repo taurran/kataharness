@@ -53,7 +53,7 @@ Run the **full method** as defined in the RUBRIC:
 - Include a **threat model** (trust boundaries + STRIDE-ish register) for every task that adds
   attacker-reachable surface, with the mitigation named.
 - Include **phase verification** — the full default-FAIL gate (tests / build / security) + drift-magnet checks.
-- Write a per-plan **SUMMARY** on completion.
+- Write a per-plan **SUMMARY** on completion. In a run with `krun` it is a section of `CLOSEOUT.md`, not a file of its own.
 
 This is today's `kata-plan` at its original depth — the default for production-quality planning.
 

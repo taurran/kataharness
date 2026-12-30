@@ -1,6 +1,7 @@
 import subprocess
 from pathlib import Path
 
+import pytest
 import validate_skills as v
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -736,3 +737,27 @@ def test_semver_tuple_orders_double_digit_components_numerically():
     assert v._semver_tuple("0.10.0") > v._semver_tuple("0.9.0")
     assert v._semver_tuple("1.0.0") > v._semver_tuple("0.99.99")
     assert not (v._semver_tuple("0.1.0") > v._semver_tuple("0.1.0"))
+
+
+def _installed_copy_without_skills(tmp_path, monkeypatch):
+    for name in ("SKILLS_DIR", "MODULES_DIR"):
+        monkeypatch.setattr(v, name, tmp_path / "set" / name)
+    monkeypatch.setattr(v.Path, "home", lambda: tmp_path)
+
+
+def test_am_106_the_installed_copy_for_claude_code_finds_the_linked_skills(tmp_path, monkeypatch):
+    checkout, every = v.REPO_ROOT, {s.name for s in v.load_installed_skills()}
+    _installed_copy_without_skills(tmp_path, monkeypatch)
+    links = tmp_path / ".claude" / "skills"
+    links.mkdir(parents=True)
+    try:
+        (links / "kata-orchestrate").symlink_to(checkout / "skills" / "coordinate" / "kata-orchestrate", target_is_directory=True)
+    except OSError:
+        pytest.skip("this computer does not let this user make links")
+    assert {s.name for s in v.load_installed_skills()} == every
+
+
+def test_am_106_skills_that_cannot_be_found_are_an_error_not_an_empty_list(tmp_path, monkeypatch):
+    _installed_copy_without_skills(tmp_path, monkeypatch)
+    with pytest.raises(FileNotFoundError, match="none linked"):
+        v.load_installed_skills()
