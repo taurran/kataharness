@@ -929,9 +929,9 @@ PROTOCOL_PINNED_CLAUSES: dict[str, list[str]] = {
 #: registry-shaped fingerprint exemptions; see the SCOPE note above.
 PROTOCOL_FINGERPRINTS: dict[str, str] = {
     "advice.md": "c811801ef8701f0873a8e2dc9edd093da891d17a1c1eb250e1fd8fdca69f500a",
-    "authored-artifact-gate.md": "b90eb9ded18eb324382d23772cabc7740112da964983317ed196858c486ae535",
+    "authored-artifact-gate.md": "236bcdffbca4359034d1424d4b3879970030ade48f8274c623175bad427c7699",
     "board.md": "30df4ea775519fdb3709c7d9ddd0e6982a38189f9b23ae9a47cf018035d310ba",
-    "dependencies.md": "652df1a8f46b93cd13f1e54ba19ec8725ec9e48c02e4b03ea5a8e27bcafe972c",
+    "dependencies.md": "8bf904f7e5197aa59cb71d4c442f399589e27c24888c242885781658102e723e",
     "engram.md": "ad01a873d4aff387c85f3798db7494ed6750aab4c1054b876e9282c9fbf2d879",
     "escalation.md": "ac9724a093c7f4890fbe567efec8849465517b36cb4f048f1842b9348e116a76",
     "graph.md": "b71657bc149d238abcd11a8b8d087e3b2bca1b81be5d1f9062b7e7df26e59109",
@@ -939,7 +939,7 @@ PROTOCOL_FINGERPRINTS: dict[str, str] = {
     "iac-safety.md": "ae8971eaf8ec94b123129663148a4453a72f2b7fdc4c00abde15d5bca36f62d0",
     "intent.md": "aaf4632093ca7310f373f8ea49cd85373aa124f30f1adcf9d9103b640521b747",
     "narration.md": "b91d64b7491df18691ccec4869c30f95504570e66dd75a5e8a8e825628378d94",
-    "observability.md": "612034076ae755c187c9e1f36378bb4130b50d06a5780aff81f19b5c6ffae286",
+    "observability.md": "b7d1b6acbe14ed3b34406d0c87a63936a46a9d2d8e68aded20880fb7d2e5cb7a",
     "orchestration.md": "bc0aee0520b48b69f94f3b9242ac427bb587866e7d45dd74d221317de02b2daf",
     "orientation.md": "b926c41b9e61945b1450c96ec8e89044c33668ef5d63414038279787c61c455e",
     "persona.md": "987ab6fd61e6688508b638e6a05118371aa061f319167f944ab16a45cf1c23ab",

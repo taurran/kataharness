@@ -44,9 +44,11 @@ Invoke [[kata-graph]]'s `tools/graph_gen.py` to produce or refresh the graph. Su
 **absolute** paths before running:
 
 ```bash
-cd <absolute-repo-root>/tools
-uv run python graph_gen.py --root <absolute-repo-root> --out <absolute-out-path>
+"<python>" -B "<set>/tools/graph_gen.py" --root <absolute-repo-root> --out <absolute-out-path>
 ```
+
+`<set>` (Kata's installed copy) and `<python>` are `path` and `python` of your host's entry in `~/.kata-install/current.json`. [[kata-graph]] says what to do without an
+installed copy.
 
 > **Both paths must be absolute.** `graph_gen._safe_path` refuses **by design** any argument containing a `..`
 > component (CWE-23 traversal guard), so relative forms like `--root ..` fail immediately. `--out` may point

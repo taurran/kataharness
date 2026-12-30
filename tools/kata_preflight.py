@@ -1060,8 +1060,8 @@ def run_preflight(
             "targetEnv": None,
             "warnings": [],
             "blockers": [
-                "missing freeze approval artifact — run kata-freeze to record the "
-                "approved manifest hash before kata-preflight can auto-install (LD8/H2)"
+                "missing freeze approval artifact — at the freeze, after the operator's approval, the conductor records the "
+                "approved manifest hash; before that kata-preflight cannot auto-install (LD8/H2)"
             ],
             "sandbox": "isolated",
             "cleanup": [],

@@ -154,7 +154,8 @@ At the end of a segment without a run record the two files are `.kata/CLOSEOUT.m
 
 ### Step 2b — Render `closeout.html` (in-context token fill — no Python)
 
-Load the committed HTML template at `modules/closeout/resources/closeout-report.template.html` by
+Load the committed HTML template at `modules/closeout/resources/closeout-report.template.html` (from this skill's folder, with its link
+resolved: `../resources/closeout-report.template.html`) by
 reading it in-context with the `Read` tool. Then **substitute every `{{TOKEN}}`** from the report
 content assembled in Tier 2:
 

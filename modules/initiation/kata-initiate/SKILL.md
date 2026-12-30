@@ -40,6 +40,12 @@ Never surface internal stage names. Never overclaim gated capabilities.
 `AskUserQuestion`, to what Codex has. It lies in Kata's installed copy, whose folder is the `path` in the `codex` entry of
 `~/.kata-install/current.json`.
 
+**If you are a subagent, you cannot ask the operator.** Take an answer only from words of the operator that your brief quotes. Return every
+other open question to your caller, and never answer it yourself.
+
+`protocol/…`, `docs/…`, `adapters/…` and `tools/…` in Kata's skills are folders of Kata's installed copy, not of the project. It is the `path` in the entry
+of your host in `~/.kata-install/current.json`.
+
 **Before anything else, load `protocol/prime-directives.md`** — the standing behavioral contract
 (PD-1 never-silently-defer/stub/skip designed work; PD-2 absolute truthfulness — a stub reported as
 built IS DRIFT). It binds the conductor from its first action, not just the dispatched workers, and

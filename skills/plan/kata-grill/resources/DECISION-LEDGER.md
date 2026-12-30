@@ -40,6 +40,7 @@ The grill-close ELEVATE outcome uses a dedicated anchor family, same file, same 
   those edges in the normal `D{n}` entries the scoped re-check gates.
 - A Path-A bail (no ELEVATE) checkpoints one plain line instead: "grill ended via operator 'execute' —
   Path A; ELEVATE forgone".
+- An unattended run, or a subagent that has nobody to ask, checkpoints one plain line instead: "ELEVATE not posed: nobody to ask".
 
 ## Rules
 - **LOCKED** entries are frozen: re-deciding one downstream is drift ([[kata-orchestrate]] enforces this).

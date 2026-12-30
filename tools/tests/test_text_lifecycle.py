@@ -595,7 +595,7 @@ def test_the_authors_of_design_and_plan_are_started_with_the_agent_tool():
         assert 'sandbox="write"' not in plan
 
 
-@pytest.mark.parametrize("rel", [GRILL, BOOTSTRAP])
+@pytest.mark.parametrize("rel", [GRILL, BOOTSTRAP, INITIATE])
 def test_a_subagent_does_not_answer_for_the_operator(rel):
     text = _flat(_text(rel))
     assert "If you are a subagent, you cannot ask the operator." in text and re.search(r"[Nn]ever answer (it|one) yourself", text)
@@ -605,3 +605,17 @@ def test_the_board_lies_where_krun_reads_it():
     assert "snapshot_board(str(run.repo))" in inspect.getsource(sys.modules["krun_worktree"])
     for rel in ("skills/coordinate/kata-board/SKILL.md", "skills/coordinate/kata-orchestrate/SKILL.md"):
         assert "<main>/.kata/board.md" in _text(rel), rel
+
+
+def test_elevate_with_nobody_to_ask_is_one_ledger_line():
+    for rel in (GRILL, "skills/plan/kata-grill/resources/DECISION-LEDGER.md"):
+        text = _flat(_text(rel))
+        assert '"ELEVATE not posed: nobody to ask"' in text and "unattended run" in text, rel
+
+
+def test_no_text_names_the_skill_kata_freeze():
+    """It never existed. The conductor records the approval."""
+    for folder in ("skills", "modules", "protocol"):
+        for path in (ROOT / folder).rglob("*.md"):
+            assert not re.search(r"\bkata-freeze\b", path.read_text(encoding="utf-8")), path
+    assert "after the operator's approval, the conductor records" in _flat(_text("protocol/dependencies.md"))

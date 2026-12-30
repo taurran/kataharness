@@ -51,7 +51,7 @@ rendering is the adapter's job.)* This binds the GRILL's interactive flow; gener
 the grill stays conversational prose (the operator's standing preference).
 
 **If you are a subagent, you cannot ask the operator.** Take an answer only from words of the operator that your brief quotes. Return every
-other open question to your caller, also ELEVATE. Never answer one yourself and never accept a recommendation in the operator's place.
+other open question to your caller, also ELEVATE (nobody to ask at all: *Recording* below). Never answer one yourself and never accept a recommendation in the operator's place.
 
 ## Plain-language & simplest-model discipline — the PRIMARY grill style (memory `grill-in-plain-terms`)
 
@@ -203,7 +203,8 @@ ELEVATE → record → emit.
   design"; **accept-with-modification** ⇒ the operator's modified form, rationale noting the correction.
   Declines and the null result feed the second brain too — a decline is preference signal. A **Path-A bail**
   (no ELEVATE) still checkpoints one plain ledger line — "grill ended via operator 'execute' — Path A;
-  ELEVATE forgone" — so an evaluator can distinguish a legitimate bail from an ELEVATE omission. Entry format
+  ELEVATE forgone" — so an evaluator can distinguish a legitimate bail from an ELEVATE omission. **In an unattended run, or as a subagent
+  that has nobody to ask,** do not pose ELEVATE; checkpoint one plain line instead: "ELEVATE not posed: nobody to ask". Then emit as usual. Entry format
   incl. the EV shape: `resources/DECISION-LEDGER.md`.
 - **If an acceptance opens genuinely NEW branches** (the exception — pose recommendations edge-defined):
   resolve them via the normal Phase-1 loop, then run a **scoped** fresh-context convergence check over ONLY
