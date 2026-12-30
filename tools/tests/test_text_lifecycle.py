@@ -556,3 +556,52 @@ def test_l34_the_push_block_is_waited_for_and_not_gone_around():
     assert re.search(r"never replace[sd]?", section), "an existing hook of the project stays"
     push = _flat(_section(GITOPS, "## 3. Push the branch"))
     assert "push block" in push
+
+
+# --------------------------------------------------------------------------- #
+# What the first real run on Claude Code found
+# --------------------------------------------------------------------------- #
+
+DESIGN_DOC = "skills/plan/kata-design-doc/SKILL.md"
+GRILL = "skills/plan/kata-grill/RUBRIC.md"
+EVALUATE = "skills/evaluate/kata-evaluate/SKILL.md"
+
+
+@pytest.mark.parametrize("rel", [GRILL, "skills/plan/kata-grill/resources/DECISION-LEDGER.md", DESIGN_DOC, "skills/evaluate/kata-review/RUBRIC.md"])
+def test_a_locked_absolute_needs_a_scope_before_the_freeze(rel):
+    text = _flat(_text(rel)).lower()
+    assert '"never"' in text and '"any"' in text and "scope" in text
+
+
+def test_a_scope_never_leaves_out_what_an_attacker_can_reach():
+    assert "attacker can reach always counts as real" in _flat(_text(GRILL))
+    assert "attacker can reach always belongs in the scope" in _flat(_text("skills/evaluate/kata-review/RUBRIC.md"))
+
+
+def test_the_evaluator_waves_no_violated_decision_through():
+    drift = _flat(_section(EVALUATE, "## Rubric")).partition("3. No drift.")[2].partition("4. Ownership respected.")[0]
+    assert "inside the scope is NEEDS_WORK, however small" in drift
+    assert "without a stated scope holds as written" in drift and "still NEEDS_WORK" in drift
+    assert "only by a recorded decision of the operator" in drift and "disclosed it is not enough" in drift
+
+
+def test_the_authors_of_design_and_plan_are_started_with_the_agent_tool():
+    start = _flat(_section(DESIGN_DOC, "## Precondition"))
+    assert "Claude Code: Agent. Codex: spawn_agent" in start and "Not with tools/kata_dispatch.py and not in a worktree" in start
+    assert "authored-artifact-gate.md" in start, "the conductor still checks what it did not write"
+    for tier in ("essential", "standard", "advanced"):
+        plan = _flat(_section(f"skills/plan/kata-plan-{tier}/SKILL.md", "## Precondition"))
+        assert "[[kata-design-doc]] (Precondition)" in plan and "authored-artifact-gate.md" in plan
+        assert 'sandbox="write"' not in plan
+
+
+@pytest.mark.parametrize("rel", [GRILL, BOOTSTRAP])
+def test_a_subagent_does_not_answer_for_the_operator(rel):
+    text = _flat(_text(rel))
+    assert "If you are a subagent, you cannot ask the operator." in text and re.search(r"[Nn]ever answer (it|one) yourself", text)
+
+
+def test_the_board_lies_where_krun_reads_it():
+    assert "snapshot_board(str(run.repo))" in inspect.getsource(sys.modules["krun_worktree"])
+    for rel in ("skills/coordinate/kata-board/SKILL.md", "skills/coordinate/kata-orchestrate/SKILL.md"):
+        assert "<main>/.kata/board.md" in _text(rel), rel

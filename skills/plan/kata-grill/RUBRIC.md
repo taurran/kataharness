@@ -50,6 +50,9 @@ one-question-at-a-time sequencing as guidance, not a new hard binding. The patte
 rendering is the adapter's job.)* This binds the GRILL's interactive flow; general design discussion outside
 the grill stays conversational prose (the operator's standing preference).
 
+**If you are a subagent, you cannot ask the operator.** Take an answer only from words of the operator that your brief quotes. Return every
+other open question to your caller, also ELEVATE. Never answer one yourself and never accept a recommendation in the operator's place.
+
 ## Plain-language & simplest-model discipline — the PRIMARY grill style (memory `grill-in-plain-terms`)
 
 This is how every grill is conducted, at every tier. It is a **presentation + scope** discipline layered on
@@ -107,7 +110,7 @@ plain is about clarity and right-sizing, never about asking less.
 5. **Enumerate external dependencies:** list every library, tool, MCP server, or runtime the build needs
    and record each per `protocol/dependencies.md` (the Dependency Manifest). This list travels with the
    decision ledger to FREEZE, where it is approved and written to `kata.dependencies.json`; the PRE-FLIGHT
-   phase (D29) provisions the approved set before the loop launches.
+   phase (D29) provisions the approved set before the loop launches. None needed: record that, and there is no manifest.
 
 ## Phase 1 — Interrogate, dependency-ordered
 
@@ -117,6 +120,9 @@ For each still-open branch, in dependency order, run the loop:
   and "what would break this?" A branch is not resolved until its *edges* are defined.
 - **Stress-test with concrete scenarios.** Invent specific cases that force precise boundaries ("what does
   the system do when X and Y at once?"). Vague relationships hide here.
+- **Give every absolute a scope.** Before you lock "never", "always", "any" or "no other", state which inputs, callers and
+  platforms it covers and what lies outside. Cover what this work will really meet, not every thinkable input. Input that an attacker
+  can reach always counts as real. An absolute without a scope is an open branch.
 - **Sharpen language.** Any fuzzy/overloaded term → propose the one canonical word; the rest go under
   `_Avoid_` in the glossary. Challenge terms that conflict with the existing `CONTEXT.md`.
 - **Cross-reference code/docs.** If the user's statement contradicts the code or a prior decision, surface it

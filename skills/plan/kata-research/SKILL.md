@@ -7,7 +7,7 @@ description: >-
   writes, never injects. Findings pass the grounding gate before the orchestrator folds them via a deliberate
   superseding re-plan. Use only via orchestrator escalation routing (research-needed), never worker-direct.
 license: Apache-2.0
-version: 0.1.0
+version: 0.1.1
 category: plan
 status: beta
 agnostic: true
@@ -31,7 +31,7 @@ frozen plan has **no solution** for a must-deliver feature, the answer is **not*
 (silent drift, spine #1) nor to stop the whole run — it is to research the gap under discipline, ground the
 answer, and hand it back for a **deliberate** decision.
 
-Run from a **fresh context, READ-ONLY** (no Write/Edit/Agent — structural, [[STANDARDS]] §1 / [[LESSONS-LEARNED]]
+Run from a **fresh context, READ-ONLY** (no Write/Edit/Agent, also if your agent type has them, [[STANDARDS]] §1 / [[LESSONS-LEARNED]]
 L4). You research and report; you do **not** re-plan, write artifacts, or inject knowledge into the build. Your
 findings are an *input* to the orchestrator's decision, gated before they can influence anything.
 
@@ -77,7 +77,7 @@ A findings list; each finding conforms to the **canonical finding schema** valid
 **You return findings; the orchestrator writes.** The orchestrator calls `build_finding` to validate
 each finding and `write_escalation` (from `tools/escalation.py`) to persist the associated
 `research-needed` escalation at `.kata/escalations/<taskId>.json`.  You do not call these functions —
-the no-write contract is structural (`allowed-tools` carries no Write/Edit).
+the no-write contract is binding (`allowed-tools` carries no Write/Edit; the host may not enforce it).
 
 Plus an overall recommendation. **If nothing grounds** (can't find an authoritative answer, or every answer
 breaks a LOCKED decision): say so explicitly → the orchestrator escalates to the **human**. Never guess to fill

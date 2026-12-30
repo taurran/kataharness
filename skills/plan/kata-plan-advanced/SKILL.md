@@ -5,7 +5,7 @@ description: >-
   acceptance criteria, and a per-task risk note. Use when a missed ownership gap or unmitigated threat has
   very high downstream cost — e.g., security-critical features or architecturally load-bearing phases.
 license: Apache-2.0
-version: 0.3.0
+version: 0.3.1
 category: plan
 status: beta
 agnostic: true
@@ -32,10 +32,10 @@ sets ONLY the depth. When `delivery.shape == "incremental"`, run the **roadmap l
 ## Precondition — `DESIGN.md` is frozen
 
 **Dispatched as `plan-author` (DESIGN §4.2, dispatch-authoring spec, KH-T13).** Once `DESIGN.md` is frozen,
-the conductor session dispatches this skill as role `plan-author` (`kata_dispatch.build_brief`/`dispatch`,
-`tools/kata_dispatch.py:42`/`:199`) — `sandbox="write"`, in its own [[kata-worktree]] worktree — instead of
+the conductor session starts a fresh agent with this skill as role `plan-author`, instead of
 running it in the conductor's own context (`protocol/orchestration.md`: the conductor gates, it does not
-author under its own gate). The conductor applies `protocol/authored-artifact-gate.md`'s six-row rubric
+author under its own gate). [[kata-design-doc]] (*Precondition*) says how to start it on each host and what its brief names:
+the agent tool of the host, no `tools/kata_dispatch.py`, no worktree, one draft file. The conductor applies `protocol/authored-artifact-gate.md`'s six-row rubric
 (KH-B42) to the returned `PLAN.md` before writing it into the main tree. If a genuinely unresolved
 plan-level question surfaces (not a scoped advisor question — see the escalation section below), this skill
 has no `AskUserQuestion` channel and so does not decide it here: it raises the **existing** `human-required`
@@ -59,7 +59,7 @@ Run the **full Standard-depth method (see the RUBRIC)** **plus**:
   highest-residual risk if this task is implemented incorrectly and what the blast radius is.
 
 The Advanced tier is strictly a superset of Standard — it produces the same artifact types (plan frontmatter +
-per-task structure + SUMMARY) but with higher coverage, tighter slicing, and an explicit threat register.
+per-task structure + SUMMARY, placed as [[kata-plan-standard]] says) but with higher coverage, tighter slicing, and an explicit threat register.
 
 ## Output
 

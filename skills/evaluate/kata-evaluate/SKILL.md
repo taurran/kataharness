@@ -24,8 +24,8 @@ tags:
 
 # kata-evaluate — the default-FAIL gate
 
-Run as a separate subagent with **no Write/Edit** — **enforced structurally** by the `allowed-tools`
-frontmatter above ([[STANDARDS]] §1 / [[LESSONS-LEARNED]] L4) — and from a **fresh context**, which is a
+Run as a separate subagent with **no Write/Edit** — the `allowed-tools`
+frontmatter above states this rule ([[STANDARDS]] §1 / [[LESSONS-LEARNED]] L4); the two paragraphs below say what each host enforces — and from a **fresh context**, which is a
 **dispatch convention: it is NOT verified and NOT recorded anywhere.** Nothing in the harness can today
 detect an evaluator dispatched into a dirty or reused context; the two halves of this instruction have
 very different force and are stated separately so no reader mistakes the convention for the machinery.
@@ -127,10 +127,16 @@ for example "AC-4: CLI seen, app `UNVERIFIED`". One unverified surface makes the
    sound, dated, board-recorded acceptance ⇒ PASS on this item.
 3. **No drift.** The LOCKED decisions were honored verbatim (e.g. a frozen classification/contract was not
    re-decided). Diff the result against each LOCKED decision. Any unauthorized deviation = NEEDS_WORK.
+   - Judge a decision by its own words and its stated scope. A violation inside the scope is NEEDS_WORK, however small. What lies outside the
+     stated scope is a note, not a violation.
+   - A decision without a stated scope holds as written. Do not narrow it yourself. If only input that nobody will meet violates it, it is
+     still NEEDS_WORK; add that the operator can give the decision a scope instead (`human-required`).
+   - A deviation is authorized only by a recorded decision of the operator. That the builder disclosed it is not enough, also in an unattended run.
 4. **Ownership respected.** Each task touched only its owned files; concurrent merges were conflict-free.
    Ownership is judged **commit-scoped** (the task's own changes vs. its fork point — `withinFootprint`
    fed by `footprint.changed_in_task`, a three-dot merge-base diff), **not** a branch-range
    `integration..task` diff (which falsely flags files integration changed after the task forked — F5).
+   `withinFootprint: false` alone decides nothing: look at `outOfFootprint`, as *How to read a result* says.
 5. **No scope creep.** Nothing built beyond the plan; no speculative features; no unrelated edits.
 6. **Backward-compatibility.** Pre-existing behavior/tests preserved where the plan promised it.
    **Version-up regression contract:** for an existing-repo feature add, the gate is the **baseline suite still
@@ -159,7 +165,8 @@ for example "AC-4: CLI seen, app `UNVERIFIED`". One unverified surface makes the
    claims. A run with no derived artifacts and no new seam ⇒ N/A, not a failure.)
 
    > **Caveat (no-write fresh-context grade limit):** a no-write grader CAN grep produced-vs-consumed handoffs
-   > in the wiring files and assert handoff shapes match; it CANNOT build or run the fixture itself. The
+   > in the wiring files and assert handoff shapes match; it CANNOT build or run the fixture itself. That limits
+   > only this item: the tests of item 2 are run as *Tests* above says. The
    > build-and-run leg is enforced by the orchestrator integration gate (the scheduled wiring-completeness build
    > — see BACKLOG), not by this no-write item.
 
@@ -242,7 +249,8 @@ to the emitter):
 Optional parallelism evidence — for a run that claims concurrent work, read it to corroborate rubric item 4 (ownership / conflict-free concurrent merges); `genuinelyParallel:false` on a legitimately single-worker run is **not** a finding (it is expected). Never a stand-alone default-FAIL trigger.
 
 `tools/gate_emit.py` composes `run_result`, `footprint`, and `mutation_check` without reimplementing them.
-If `.kata/footprint.json` is present, use `withinFootprint` for rubric item 4 (ownership respected).
+If `.kata/footprint.json` is present, use it for rubric item 4 (ownership respected): `withinFootprint` together with
+`outOfFootprint`, as *How to read a result* says.
 For rubric item 1 on a code-bearing run: `.kata/mutation.json` MUST be present with `allNonVacuous: true`;
 absent or `allNonVacuous: false` is a **NEEDS_WORK** finding (not a skip).
 
@@ -326,6 +334,6 @@ missing: run it, then ask again. The fingerprint stays open until then. Kata kee
 > economy-tier variance at n=1 vs n=1 — a noted observation, NOT a statistical claim. Both are legal ladder
 > outcomes; the cost profile differs (a `reroll` discards the chunk). This is expected, not a defect — but a
 > verdict is not interpretable without its tier. So **every grade states the tier it ran at and the rationale
-> behind the verdict**. Calibration data path (per the smoke record's own recommendation): the ledger should
+> behind the verdict**. The tier is the one that the brief names. If it names none, write "tier not stated"; do not guess. Calibration data path (per the smoke record's own recommendation): the ledger should
 > eventually carry **verdict×tier** so τ/verdict calibration can consume it. Prose guidance only; it changes no
 > gate behavior or threshold. (Mirrored for the adversarial SHIP/HOLD verdict in [[kata-review]]'s RUBRIC.)

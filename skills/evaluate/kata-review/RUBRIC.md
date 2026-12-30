@@ -12,7 +12,8 @@ The two are distinct legs of the EVALUATE phase — conformance can pass while t
 exists because a run can be 0-drift, all-green, and still ship a bad decision ([[LESSONS-LEARNED]] L6, L10:
 **neither A/B arm got adversarial validation — that gap is what this fills**).
 
-Run from a **fresh context, read-only** (no Write/Edit — structural, per [[STANDARDS]] §1). You produce
+Run from a **fresh context, read-only** (no Write/Edit, per [[STANDARDS]] §1; a dispatched agent has the tools of its agent type, so
+change no file even if you could). You produce
 findings, not fixes; findings seed a deliberate orchestrator decision.
 
 ---
@@ -22,7 +23,8 @@ findings, not fixes; findings seed a deliberate orchestrator decision.
 1. **Decision judgment.** Challenge the LOCKED decisions on merit, not conformance. Especially the
    drift-magnets: **classification/boundary calls** (is each bucket *defensible*, or did a borderline case get
    filed wrong?) and **magnitude/constants** (is the value sane, or violent / double-counted with an existing
-   factor?). Argue the rejected alternative back.
+   factor?). Argue the rejected alternative back. **Before a freeze,** an absolute ("any", "never", "no other") without a stated scope, or
+   with a scope that takes in input nobody will meet, is a **HOLD**. Input that an attacker can reach always belongs in the scope.
 2. **Test adequacy.** What behavior is NOT covered? Endpoints tested but the meaningful middle range ignored?
    Monotonicity, boundary/clamping, all-one-category, renormalization sign-flips, interaction with existing
    factors. A passing suite written by the builder has the builder's blind spots.

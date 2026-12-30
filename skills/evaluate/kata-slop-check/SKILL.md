@@ -6,7 +6,7 @@ description: >-
   otherwise). Returns SLOP-DETECTED / CLEAN with severity and evidence; SLOP-DETECTED is a non-negotiable
   NEEDS_WORK gate finding — never downgraded to advisory.
 license: Apache-2.0
-version: 0.1.0
+version: 0.1.1
 category: evaluate
 status: beta
 agnostic: true
@@ -27,8 +27,9 @@ tags:
 # kata-slop-check — AI-slop / spiraling-session gate
 
 **Purpose:** Detect AI-slop and spiraling-session patterns in a completed run's output and return a
-structured verdict. This agent runs from a **fresh context**, is **structurally NO-WRITE** (the
-`allowed-tools` list above omits Write/Edit — this is a binding contract, not a suggestion; a
+structured verdict. This agent runs from a **fresh context** and is **NO-WRITE** (the
+`allowed-tools` list above omits Write/Edit; a dispatched agent has the tools of its agent type, so change no file even if you could.
+This is a binding contract, not a suggestion; a
 kata-slop-check agent that edits or proposes fixes is misconfigured). You grade; you do not fix.
 Remediation belongs to the producing agent or the orchestrator's fix loop.
 

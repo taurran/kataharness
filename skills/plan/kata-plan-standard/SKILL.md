@@ -31,10 +31,10 @@ sets ONLY the depth. When `delivery.shape == "incremental"`, run the **roadmap l
 ## Precondition — `DESIGN.md` is frozen
 
 **Dispatched as `plan-author` (DESIGN §4.2, dispatch-authoring spec, KH-T13).** Once `DESIGN.md` is frozen,
-the conductor session dispatches this skill as role `plan-author` (`kata_dispatch.build_brief`/`dispatch`,
-`tools/kata_dispatch.py:42`/`:199`) — `sandbox="write"`, in its own [[kata-worktree]] worktree — instead of
+the conductor session starts a fresh agent with this skill as role `plan-author`, instead of
 running it in the conductor's own context (`protocol/orchestration.md`: the conductor gates, it does not
-author under its own gate). The conductor applies `protocol/authored-artifact-gate.md`'s six-row rubric
+author under its own gate). [[kata-design-doc]] (*Precondition*) says how to start it on each host and what its brief names:
+the agent tool of the host, no `tools/kata_dispatch.py`, no worktree, one draft file. The conductor applies `protocol/authored-artifact-gate.md`'s six-row rubric
 (KH-B42) to the returned `PLAN.md` before writing it into the main tree. If a genuinely unresolved
 plan-level question surfaces (not a scoped advisor question — see the escalation section below), this skill
 has no `AskUserQuestion` channel and so does not decide it here: it raises the **existing** `human-required`

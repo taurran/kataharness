@@ -140,7 +140,7 @@ edge list in `kata.graph.json` (built by [[kata-graph]]).
 - **owns** — its exact file set (a subset of the partition).
 - **read_first** — the DESIGN sections, closest code analogs, and conventions to load before editing.
 - **action** — what to build, specifically, tied to the LOCKED decisions (quote them; never paraphrase a
-  classification or magnitude — restate verbatim so a worker can't drift).
+  classification or magnitude — restate verbatim so a worker can't drift). Quote the decision's scope with it.
 - **verify** — the runnable, default-FAIL command(s) that prove the task done.
 - **acceptance_criteria** — falsifiable checks a fresh-context evaluator can confirm.
 - **estimate** *(OPTIONAL, minutes)* — a per-task time estimate feeding the M4 slack signal (A1-Q3, the
@@ -190,8 +190,9 @@ quantum, clamped by the 0.80 hard cap of the worker window.
 - The DAG is acyclic and every task is reachable.
 - Any "reuses / composes / already exists" claim in `read_first` or `action` obeys `protocol/reuse-claims.md` —
   the surface is cited with a concrete `file:line`, or the capability is labeled NEW.
-- The Dependency Manifest (`kata.dependencies.json`) is present at freeze per `protocol/dependencies.md` (D29);
-  the PRE-FLIGHT phase provisions the approved set before `kata-orchestrate` dispatches.
+- If the DESIGN names external dependencies, the Dependency Manifest (`kata.dependencies.json`) is present at freeze per
+  `protocol/dependencies.md` (D29); the PRE-FLIGHT phase provisions the approved set before `kata-orchestrate` dispatches. Without
+  any there is no manifest, and PRE-FLIGHT is not required.
 - Any per-task `estimate:` present is numeric (minutes); a present-but-non-numeric `estimate:` **fails the
   freeze** (A1-Q3 freeze-time validation — bootstrap does not validate plans, so the freeze is the gate).
 - Any per-task `class:` present is one of `code | research | debug`; an unknown value **fails the freeze**
