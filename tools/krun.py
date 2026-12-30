@@ -848,7 +848,7 @@ def begin(repo: Path, known: Mapping, args: argparse.Namespace, deps: Deps, call
     if host == "codex":
         _refuse_altered("codex", deps)
         if not (args.goal_paused or "").strip():
-            raise Refusal("goal-not-paused", "on Codex a goal must be paused before a run. Ask the operator, and give the answer with --goal-paused", ("--goal-paused",))
+            raise Refusal("goal-not-paused", "on Codex a goal or persistent mode must be paused before a run. Ask the operator, and give the answer with --goal-paused", ("--goal-paused",))
         if args.worktree_root is not None:
             raise Refusal("worktree-root-on-codex", "on Codex the worktrees lie in .kata/worktrees, so --worktree-root is not used", ("--worktree-root",))
     answers = _accepted(args.accept)

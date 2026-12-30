@@ -152,6 +152,14 @@ def test_a10_1_no_text_creates_or_completes_a_goal(path):
     assert goal_instructions(_read(path)) == []
 
 
+def test_am_111_the_question_about_an_active_goal_is_asked_on_both_hosts():
+    start = _read(ROOT / "skills" / "coordinate" / "kata-orchestrate" / "SKILL.md").split("### Run start")[1].split("\n3. ")[0]
+    flat = " ".join(start.split())
+    assert "Is a `/goal` active in this chat?" in flat and "On Codex also ask" not in flat
+    claude = flat.split("- Claude Code: `krun begin")[1].split("`,")[0]
+    assert "--goal-paused" in claude
+
+
 @pytest.mark.parametrize("text, wrong", [
     ("Create a goal for the run.", 1), ("When done, complete the goal.", 1), ("Call `create_goal` first.", 1), ("Type `/goal` to keep going.", 1),
     ("Create a goal and never stop.", 1), ("If it does not end, complete the goal.", 1), ("- Use the goal tools.\n- Never push.", 1), ("Leave the goal tools alone.", 0), ("The `goal` field of `INTENT.md` names what to reach.", 0),

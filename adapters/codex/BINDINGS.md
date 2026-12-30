@@ -167,7 +167,7 @@ If the answer is `unconfirmed`, start no replacement, and tell the operator that
 | When | Call |
 |---|---|
 | Before the run | `krun preflight --host codex`. Tell the operator what it prints: the notes, the starting point and open runs. |
-| Run-start questions | One at a time: starting commit; approval (`automatic`: Codex decides about requests; `on-the-spot`: the operator does); attended or not (unattended needs `automatic`); push block; and "Is a `/goal` active in this chat? If so, please pause it: it could restart work past a stop." Ask the last one also for an unattended run, unless the prompt already answers it. |
+| Run-start questions | One at a time: starting commit; approval (`automatic`: Codex decides about requests; `on-the-spot`: the operator does); attended or not (unattended needs `automatic`); push block; and "Is a `/goal` active in this chat, or persistent mode? If so, please pause it: it could restart work past a stop." Ask the last one also for an unattended run, unless the prompt already answers it. |
 | Start | `krun begin --host codex --slug <name> --start-commit <commit> --approval automatic --attended --goal-paused "<the operator's own words>" --push-block yes`, with `on-the-spot`, `--unattended` or `no` as answered. Add `--add-ignore-line` if the operator agreed to add `.kata/` to `.gitignore`. |
 | Check the start | `krun start-checks --plan <plan>`, with `--scan "<command>"` if the project has a security scan. Repeat it after each answer until it exits 0. |
 | Freeze | `krun commit --kind freeze --file <file> --message "<message>"`, with `--from-main <file>` for a document that is still in `<main>`. After `--add-ignore-line` also `--from-main .gitignore` |

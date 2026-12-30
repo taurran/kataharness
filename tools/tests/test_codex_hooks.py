@@ -306,7 +306,7 @@ def test_l47_no_goal_tool_is_named_and_the_question_is_asked() -> None:
     for path in _ADAPTER.rglob("*"):
         if path.is_file():
             assert not re.search(r"(create|update|get)_goal", path.read_text(encoding="utf-8")), path.name
-    assert "Is a `/goal` active in this chat?" in _BINDINGS and "--goal-paused" in _BINDINGS
+    assert "Is a `/goal` active in this chat, or persistent mode?" in _BINDINGS and "--goal-paused" in _BINDINGS
 
 
 def test_l3_resuming_starts_with_status_then_resume() -> None:

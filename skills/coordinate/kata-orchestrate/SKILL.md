@@ -437,10 +437,10 @@ Do these in this order. Preconditions 0 to 2 and 4 come first; the steps below s
 
 1. `krun preflight --host <host>`. Tell the operator what it prints: the notes, the starting point and the open runs.
 2. Ask these one at a time, unless the prompt already answers them: the starting commit; who decides about approval requests (`automatic` or
-   `on-the-spot`); attended or unattended, where unattended needs `automatic`; and whether pushes are blocked during the run. On Codex also ask the
-   question about an active goal (`BINDINGS.md` section 7). Then begin the run:
+   `on-the-spot`); attended or unattended, where unattended needs `automatic`; whether pushes are blocked during the run; and "Is a `/goal` active in this chat?
+   If so, please pause or clear it: it could restart work past a stop." On Codex that includes persistent mode (`BINDINGS.md` section 7). Then begin the run:
    - Codex: `krun begin --host codex --slug <name> --start-commit <commit> --approval automatic --attended --goal-paused "<the operator's own words>" --push-block yes`
-   - Claude Code: `krun begin --host claude --slug <name> --start-commit <commit> --approval automatic --attended --push-block yes --worktree-root <absolute folder>`,
+   - Claude Code: `krun begin --host claude --slug <name> --start-commit <commit> --approval automatic --attended --goal-paused "<the operator's own words>" --push-block yes --worktree-root <absolute folder>`,
      with `--codex-builds` if `kata.config.roles` gives tasks to Codex workers
 
    Use `on-the-spot`, `--unattended` and `no` as answered. The absolute folder for `--worktree-root` belongs to this run alone, because `integration` and the

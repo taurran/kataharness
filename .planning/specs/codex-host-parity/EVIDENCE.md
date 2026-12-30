@@ -191,3 +191,16 @@ a real Kata run conducted by Codex · Windows behaviour · the contents of unpub
 - **P70:** inside `codex sandbox`, a TCP connect to a public address failed at once with `EPERM` in both `:workspace` and the
   local-only profile; the same connect worked outside. A connect to this machine was refused with `EPERM` in `:workspace` and
   reached the local network in the local-only profile. Tested on macOS only.
+
+## `/goal`, looked at again on 2026-12-30
+The operator asked whether it exists in both programs, for later use. Nothing below changes D9.
+
+| | Codex 0.180.0-alpha.5.1 | Claude Code 2.1.358 |
+|---|---|---|
+| There? | Yes: `/goal`, with `edit`, `pause`, `resume` and `clear`; feature `goals` is `stable` | Yes: `/goal <condition>`, also with `claude -p`, in the desktop app and through Remote Control |
+| Who decides that it is reached | The working model itself. In new chats of the terminal `/goal` can turn on persistent mode instead, which needs a model that supports it | A small model of its own after each turn. It sees only the conversation, runs nothing and reads no file |
+| Future | OpenAI plans to "deprecate and remove" it, without a date (openai/codex#67707) | Documented, no such notice (code.claude.com/docs/en/goal) |
+| Used by Kata | No (D9, L47). The question before a run covers persistent mode too since AM-111 | No (D9). The question before a run is asked since AM-111 |
+
+If Kata should use it one day: on Codex nothing should be built on it. On Claude Code it could keep an *unattended* run going, with a condition that Kata's own output shows, for example "`krun close` has answered, or `krun status` shows an open question for the
+operator". It must not judge the work: that stays with the evaluator. It was not tried.
