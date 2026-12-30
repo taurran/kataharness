@@ -92,7 +92,8 @@ checks this shape itself (DESIGN §4.3). `verdict` is your own self-assessment; 
 is never a substitute for the conductor actually reading the file (`protocol/authored-artifact-gate.md` row
 2). `deviations` names any place you extrapolated beyond, or found ambiguous in, the cited ledger — every
 entry is independently checked against the ledger by the conductor, never accepted at face value (row 5).
-Once the conductor has gated and written this `DESIGN.md` into the main tree, it dispatches the appropriate
+Once the conductor has gated this `DESIGN.md` and written it into the main tree as `.planning/specs/<name>/DESIGN.md`
+(the plan goes beside it; the freeze commit takes them from no other place), it dispatches the appropriate
 `kata-plan-<tier>` skill as role `plan-author` the same way (DESIGN §4.2).
 
 ## Advice-request escalation (advisor-executor, S-17a — ADVANCED + granted ONLY; runtime-gated)

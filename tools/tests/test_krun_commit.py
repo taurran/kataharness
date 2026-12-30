@@ -983,6 +983,18 @@ def test_a_freeze_before_the_starting_check_is_done_is_refused(tmp_path):
     refused(kit, "start-checks-not-done", lambda: kit.commit("freeze", "CONTEXT.md"))
 
 
+def test_am_113_a_refused_freeze_says_where_its_documents_belong(tmp_path):
+    kit = Kit(tmp_path, start={})
+    names = ("DESIGN.md", "PLAN.md", "INTENT.md")
+    for name in names:
+        write(kit.integration / name, "words\n")
+    said = refused(kit, "never-committed", lambda: kit.commit("freeze", *names), "INTENT.md").message
+    assert "leave them out" in said and "DESIGN.md, PLAN.md" in said and ".planning/specs/" in said  # everything in one answer
+    (kit.integration / "INTENT.md").unlink()
+    said = refused(kit, "not-in-kind", lambda: kit.commit("freeze", *names[:2]), "DESIGN.md").message
+    assert ".planning/specs/" in said and "CONTEXT.md" in said
+
+
 @pytest.mark.parametrize("name", ["a.txt", HANDOFF, "docs/guide.md", "AGENTS.md", "README.md", ".planning/STATE.md", "sub/CONTEXT.md"])
 def test_a3_10_a_freeze_commit_takes_only_its_own_files(tmp_path, name):
     kit = Kit(tmp_path, start={}, files={"AGENTS.md": "the project's own\n"})

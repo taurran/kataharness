@@ -73,6 +73,9 @@ _SEEDS = frozenset({
     "pyproject.toml", "setup.py", "setup.cfg", ".python-version", "__init__.py", "py.typed", "package.json", "tsconfig.json",
     "pnpm-workspace.yaml", "Cargo.toml", "go.mod",
 })
+#: The same as ``FILES["freeze"]``, for whoever put a document elsewhere.
+_FREEZE_PLACES = (". The design and the plan belong in .planning/specs/<name>/, the decisions in .planning/DECISIONS.md, the glossary in CONTEXT.md, "
+                  "decision records in docs/adr/, contracts in contracts/")
 _KATA_LINES = (".kata", ".kata/", "/.kata", "/.kata/")
 _SUPERSEDE = re.compile(r"([A-Za-z0-9._-]+)@([0-9a-f]{8,64})")
 #: The folder with the installed copy of Kata, or its checkout.
@@ -352,11 +355,14 @@ def _changed(run: Run, old: str, new: str) -> list[str]:
 def _refuse_foreign(kind: str, names: Iterable[str], allowed: Callable[[str], bool], links: Iterable[str] = ()) -> None:
     """Refuse every path that this commit may not hold."""
     names = sorted(names)
-    if never := [name for name in names if name.split("/")[0] in _NEVER or name in links]:
-        raise Refusal("never-committed", f"these are never committed: {', '.join(never)}", never)
-    if foreign := [name for name in names if not allowed(name)]:
-        why = "outside the files that this task owns" if kind == "task" else f"not among the files of a {kind} commit"
-        raise Refusal("foreign-file" if kind == "task" else "not-in-kind", f"{why}: {', '.join(foreign)}", foreign)
+    never = [name for name in names if name.split("/")[0] in _NEVER or name in links]
+    foreign = [name for name in names if name not in never and not allowed(name)]
+    why = "outside the files that this task owns" if kind == "task" else f"not among the files of a {kind} commit"
+    others = f"{why}: {', '.join(foreign)}{_FREEZE_PLACES if kind == 'freeze' else ''}" if foreign else ""
+    if never:
+        raise Refusal("never-committed", f"these are never committed, so leave them out: {', '.join(never)}{f'. Also {others}' if others else ''}", never)
+    if foreign:
+        raise Refusal("foreign-file" if kind == "task" else "not-in-kind", others, foreign)
 
 
 def _refuse_submodules(names: Iterable[str]) -> None:
@@ -494,7 +500,7 @@ def _main_text(run: Run, difference: krun_fingerprint.Difference) -> str:
     if run.record["attended"]:
         text += f"If the operator made these changes: `choice --kind accept-main-change --shown {difference.sha256}`"
     else:  # nobody can be asked, so the caller accepts the present state and only this commit stops
-        text += "The run goes on from the present state, so this needs no `choice`"
+        text += "The run goes on from the present state, so this needs no `choice`: repeat the call"
     inputs = krun_fingerprint.compare_inputs(run)
     if inputs.files:
         text += (f". For the run to use the new content of {', '.join(inputs.files)} from now on, instead: "

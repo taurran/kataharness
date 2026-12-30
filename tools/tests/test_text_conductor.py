@@ -240,7 +240,7 @@ def test_row_7_the_run_starts_in_the_order_of_the_design():
     _in_order(section, "preflight", "begin", "start-checks", "commit freeze", "record-commit freeze", "task-start")
     for call in calls(section):
         if call.op == "begin":
-            assert ("--goal-paused" in call.text) == ("--host codex" in call.text) and ("--worktree-root" in call.text) == ("--host claude" in call.text)
+            assert "--goal-paused" in call.text and ("--worktree-root" in call.text) == ("--host claude" in call.text)
     assert _text().index("\n### Run start\n") < _text().index("\n1. **Isolate.**")
 
 
