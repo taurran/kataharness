@@ -64,9 +64,12 @@ KataHarness loop-init readout as the **first lines of the harness** so the opera
 that it is KataHarness executing and a brief summary of what:
 
 ```
-uv run python tools/kata_banner.py --color --goal "<INTENT goal>" --run-shape <runShape> \
+"<python>" -B "<set>/tools/kata_banner.py" --color --goal "<INTENT goal>" --run-shape <runShape> \
     --mode <mode> --grill <grillDepth> --delivery <delivery.shape> [--tasks N --slices M]
 ```
+
+`<set>` (Kata's installed copy) and `<python>` are `path` and `python` of your host's entry in `~/.kata-install/current.json`. `protocol/…`,
+`docs/…`, `adapters/…` and `tools/…` in Kata's skills are folders below `<set>`, not of the project.
 
 Draw the fields from the frozen `INTENT.md` (goal, run-shape) + `kata.config` (mode, grill, delivery);
 pass `--tasks/--slices` once the freeze produces a plan (omit them before then — the renderer drops
@@ -116,7 +119,7 @@ human's decision:
 ### Path A — "Run again (version-up)"
 
 **Emit the compact loop-back banner** so the operator sees the new cycle begin:
-`uv run python tools/kata_banner.py --color --goal "<next goal>" --tasks N --compact`
+`"<python>" -B "<set>/tools/kata_banner.py" --color --goal "<next goal>" --tasks N --compact`
 (a single `↻ KATAHARNESS 改善型 · loop-back — …` line). Then:
 
 Re-enter [[kata-initiate]] **carrying context** from the completed run.

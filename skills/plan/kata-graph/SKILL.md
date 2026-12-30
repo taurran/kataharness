@@ -81,12 +81,12 @@ a uniform PageRank `rank` on every build.  Content-hash incremental: pass `prev=
 unchanged files.
 
 **CLI:** run it with the Python of Kata's own tools environment, which has the parsers. The Python of the project, or the one on
-`PATH`, may lack them. From the root of the harness:
+`PATH`, may lack them:
 
-`tools/.venv/bin/python -B tools/graph_gen.py --root <repo-root> --out <repo-root>/kata.graph.json [--prev <existing-graph>]`
+`"<python>" -B "<set>/tools/graph_gen.py" --root <repo-root> --out <repo-root>/kata.graph.json [--prev <existing-graph>]`
 
-On Codex the environment is the one of the installed copy: `"<set>/venv/bin/python" -B "<set>/tools/graph_gen.py"` with the same
-options (`adapters/codex/BINDINGS.md`). It stops with exit 1 when the TypeScript parser is missing; it never leaves those files out silently.
+`<set>` (Kata's installed copy) and `<python>` are `path` and `python` of your host's entry in `~/.kata-install/current.json`. Without an installed
+copy use a checkout of Kata, from its root: `tools/.venv/bin/python -B tools/graph_gen.py` with the same options. It stops with exit 1 when the TypeScript parser is missing; it never leaves those files out silently.
 
 **What the map lacks** is written in `meta`, each field only when it is not empty: `unmappedFiles` (source files in other
 languages, counted by extension; JavaScript is one of them), `unparsedFiles` (files with syntax that the parser rejects, and tsconfig files that are missing) and `unresolvedImports` (imports whose

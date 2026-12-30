@@ -27,6 +27,12 @@ anything. Interaction uses **structured choice-or-text questions** (offer 2–4 
 always a free-text escape) — *(adapter binding: Claude → `AskUserQuestion`; Codex → numbered plain text, one question at
 a time, then end the turn; a plain CLI → numbered options + a free-text prompt)*. Voice per `protocol/persona.md`.
 
+**If you are a subagent, you cannot ask the operator.** Take an answer only from words of the operator that your brief quotes. Return every
+other open question to your caller, and never answer it yourself.
+
+`protocol/…`, `docs/…`, `adapters/…` and `tools/…` in Kata's skills are folders of Kata's installed copy, not of the project. It is the `path` in the entry
+of your host in `~/.kata-install/current.json`.
+
 **On Codex, read `adapters/codex/BINDINGS.md` before you act or ask;** it has the exact form of a question. It lies in Kata's
 installed copy, whose folder is the `path` in the `codex` entry of `~/.kata-install/current.json`.
 

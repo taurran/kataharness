@@ -56,7 +56,8 @@ actions of this skill to Codex tools. The conductor and initiation skills load i
 - On Codex, request every call outside the sandbox (`BINDINGS.md` section 2).
 - Give each value as one argument. Never build a shell command from a file name, a message or an answer. If a value starts with `-`,
   write `--answer=<value>`.
-- Every other tool of the installed copy runs as `"<python>" -B "<set>/tools/<tool>.py"`, also where a skill says `uv run`. `uv run` in `<set>`
+- `protocol/…`, `docs/…`, `adapters/…` and `tools/…` in Kata's skills are folders below `<set>`, not of the project. In a brief write the full path.
+- Every other tool of the installed copy runs as `"<python>" -B "<set>/tools/<tool>.py"`, also where a skill says `uv run` or `python -m <tool>`. `uv run` in `<set>`
   would change the installed copy, and then `krun` refuses with exit 6.
 - It prints one JSON object. Go by `exit`. Tell the operator what `refusal`, `question` and `notes` say.
 
@@ -155,7 +156,8 @@ To give a run up instead of resuming it, ask the operator, then `krun close-old 
    config on a re-entrant run, which only this consumer-side check catches.
    - **Resolve tiers (D26):** for each bare family reference `[[kata-grill]]` / `[[kata-review]]` /
      `[[kata-plan]]` / `[[kata-diagnose]]`, dispatch the concrete `tiers[family]` skill (e.g.
-     `kata-grill-standard`); a family absent from `tiers` ⇒ the mode's default tier.
+     `kata-grill-standard`); a family absent from `tiers` ⇒ the mode's default tier: the tier with the mode's name.
+     `kata-diagnose` has none by that name: take `full`.
    - **Grill-skip rung (D71):** if `tiers["kata-grill"] == "skip"`, dispatch **no grill skill** — freeze the
      **priming prompt as-is** as the spec input and engage the **autonomous-reliability floor**: default-FAIL
      stays (it never skips), the in-loop RS research subagent resolves ambiguity *(loop-cognition phase; named,
@@ -441,7 +443,8 @@ Do these in this order. Preconditions 0 to 2 and 4 come first; the steps below s
    - Claude Code: `krun begin --host claude --slug <name> --start-commit <commit> --approval automatic --attended --push-block yes --worktree-root <absolute folder>`,
      with `--codex-builds` if `kata.config.roles` gives tasks to Codex workers
 
-   Use `on-the-spot`, `--unattended` and `no` as answered. If it is refused with `kata-not-ignored`, ask whether the line for `.kata` may be added to
+   Use `on-the-spot`, `--unattended` and `no` as answered. The absolute folder for `--worktree-root` belongs to this run alone, because `integration` and the
+   tasks lie directly in it: for example `<main>/.kata/worktrees/<name>`. Without the option Kata takes `<main>/.kata/worktrees/<run-id>`. If it is refused with `kata-not-ignored`, ask whether the line for `.kata` may be added to
    `.gitignore`, then add `--add-ignore-line`. Keep the run id and the path of the integration worktree that it prints. From now on every document of the run is
    written in the integration worktree, not in `<main>`.
 3. `krun start-checks --plan <plan>`, and `krun start-checks --plan <plan> --scan "<command>"` if the project has a security scan. The plan is still in `<main>`.
@@ -474,7 +477,7 @@ What `krun start-checks` can ask, and what follows the recorded answer:
 
 "Stop" is always possible and ends the run (§ Exit 3: the operator decides).
 
-**Run-start board hygiene (run-isolation).** Before the first dispatch, **rotate any pre-existing
+**Run-start board hygiene (run-isolation).** The board is `<main>/.kata/board.md`. Before the first dispatch, **rotate any pre-existing
 `.kata/board.md`** to `.kata/board.<utc>.archive.md` (or truncate it) so the board holds **only this run's**
 events. The concurrency evidence (`protocol/board.md` → Concurrency evidence) computes over the whole board;
 stale prior-run `CLAIM`/`DONE` rows would otherwise contaminate `maxInFlight`/`overlaps` and falsify the
@@ -517,8 +520,8 @@ sweep** as the board so the first dispatch starts from an empty roster.
      - Mark the task as **IaC-classed**: its verify (step 3) runs the IaC gate in addition to its normal verify.
    - **Roster entry (per dispatch — DISPLAY-ONLY; single-writer = the conductor).** At every worker
      dispatch, write the crew roster entry via `kata_crew.write_roster_entry(kata_dir, task_id, role=<role>,
-     model=<shortname>, effort=<L|M|H>)` (`tools/kata_crew.py`), where `kata_dir` is the **integration /
-     target-repo root's `.kata/`** (the same shared root as the board — never a per-task worktree's `.kata/`):
+     model=<shortname>, effort=<L|M|H>)` (`tools/kata_crew.py`), where `kata_dir` is **`<main>/.kata/`**
+     (the same folder as the board — never a worktree's `.kata/`):
      - **`role`** from the roles vocabulary (`kata_roles.ROLE_GROUPS`: coder/validator/researcher/orchestrator/
        evaluator) — a build worker dispatched via [[kata-tdd]] is `coder`; the chip shows its uppercased first
        letter (C/V/R/O/E).
@@ -546,12 +549,11 @@ sweep** as the board so the first dispatch starts from an empty roster.
      ([[kata-defer]]) and keep going. In a grill-skip run, also log any spec assumption you had to make to
      [[kata-defer]] so it surfaces at the gate/handoff."*
    - the per-task verify command (default-FAIL).
-   - self-stamp `CLAIM` (start) to the **shared** `.kata/board.md` at the **integration/target-repo root**
-     (not the per-task worktree's `.kata/`) via `kata_board.append_event` with your **own process clock**
+   - self-stamp `CLAIM` (start) to the **shared** board **`<main>/.kata/board.md`**
+     (not a worktree's `.kata/`; put the absolute path into the brief) via `kata_board.append_event` with your **own process clock**
      when you begin, and `DONE` (end) when your verify passes — so concurrency is provable from artifacts
-     (see `protocol/board.md` → Concurrency evidence). The shared root is the integration/target-repo root,
-     not the per-task worktree (S3b lesson: per-task worktrees have their own `.kata/` paths; only the
-     integration root's `.kata/board.md` is the shared board the orchestrator and evaluator read).
+     (see `protocol/board.md` → Concurrency evidence). Every worktree has its own `.kata/`; only
+     `<main>/.kata/board.md` is the shared board that the orchestrator, the evaluator and `krun integrate` read.
    - **emit a `PROGRESS` heartbeat (F3 — mandated, not optional):** append a `PROGRESS` line to the shared
      board via the purpose-built `kata_board.append_progress(kata_dir, agent, task, step, n, label)`
      (`tools/kata_board.py` — it emits the exact required `msg` shape; don't hand-roll it through
@@ -575,9 +577,8 @@ sweep** as the board so the first dispatch starts from an empty roster.
      - **Concrete injected invocation — the orchestrator resolves BOTH paths at dispatch (the worker never guesses
        a path).** The orchestrator resolves its own harness `tools/` directory and the worker's worktree root and
        injects the exact command into the brief:
-       `uv run --directory <resolved-tools-dir> python -m kata_telemetry emit-trailer --repo-root <worker-worktree-root> --index <i> --verify-exit <e> [--passed <n>] [--failed <n>] [--skipped <n>] [--lint <e>] [--paths ...]`
-       — `--repo-root` is **required** (the `uv run --directory` prefix changes CWD to the harness tools dir, so an
-       unqualified default would digest the WRONG repo; the `protocol/board.md` pass-the-path-as-argv precedent).
+       `"<python>" -B "<set>/tools/kata_telemetry.py" emit-trailer --repo-root <worker-worktree-root> --index <i> --verify-exit <e> [--passed <n>] [--failed <n>] [--skipped <n>] [--lint <e>] [--paths ...]`
+       — `--repo-root` is **required** (without it the command could digest the WRONG repo; the `protocol/board.md` pass-the-path-as-argv precedent).
      - **Ordering:** stage everything the chunk changed → emit the trailer (the digest reads the index) → commit
        immediately, no edits between emit and commit — the full ordering mandate lives in [[kata-tdd]]'s
        checkpoint-cadence section (do not restate it here).
@@ -1156,7 +1157,7 @@ the anchor, or **`None`** (OMIT → inherit the anchor) when:
 
 | `resolve` result | Dispatch action |
 |---|---|
-| Explicit full model ID | Pass `model=<id>` on the dispatch call — the subagent runs at the resolved tier. |
+| Explicit full model ID | Pass `model=<id>` on the dispatch call — the subagent runs at the resolved tier. The `Agent` tool of Claude Code takes no full ID: pass the short name of the same rung (`haiku`, `sonnet`, `opus`, `fable`), also in R2. |
 | `None` | **OMIT the `model` parameter entirely.** Do not re-select the anchor's own ID; omission inherits the anchor via the host's native mechanism. |
 
 Zero-step cells (any skill in `advanced` mode; `critical` in `standard`; any rung clamped back
@@ -1623,7 +1624,7 @@ From the fingerprint of the evaluator or the red team until its comparison, comm
    **Collect the mutation records first:** gather each task's `prove_non_vacuous` verdicts (workers run them per
    [[kata-tdd]] and report them with their `DONE`); take their **union** and pass it as `mutation_records` so the
    integration `.kata/mutation.json` carries the proof the gate ([[kata-evaluate]] rubric item 1) requires for
-   code-bearing work. The `python -m gate_emit` CLI emits RESULT+footprint; **to include mutation records call the
+   code-bearing work. The `gate_emit.py` CLI emits RESULT+footprint; **to include mutation records call the
    Python API** `gate_emit.emit_gate_artifacts(..., mutation_records=<union>)` (the CLI form omits mutation).
    **IaC-bearing runs:** additionally ensure `.kata/iac.json` is present before step 5 — it is emitted at
    each IaC task's verify (step 3 above, one entry per IaC-classed task, merged into a single `tasks` array).
@@ -1634,7 +1635,7 @@ From the fingerprint of the evaluator or the red team until its comparison, comm
    or crashed IaC gate cannot pass as "no IaC"). So a missing emit is caught at the gate, not trusted away.
    Example invocation (RESULT + footprint):
    ```
-   python -m gate_emit \
+   "<python>" -B "<set>/tools/gate_emit.py" \
      --gate-name integration \
      --command "uv run pytest -q" \
      --footprint tools/ skills/ \
@@ -1671,8 +1672,8 @@ From the fingerprint of the evaluator or the red team until its comparison, comm
    scans prove *structure* only; real behavior is proven by the full default-FAIL suite re-run on the merged
    tree (which exercises each dependent's tests against the provider's integrated body).
 4. **Emit the concurrency evidence** — run the canonical snippet from `protocol/board.md`
-   (section: "Concurrency evidence (`.kata/concurrency.json`)") against the run's `.kata/` to produce
-   `.kata/concurrency.json`. The snippet body lives only in `protocol/board.md` (K3 — do not duplicate it
+   (section: "Concurrency evidence (`.kata/concurrency.json`)") against `<main>/.kata/`, where the board lies. It writes
+   `concurrency.json` there: copy it into the integration worktree's `.kata/`, where the evaluator and `krun save` look for it. The snippet body lives only in `protocol/board.md` (K3 — do not duplicate it
    here). This is parallelism evidence the evaluator reads to corroborate rubric item 4; a legitimately
    single-worker run producing `maxInFlight:1`/`genuinelyParallel:false` is **not** a failure — this step
    never fails a sequential run (K6). **On Codex skip this step:** its workers write no board, so there is nothing to compute it from. The run's record holds the
@@ -1683,7 +1684,7 @@ From the fingerprint of the evaluator or the red team until its comparison, comm
    Dispatch [[kata-evaluate]] as a **fresh-context, no-write** subagent → PASS / NEEDS_WORK, with a list of the criteria that nobody could verify. It reads the plan in the integration worktree. On a grill-skip /
    low-grill run, point it at the priming prompt as the frozen spec and at any [[kata-defer]] `ASSUMPTIONS.md`,
    so the autonomous floor's assumption log is graded for prompt-contradiction (rubric item 8) — not just asserted.
-   Point it at `.kata/` so it reads the emitted artifacts directly.
+   Point it at `.kata/` so it reads the emitted artifacts directly. Name the model tier that you dispatched it at in the brief (on inheritance: the anchor's), because its verdict states it.
    One full run of the tests is needed, and the host decides who makes it:
    - **Codex: you, before you start the evaluator.** `krun check --level evaluation --fingerprint <N>`. Put `<N>` and the number of the result into the evaluator's brief.
      With `--select <test>` it runs only that test, when the evaluator asks for a closer look; that does not count as the full run.
@@ -1801,7 +1802,7 @@ From the fingerprint of the evaluator or the red team until its comparison, comm
    the default-FAIL gate structurally misses: documentation-only seams (wired-in-prose, dead-in-a-real-run),
    derived artifacts that don't reproduce from source, and overclaim/slop (RUBRIC surface 6). This is the **second
    lens** the project learned it needs ([[LESSONS-LEARNED]] L10c, recurred as L12) — `kata-evaluate` grades against
-   the plan; this actively attacks. **SHIP-WITH-FIXES / HOLD → targeted fixes against the same plan, then
+   the plan; this actively attacks. It answers **SHIP** or **HOLD**. **HOLD, or a confirmed finding that has to be fixed → targeted fixes against the same plan, then
    re-confirm.** It is *additive* to the [[kata-evaluate]] gate (item 9 *reproduces* artifacts; this *attacks* the
    whole build), never a replacement.
    - **Under a fingerprint:** `krun fingerprint --role red-team` before, `krun fingerprint --compare <N>` after. If files changed (exit 1), its findings do not count; `data.then` says what
@@ -1822,7 +1823,7 @@ From the fingerprint of the evaluator or the red team until its comparison, comm
      `guard_ref`, `decision_ref`, `run_id`) and call
      `validation_misses.append_miss(entry, ".planning/validation-misses.jsonl")` (`tools/validation_misses.py`).
      **A `False` return or any error is surfaced as a NOTE in the conversation — it NEVER fails the build or
-     changes any gate verdict.** In a `krun` run commit the file in the integration worktree at once, as a closeout commit (step 8), before a
+     changes any gate verdict.** In a `krun` run commit this file, and those of the recurrence step below, in the integration worktree at once, as a closeout commit (step 8), before a
      repair: with an uncommitted file `krun record-check` and then `krun integrate` refuse. Logging is a pure side-effect (T1, observe-only; `protocol/validation-misses.md`
      §Observe-only). Skip silently if [[kata-review]] flagged no conformance-escapes.
      - **`run_id` stamping (T2 — LOCKED, one id per run; grill #1).** Mint **one** `run_id` for this whole
@@ -1861,7 +1862,7 @@ From the fingerprint of the evaluator or the red team until its comparison, comm
        `recurrence_detect.detect_from_paths(...)` (or the [[kata-improve]] sub-mode) outside the Final gate.
 8. **Close out.** If a handoff is needed, [[kata-handoff]] writes it now, so that it goes into the closeout commit.
    1. Save what the next run looks up: `krun save --name RESULT.json --from <absolute path>/.kata/RESULT.json` and, except on Codex, `krun save --name concurrency.json --from <absolute path>/.kata/concurrency.json`.
-   2. With the closeout module, end with `krun sweep`, which removes merged and checked worktrees and temporary copies. Then [[kata-closeout]] writes the report, commits it and calls `krun close`.
+   2. With the closeout module, go on with [[kata-closeout]]. Its *End order* does the rest: the report, the closeout commit, then `krun sweep`, which removes merged and checked worktrees and temporary copies, then `krun close`.
    3. Without the closeout module you do all of it: write `.planning/specs/<run-id>/CLOSEOUT.md`, make the closeout commit, then `krun sweep`, then `krun close`.
 
    The closeout commit is `krun commit --kind closeout --file <file> --message "<message>"`; on Claude Code without Codex workers an ordinary commit, then `krun record-commit --kind closeout --commit <full id>`.

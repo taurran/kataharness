@@ -57,6 +57,8 @@ backstop.)
 - **Append-only, checkpoint-as-you-go.** Write each entry the moment it arises (like the grill decision ledger)
   so an interrupted run loses nothing. One entry = item/assumption · why · provenance (task-id, the prompt gap
   or discovery) · optional suggested follow-up.
+- **An entry that is no longer true stays.** When a repair or a decision settles or changes it, append an entry that names it and says how it
+  ended. The last entry about an item counts, also for the evaluator and the handoff.
 - **Never edit the frozen plan from here.** Capturing an item is the *alternative* to drifting — if acting on it
   would require touching the frozen plan or an unowned file, it is escalate-or-defer, never silent edit.
 - Both files are run-scoped artifacts (Obsidian-readable, git-committed with the run).

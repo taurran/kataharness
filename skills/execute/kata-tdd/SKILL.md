@@ -179,7 +179,7 @@ When — and ONLY when — your dispatch brief carries the checkpoint-commit man
 line — one checkpoint commit per module, conventional message) carrying exactly ONE `Kata-Checkpoint:`
 trailer. You do **not** hand-author the trailer JSON: the brief carries the concrete command (the
 orchestrator injects its own resolved harness `tools/` path and your worktree root), of the form
-`uv run --directory <tools-dir> python -m kata_telemetry emit-trailer --repo-root <your-worktree> --index <i>
+`"<python>" -B "<set>/tools/kata_telemetry.py" emit-trailer --repo-root <your-worktree> --index <i>
 --verify-exit <e> [--owned-exit <e>] [--passed/--failed/--skipped N] [--lint E]` — run it and paste its single
 stdout line into the commit message.
 

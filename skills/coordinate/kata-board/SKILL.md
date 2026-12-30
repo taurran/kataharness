@@ -6,7 +6,7 @@ description: >-
   An agnostic, file-based reimplementation of the Claude Agent Teams mailbox — append-only so no writer
   clobbers another (the failure mode of shared single-writer state).
 license: Apache-2.0
-version: 0.1.0
+version: 0.1.1
 category: coordinate
 status: beta
 agnostic: true
@@ -29,7 +29,7 @@ every agent *appends* a line; no one rewrites existing lines. The orchestrator r
 decide. This carries lateral comms AND the **escalation channel** that keeps workers from re-planning.
 
 ## Schema (canonical: `protocol/board.md` — don't restate it elsewhere)
-`.kata/board.md` in the target repo's integration worktree (machine state — separate from durable Obsidian
+`<main>/.kata/board.md`, where `<main>` is the operator's main checkout of the target repo; `krun integrate` reads it there (machine state — separate from durable Obsidian
 docs, [[STANDARDS]] §5). One message per line, append-only, newest last:
 ```
 <ISO-8601-UTC> | <agent-id> | <TYPE> | <task-id> | <one-line message>
