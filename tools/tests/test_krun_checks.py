@@ -921,11 +921,11 @@ def test_am_104_a_weak_sandbox_is_told_and_used(tmp_path):
     kit.merge(GOOD)
     done = kit.integration_check()
     assert done.exit == 0 and kit.results[-1]["holds"] is False
-    assert len(done.notes) == len(set(done.notes)) and any("does less than its setting" in note for note in done.notes)
+    assert len(done.notes) == len(set(done.notes)) and any("to hold in full" in note for note in done.notes)
     kit.start("T1")
     notes: list[str] = []
     kit.do(kc.run_check, "task", task="T1", notes=notes)
-    assert any("does less than its setting" in note for note in notes)
+    assert any("to hold in full" in note for note in notes)
 
 
 @posix

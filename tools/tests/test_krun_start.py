@@ -448,10 +448,10 @@ def test_am_104_a_weak_sandbox_is_said_once_also_with_a_question(tmp_path):
     kit = Kit(tmp_path, GATE)
     fake_codex(kit.fake, probe="weak")
     done = kit.start()
-    assert sum("does less than its setting" in note for note in done.notes) == 1
+    assert sum("to hold in full" in note for note in done.notes) == 1
     kit = Kit(tmp_path / "two")
     fake_codex(kit.fake, probe="weak")
-    assert "does less than its setting" in kit.asked("starting-check-failed").text
+    assert "to hold in full" in kit.asked("starting-check-failed").text
 
 
 @posix

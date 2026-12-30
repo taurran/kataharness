@@ -799,7 +799,7 @@ def test_am_104_a_weak_sandbox_is_told_with_the_commit(project):
     project.save()
     kit.fake_codex(project.bin, probe="weak")
     result = project.commit_hooks()
-    assert result.ok and len(result.notes) == 1 and "does less than its setting" in result.notes[0]
+    assert result.ok and len(result.notes) == 1 and "to hold in full" in result.notes[0]
 
 
 def test_l26_wrong_calls_are_errors(project):

@@ -16,6 +16,9 @@ ID = "0199aaaa-bbbb-7ccc-8ddd-eeeeffff0001"
 SECRET = "PLANTED private words"
 
 
+FILES = (("special", ":root", "read"), ("special", ":project", "write"), ("special", ":slash_tmp", "write"), ("special", ":tmpdir", "write"))
+
+
 def line(kind: str, **payload) -> str:
     return json.dumps({"timestamp": "2026-01-02T03:04:05Z", "type": kind, "payload": payload})
 
@@ -37,7 +40,7 @@ def write(home: Path, *lines: str, name: str = f"rollout-2026-01-02T03-04-05-{ID
 
 def test_a5_3_the_four_fields_and_the_surface(tmp_path):
     write(tmp_path, meta(), settings())
-    assert read_session(ID, tmp_path) == SessionInfo("Codex Desktop", "on-request", "user", "workspace-write", "app")
+    assert read_session(ID, tmp_path) == SessionInfo("Codex Desktop", "on-request", "user", "workspace-write", "app", files=FILES)
 
 
 @pytest.mark.parametrize(("originator", "surface"), [
@@ -52,7 +55,7 @@ def test_a5_3_surface_from_the_originator(tmp_path, originator, surface):
 def test_a5_3_the_last_settings_and_the_first_originator_count(tmp_path):
     write(tmp_path, meta("codex_exec"), meta("Codex Desktop"), settings(policy="never", reviewer="user"),
           settings(reviewer="auto_review", sandbox="danger-full-access"))
-    assert read_session(ID, tmp_path) == SessionInfo("codex_exec", "on-request", "auto_review", "danger-full-access", "exec")
+    assert read_session(ID, tmp_path) == SessionInfo("codex_exec", "on-request", "auto_review", "danger-full-access", "exec", "allowed")
 
 
 def test_a5_3_a_setting_missing_from_the_last_entry_is_unknown_not_old(tmp_path):
@@ -73,17 +76,18 @@ def test_a5_3_a_made_up_mode_is_shown_as_read(tmp_path):
 
 
 @pytest.mark.parametrize(("policy", "network", "roots"), [
-    ({"network_access": True, "writable_roots": ["/a b/c", "rel", 7, "/x\ny"]}, "allowed", (("/a b/c", "write"),)),
-    ({"network_access": False, "exclude_slash_tmp": True, "exclude_tmpdir_env_var": True}, "blocked", ((":slash_tmp", "read"), (":tmpdir", "read"))),
-    ({"network_access": False, "writable_roots": SECRET}, "blocked", ()),
-    ({"network_access": "enabled"}, "allowed", ()), ({"network_access": "restricted"}, "blocked", ()),
-    ({"network_access": SECRET, "writable_roots": [SECRET]}, "unknown", ()), ({}, "unknown", ()), ("workspace-write", "unknown", ()),
+    ({"network_access": True, "writable_roots": ["/a b/c", "rel", 7, "/x\ny"]}, "allowed", (*FILES, ("path", "/a b/c", "write"))),
+    ({"network_access": False, "exclude_slash_tmp": True, "exclude_tmpdir_env_var": True}, "blocked", FILES[:2]),
+    ({"network_access": False, "writable_roots": SECRET}, "blocked", FILES),
+    ({"network_access": "enabled"}, "allowed", FILES), ({"network_access": "restricted"}, "blocked", FILES),
+    ({"network_access": SECRET, "writable_roots": [SECRET]}, "unknown", FILES), ({}, "unknown", FILES), ("workspace-write", "unknown", FILES),
 ])
 def test_am_104_connections_and_opened_folders(tmp_path, monkeypatch, policy, network, roots):
     monkeypatch.setattr(codex_session.os.path, "isabs", lambda path: path.startswith("/"))
+    policy = {"type": "workspace-write", **policy} if isinstance(policy, dict) else policy
     write(tmp_path, meta(), line("turn_context", sandbox_policy=policy))
     info = read_session(ID, tmp_path)
-    assert (info.network, info.files, info.other_rules, info.project) == (network, roots, False, None)
+    assert (info.network, info.files, info.other_rules, info.own_profile) == (network, roots, False, False)
 
 
 def test_a5_3_no_record_or_no_clear_record_is_unknown(tmp_path):
@@ -118,7 +122,7 @@ def test_a5_3_no_conversation_text_in_output_or_errors(tmp_path, capsys, caplog,
         json.dumps({"type": "turn_context", "payload": SECRET}),
     )
     info = read_session(ID, tmp_path)
-    assert info == SessionInfo("Codex Desktop", "on-request", "user", "workspace-write", "app")
+    assert info == SessionInfo("Codex Desktop", "on-request", "user", "workspace-write", "app", files=FILES)
     assert not any(b'"role"' in text for text in parsed)  # an ordinary conversation line is not even parsed
     shown = capsys.readouterr()
     assert "PLANTED" not in repr(info) + shown.out + shown.err + caplog.text

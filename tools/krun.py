@@ -879,7 +879,8 @@ def begin(repo: Path, known: Mapping, args: argparse.Namespace, deps: Deps, call
     record = {
         "runId": run_id, "host": host, "attended": args.attended, "codexBuilds": builds, "surface": info.surface, "codexVersion": version, "start": start,
         "approval": {"chosen": args.approval, "policy": info.approval_policy, "reviewer": info.approval_reviewer, "sandboxMode": info.sandbox_mode,
-                     "network": info.network, "status": status},
+                     "network": info.network, "files": [list(rule) for rule in info.files], "otherRules": info.other_rules,
+                     "ownProfile": info.own_profile, "status": status},
         "programDirs": known["programDirs"], "basePythons": krun_packages.base_pythons(repo, deps), "beginAnswers": answers,
         "refsAtStart": krun_git.refs(repo),
     }
@@ -897,7 +898,8 @@ def begin(repo: Path, known: Mapping, args: argparse.Namespace, deps: Deps, call
         call.notes.append("The approval mode is what the operator said. Kata could not check it.")
     known = run.record["integration"]
     return OpResult({
-        "integration": {name: known[name] for name in ("branch", "path", "commit")}, "start": start, "approval": run.record["approval"],
+        "integration": {name: known[name] for name in ("branch", "path", "commit")}, "start": start,
+        "approval": {name: value for name, value in run.record["approval"].items() if name != "files"},
         "surface": info.surface, "codexVersion": version, "pushBlock": run.record["pushBlock"]["state"], "commit": None, "files": [] if ignored else [_IGNORE],
     })
 

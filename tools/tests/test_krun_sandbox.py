@@ -39,13 +39,26 @@ def rule(path: object, access: str, kind: str = "path") -> dict:
     return {"path": {"type": kind, "pattern" if kind == "glob_pattern" else "path": str(path)}, "access": access}
 
 
-def session(run, policy: object, *rules: dict) -> None:
-    """The operator's Codex session as Codex records it, with this ``sandbox_policy`` and these entries of its permission profile."""
+def special(kind: str, access: str = "write", **more: str) -> dict:
+    return {"path": {"type": "special", "value": {"kind": kind, **more}}, "access": access}
+
+
+TEMPORARY = (special("slash_tmp"), special("tmpdir"))
+
+
+def profile(*entries: object, network: str = "restricted", **more: object) -> dict:
+    """What Codex records about a permission profile with these entries."""
+    return {"type": "managed", "file_system": {"type": "restricted", "entries": list(entries)}, "network": network, **more}
+
+
+def session(run, policy: object, permissions: object = None, *, cwd: Path | None = None, active: object = None) -> None:
+    """The operator's Codex session as Codex records it. An older Codex records only the ``policy``."""
     home = run.repo.parent / "codex-home"
     record = home / "sessions" / "2026" / "01" / "02" / f"rollout-2026-01-02T03-04-05-{SESSION}.jsonl"
     record.parent.mkdir(parents=True, exist_ok=True)
     record.write_text(json.dumps({"type": "turn_context", "payload": {
-        "cwd": str(run.repo), "sandbox_policy": policy, "permission_profile": {"file_system": {"entries": [DISK, *rules]}}}}) + "\n", encoding="utf-8")
+        "cwd": str(cwd or run.repo), "sandbox_policy": policy, "permission_profile": permissions, "active_permission_profile": active}}) + "\n",
+        encoding="utf-8")
     run.deps = replace(run.deps, environ={**run.deps.environ, "CODEX_HOME": str(home), "CODEX_THREAD_ID": SESSION})
 
 
@@ -79,6 +92,7 @@ class Runner:
         self.reports: dict[str, object] = dict(PASS)
         self.during = lambda argv: None
         self.started = Completed((), 0, "", "")
+        self.closed = "refused"
 
     def __call__(self, argv, **options) -> Completed:
         argv = tuple(argv)
@@ -91,7 +105,8 @@ class Runner:
             return self.started
         if "--probe" in argv:
             answer = self.reports[argv[argv.index("--probe") + 1]]
-            return answer if isinstance(answer, Completed) else Completed(argv, 0, json.dumps(answer), "")
+            also = {"closed": self.closed} if argv[argv.index("--probe") + 6:] else {}
+            return answer if isinstance(answer, Completed) else Completed(argv, 0, json.dumps({**answer, **also}), "")
         return Completed(argv, 7, "ran", "")
 
     @property
@@ -119,7 +134,7 @@ def make_run(base: Path, deps: krun_env.Deps) -> tuple[StandIn, Path]:
     common = krun_env.common_dir(repo)
     folder = common / "kata" / "runs" / "run-1"
     folder.mkdir(parents=True)
-    return StandIn(repo, common, folder, {"runId": "run-1", "main": {"path": str(repo)}}, deps), worktree
+    return StandIn(repo, common, folder, {"runId": "run-1", "main": {"path": str(repo)}, "approval": dict(kit.USUAL_APPROVAL)}, deps), worktree
 
 
 @pytest.fixture
@@ -192,12 +207,18 @@ def passed_on(runner) -> tuple[str, bool, dict[str, str]]:
     return next(text.split('"')[1] for text in settings if text.startswith("extends=")), "network.enabled=true" in settings, rules
 
 
+def usual_profile(run, *more: object, **options: object) -> dict:
+    """The entries of an ordinary session, with those that Codex adds itself, and ``more``."""
+    protected = [{**rule(run.repo / name, "read"), "missing_path_behavior": "skip"} for name in (".git", ".codex", ".agents")]
+    return profile(DISK, *TEMPORARY, rule(run.repo, "write"), *protected, *more, **options)
+
+
 def test_am_104_what_the_session_forbids_is_forbidden_to_a_check(project, runner, tmp_path):
     """Codex still calls such a session workspace-write. Rules inside the project count for the worktree too."""
     run, worktree, _ = project
-    session(run, {"type": "workspace-write", "exclude_slash_tmp": True, "exclude_tmpdir_env_var": True},
-            rule(tmp_path / "private", "deny"), rule(run.repo / "secret", "deny"), rule(run.repo / "**" / "*.key", "deny", "glob_pattern"),
-            rule(run.repo / "docs", "read"), rule(run.repo, "write"), {**rule(run.repo / ".git", "read"), "missing_path_behavior": "skip"})
+    session(run, {"type": "workspace-write", "exclude_slash_tmp": True, "exclude_tmpdir_env_var": True}, profile(
+        DISK, rule(tmp_path / "private", "deny"), rule(run.repo / "secret", "deny"), rule(run.repo / "**" / "*.key", "deny", "glob_pattern"),
+        rule(run.repo / "docs", "read"), rule(run.repo, "write"), {**rule(run.repo / ".git", "read"), "missing_path_behavior": "skip"}))
     confined(run, worktree)
     assert passed_on(runner) == (":workspace", False, {
         ":slash_tmp": "read", ":tmpdir": "read", str(tmp_path / "private"): "deny",
@@ -207,11 +228,22 @@ def test_am_104_what_the_session_forbids_is_forbidden_to_a_check(project, runner
     })
 
 
-def test_am_104_a_session_that_opens_the_whole_disk_but_no_connection_keeps_that(project, runner):
+def test_am_104_the_old_form_closes_temporary_folders_too(project, runner):
     run, worktree, _ = project
-    session(run, {"type": "external-sandbox", "network_access": "restricted"}, {**DISK, "access": "write"})
+    session(run, {"type": "workspace-write", "exclude_slash_tmp": True, "exclude_tmpdir_env_var": True})
     confined(run, worktree)
+    assert passed_on(runner) == (":workspace", False, {":slash_tmp": "read", ":tmpdir": "read"})
+
+
+@pytest.mark.parametrize("disk", [profile({**DISK, "access": "write"}), {"type": "managed", "file_system": {"type": "unrestricted"}, "network": "restricted"}])
+def test_am_104_a_session_that_opens_the_whole_disk_but_no_connection_keeps_that(project, runner, disk):
+    run, worktree, _ = project
+    session(run, {"type": "external-sandbox", "network_access": "restricted"}, disk)
+    runner.reports["blocked"] = {**PASS["blocked"], "main": "allowed", "sibling": "allowed", "common": "allowed"}
+    notes: list[str] = []
+    confined(run, worktree, notes=notes)
     assert passed_on(runner) == (":workspace", False, {":root": "write"})
+    assert run.record["sandbox"]["reasons"] == ["the session may write on the whole disk"] and len(notes) == 1  # and nothing about main
 
 
 def test_am_104_a_read_only_session_keeps_its_connections(project, runner):
@@ -221,19 +253,128 @@ def test_am_104_a_read_only_session_keeps_its_connections(project, runner):
     assert passed_on(runner) == (":read-only", True, {}) and run.record["sandbox"]["profile"] == "read-only+network"
 
 
+def test_am_105_a_plain_read_only_session_needs_no_rule(project, runner):
+    """Codex records its closed places one by one."""
+    run, worktree, _ = project
+    session(run, {"type": "read-only"}, profile(DISK, special("slash_tmp", "read"), special("tmpdir", "read"), rule(run.repo, "read")))
+    confined(run, worktree)
+    assert runner.commands[0][4:7] == ("-P", ":read-only", "--") and run.record["sandbox"]["holds"]
+
+
+@pytest.mark.parametrize("policy", [None, {"type": "danger-full-access"}, {"type": "workspace-write", "network_access": True}])
+@pytest.mark.parametrize(("permissions", "command"), [
+    (profile(DISK), ":read-only"), ({"type": "disabled"}, ":danger-full-access"), ({"type": "external", "network": "restricted"}, ":danger-full-access"),
+])
+def test_am_105_the_profile_counts_and_not_the_older_word(project, runner, policy, permissions, command):
+    run, worktree, _ = project
+    session(run, policy, permissions)
+    confined(run, worktree)
+    assert runner.commands[0][4:7] == ("-P", command, "--")
+
+
+def test_am_105_a_session_that_may_write_in_a_part_of_the_project_gives_no_more_to_a_check(project, runner):
+    run, worktree, _ = project
+    for name in ("web", "web/fixed"):
+        (run.repo / name).mkdir()
+    session(run, {"type": "workspace-write"}, profile(
+        DISK, *TEMPORARY, rule(run.repo / "src", "write"), rule(run.repo / "web", "write"), rule(run.repo / "web" / "fixed", "read")))
+    notes: list[str] = []
+    confined(run, worktree, notes=notes)
+    assert passed_on(runner) == (":read-only", False, {
+        ":slash_tmp": "write", ":tmpdir": "write", str(worktree / "src"): "write", str(worktree / "web"): "write",
+        str(run.repo / "web" / "fixed"): "read", str(worktree / "web" / "fixed"): "read",
+    })
+    assert len(notes) == 1 and "only in a part of the project" in notes[0]
+    assert run.record["sandbox"]["profile"] == "read-only" and run.record["sandbox"]["holds"]
+    (probe,) = [argv for argv in runner.calls if "--probe" in argv]
+    assert f"w{worktree}" in probe and f"w{run.repo / 'web' / 'fixed'}" in probe  # that it cannot write at the top is tried out
+
+
+@pytest.mark.parametrize("where", ["below", "above", "linked"])
+def test_am_105_a_rule_lands_in_the_right_place_wherever_the_session_works(project, runner, tmp_path, where):
+    run, worktree, _ = project
+    cwd, named = {"below": (run.repo / "src", run.repo), "above": (tmp_path, run.repo), "linked": (tmp_path / "link", tmp_path / "link")}[where]
+    if where == "linked":
+        try:
+            (tmp_path / "link").symlink_to(run.repo, target_is_directory=True)
+        except OSError:
+            pytest.skip("this Windows account may not make links")
+    session(run, None, profile(DISK, *TEMPORARY, rule(cwd if where == "above" else run.repo, "write"), rule(named / "src" / "secret", "deny")), cwd=cwd)
+    confined(run, worktree)
+    base, _, rules = passed_on(runner)
+    assert base == ":workspace" and rules == {str(named / "src" / "secret"): "deny", str(worktree / "src" / "secret"): "deny"}
+
+
+@posix_only
+def test_am_105_a_closed_link_in_the_project_closes_its_name_and_its_target(project, runner):
+    run, worktree, _ = project
+    (run.repo / "secret").symlink_to(run.repo / "src" / "a.txt")
+    session(run, None, usual_profile(run, rule(run.repo / "secret", "deny")))
+    confined(run, worktree)
+    assert passed_on(runner)[2] == {str(run.repo / "secret"): "deny", str(worktree / "secret"): "deny", str(worktree / "src" / "a.txt"): "deny"}
+
+
+@posix_only
+def test_am_105_of_two_names_for_one_place_the_stricter_rule_counts(project, runner, tmp_path):
+    run, worktree, _ = project
+    (tmp_path / "link").symlink_to(run.repo, target_is_directory=True)
+    for first, second in (("read", "deny"), ("deny", "read")):
+        session(run, None, usual_profile(run, rule(run.repo / "secret", first), rule(tmp_path / "link" / "secret", second)))
+        confined(run, worktree)
+        assert passed_on(runner)[2][str(worktree / "secret")] == "deny"
+
+
+def test_am_105_on_windows_there_is_no_rule_for_tmp(windows, runner):
+    run, worktree = windows
+    session(run, None, profile(DISK, rule(run.repo, "write"), special("tmpdir")))
+    confined(run, worktree)
+    assert runner.commands[0][4:7] == ("-P", ":workspace", "--")
+
+
+@pytest.mark.parametrize(("entry", "found"), [
+    (special("project_roots", "deny", subpath="secret"), "secret"), (special("current_working_directory", "read", subpath="docs"), "docs"),
+])
+def test_am_105_a_rule_can_name_the_project_instead_of_its_path(project, runner, entry, found):
+    run, worktree, _ = project
+    session(run, None, profile(DISK, *TEMPORARY, special("project_roots"), entry))
+    confined(run, worktree)
+    assert passed_on(runner) == (":workspace", False, {str(run.repo / found): entry["access"], str(worktree / found): entry["access"]})
+
+
 @pytest.mark.parametrize("unknown", [
-    {"path": {"type": "special", "value": {"kind": "new_place"}}, "access": "read"}, {"path": {"type": "path", "path": "/x"}, "access": "new"},
-    {"access": "read"}, "text", {**DISK, "access": "deny"},
+    special("new_place", "read"), special("minimal", "read"), {"path": {"type": "path", "path": "/x"}, "access": "new"}, {"access": "read"}, "text",
+    {**DISK, "access": "deny"}, rule("/x/*", "read", "glob_pattern"), rule("relative", "deny"),
 ])
 def test_am_104_a_rule_that_kata_does_not_know_is_said(project, runner, unknown):
     run, worktree, _ = project
-    session(run, {"type": "workspace-write"}, unknown)
+    session(run, {"type": "workspace-write"}, usual_profile(run, unknown))
     notes: list[str] = []
     confined(run, worktree, notes=notes)
     assert len(notes) == 1 and "does not know" in notes[0] and len(runner.commands) == 1
     configured(run, sandbox_required=True)
     with pytest.raises(Refusal, match="does not know"):
         confined(run, worktree)
+
+
+def test_am_105_a_session_that_cannot_read_the_whole_disk_is_not_shown(project):
+    run, worktree, _ = project
+    session(run, None, profile(*TEMPORARY, rule(run.repo, "write")))
+    krun_sandbox.ensure_proved(run, worktree)
+    assert run.record["sandbox"]["holds"] is False
+
+
+@pytest.mark.parametrize(("pattern", "here"), [
+    ("{main}/src/*.key", "src/*.key"), ("{main}/*/x", "*/x"), ("{above}/**/*.key", ""), ("{above}/**", ""), ("{above}/other/*.key", ""),
+    ("{above}/*/secret", None), ("{above}/**/main/secret", None),
+])
+def test_am_105_a_pattern_covers_the_worktree_or_that_is_said(project, runner, pattern, here):
+    run, worktree, _ = project
+    pattern = str(Path(pattern.format(main=run.repo, above=run.repo.parent)))
+    session(run, None, usual_profile(run, rule(pattern, "deny", "glob_pattern")))
+    notes: list[str] = []
+    confined(run, worktree, notes=notes)
+    assert passed_on(runner)[2] == {pattern: "deny", **({str(worktree / here): "deny"} if here else {})}
+    assert (len(notes) == 1 and "cannot tell" in notes[0]) if here is None else notes == []
 
 
 @posix_only
@@ -246,13 +387,60 @@ def test_am_104_an_opened_folder_that_codex_takes_for_a_pattern_is_left_out_and_
     assert runner.commands[0][4:7] == ("-P", ":workspace", "--") and len(notes) == 1 and "a[b]c" in notes[0]
 
 
+@posix_only
+def test_am_105_a_project_whose_name_codex_takes_for_a_pattern(tmp_path, runner):
+    """A closed place is written so that it means exactly this name. One that is read-only cannot be, and that is said."""
+    program = program_in(tmp_path / "bin")
+    run, worktree = make_run(tmp_path / "app [old]", kit.make_deps(run=runner, environ={"PATH": str(program.parent)}))
+    session(run, None, usual_profile(run, rule(run.repo / "secret", "deny")))
+    confined(run, worktree)
+    assert passed_on(runner)[2] == {str(place / "secret").replace("[", "[[]"): "deny" for place in (run.repo, worktree)}
+    assert run.record["sandbox"]["holds"]
+    session(run, None, profile(DISK, rule(run.repo, "read")))
+    confined(run, worktree)
+    assert runner.commands[-1][4:7] == ("-P", ":read-only", "--") and run.record["sandbox"]["holds"]
+    session(run, None, usual_profile(run, rule(run.repo / "docs", "read")))
+    confined(run, worktree)
+    assert runner.commands[-1][4:7] == ("-P", ":workspace", "--")
+    assert "read-only" in run.record["sandbox"]["reasons"][0] and not run.record["sandbox"]["holds"]
+
+
+def test_am_105_a_limit_on_addresses_cannot_be_passed_on_and_that_is_said(project):
+    run, worktree, _ = project
+    for active, network, holds in (({"id": "mine"}, "enabled", False), ({"id": ":workspace"}, "enabled", True), ({"id": "mine"}, "restricted", True)):
+        session(run, None, usual_profile(run, network=network), active=active)
+        krun_sandbox.ensure_proved(run, worktree)
+        assert run.record["sandbox"]["holds"] is holds, (active, network)
+    assert run.record["sandbox"]["reasons"] == []
+
+
+def test_am_105_a_closed_place_is_tried_out_too(project, runner):
+    run, worktree, _ = project
+    (worktree / "secret").write_text("x", encoding="utf-8")
+    session(run, None, usual_profile(run, rule(run.repo / "secret", "deny"), rule(run.repo / "src", "read")))
+    runner.closed = "allowed, there"
+    krun_sandbox.ensure_proved(run, worktree)
+    (probe,) = [argv for argv in runner.calls if "--probe" in argv]
+    assert probe[-3:] == (f"r{worktree / 'secret'}", f"w{run.repo / 'src'}", f"w{worktree / 'src'}")  # secret is not in main
+    assert run.record["sandbox"]["reasons"] == ["a place that this session closes was not refused: allowed, there"]
+
+
+def test_am_105_another_kind_of_sandbox_on_windows_is_tried_again(windows, runner, tmp_path):
+    run, worktree = windows
+    home = tmp_path / "codex-home"
+    home.mkdir()
+    run.deps = replace(run.deps, environ={**run.deps.environ, "CODEX_HOME": str(home)})
+    for text, proofs in (('sandbox = "mxc"', 1), ('sandbox = "mxc"', 1), ('sandbox = "unelevated"', 2), ("sandbox = [", 3)):
+        (home / "config.toml").write_text(f"[windows]\n{text}\n", encoding="utf-8")
+        krun_sandbox.ensure_proved(run, worktree)
+        assert len(runner.proofs) == proofs, text
+
+
 @pytest.mark.parametrize(("policy", "profile", "proofs"), [
     ({"type": "danger-full-access"}, ":danger-full-access", []),
     ({"type": "external-sandbox", "network_access": "restricted"}, ":danger-full-access", []),
     ({"type": "read-only"}, ":read-only", ["blocked"]),
     ({"type": "workspace-write", "network_access": False, "writable_roots": []}, ":workspace", ["blocked"]),
-    ({"type": "something-new"}, ":workspace", ["blocked"]),
-    (None, ":workspace", ["blocked"]),
 ])
 def test_am_104_each_setting_of_a_session_is_followed(project, runner, policy, profile, proofs):
     run, worktree, _ = project
@@ -272,10 +460,27 @@ def test_am_104_a_setting_changed_during_the_run_counts_from_the_next_check(proj
 
 def test_am_104_without_a_readable_session_the_setting_at_begin_counts(project):
     run, worktree, _ = project
-    run.record["approval"] = {"sandboxMode": "workspace-write", "network": "allowed"}
-    assert krun_sandbox.ensure_proved(run, worktree) == "workspace-write+network"
-    run.record["approval"] = {"sandboxMode": "unknown", "network": "unknown"}
-    assert krun_sandbox.ensure_proved(run, worktree) == "workspace-write"
+    notes: list[str] = []
+    run.record["approval"] = {**kit.USUAL_APPROVAL, "network": "allowed", "files": [*kit.USUAL_APPROVAL["files"], ["path", str(run.repo / "secret"), "deny"]]}
+    assert krun_sandbox.ensure_proved(run, worktree, notes=notes) == "workspace-write+network" and notes == []
+    assert ["./secret", "deny"] in run.record["sandbox"]["files"]
+    run.record["approval"] = {"sandboxMode": "danger-full-access"}
+    assert krun_sandbox.ensure_proved(run, worktree) == "danger-full-access"
+
+
+@pytest.mark.parametrize("policy", [None, {"type": "something-new"}, "words"])
+@pytest.mark.parametrize("kept", [{}, {"sandboxMode": "unknown", "network": "unknown", "files": []}, {"sandboxMode": "workspace-write", "network": "allowed"}])
+def test_am_105_a_setting_that_nobody_could_read_never_counts_as_shown(project, policy, kept):
+    """The last one is of a run that an older Kata began."""
+    run, worktree, _ = project
+    session(run, policy)
+    run.record["approval"] = kept
+    notes: list[str] = []
+    assert krun_sandbox.ensure_proved(run, worktree, notes=notes) == "workspace-write"
+    assert run.record["sandbox"]["holds"] is False and len(notes) == 1 and "could not read" in notes[0]
+    configured(run, sandbox_required=True)
+    with pytest.raises(Refusal, match="could not read"):
+        confined(run, worktree)
 
 
 def test_am_104_with_claude_code_as_conductor_the_workers_setting_counts(project):
@@ -656,7 +861,7 @@ def test_l22_one_proof_serves_every_call_and_is_recorded(project, runner):
     notes: list[str] = []
     assert krun_sandbox.ensure_proved(run, worktree, notes=notes) == "workspace-write"
     stored = run.record["sandbox"]
-    assert set(stored) == {"profile", "files", "otherRules", "temporary", "codexVersion", "codexFilesDigest", "holds", "reasons"}
+    assert set(stored) == {"profile", "files", "gaps", "temporary", "codexVersion", "codexFilesDigest", "windowsSandbox", "holds", "reasons"}
     assert (stored["profile"], stored["codexVersion"], stored["holds"], stored["reasons"]) == ("workspace-write", "1.0", True, [])
     assert [saved["sandbox"] for saved in run.saved] == [stored]
     confined(run, worktree, notes=notes)
@@ -746,7 +951,7 @@ def test_am_104_a_sandbox_weaker_than_its_setting_is_said_and_used_all_the_same(
     notes: list[str] = []
     confined(run, worktree, notes=notes)
     assert runner.commands[0][4:7] == ("-P", ":workspace", "--") and run.record["sandbox"]["holds"] is False
-    assert len(notes) == 1 and "does less than its setting" in notes[0] and "internet connection was not refused: allowed" in notes[0]
+    assert len(notes) == 1 and "to hold in full" in notes[0] and "internet connection was not refused: allowed" in notes[0]
     confined(run, worktree, notes=notes)
     assert len(notes) == 2 and len(runner.proofs) == 2 and len(run.saved) == 1
     runner.reports["blocked"] = PASS["blocked"]  # the operator chose a stronger sandbox, which no other value here shows
@@ -856,6 +1061,17 @@ def test_l22_an_existing_file_or_missing_folder_proves_nothing(tmp_path):
     assert (tmp_path / "x").read_text(encoding="utf-8") == "mine"
 
 
+def test_am_105_closed_places_that_are_open_are_found_and_stay_as_they_are(tmp_path):
+    file, folder = tmp_path / "file", tmp_path / "folder"
+    file.write_text("mine", encoding="utf-8")
+    folder.mkdir()
+    for wanted in (f"r{file}", f"w{file}", f"r{folder}", f"w{folder}"):
+        assert krun_sandbox._try_closed([wanted], "x") == f"allowed, {wanted[1:]}"
+    assert krun_sandbox._try_closed([f"r{tmp_path / 'none'}"], "x").startswith("nothing proved (ENOENT)")
+    assert krun_sandbox._try_closed([], "x") == "refused"
+    assert file.read_text(encoding="utf-8") == "mine" and listing(folder) == []
+
+
 def test_l22_the_whole_probe_reports_the_agreed_shape(tmp_path):
     places = [str(tmp_path / name) for name in ("main", "sibling", "common")]
     for place in places:
@@ -948,19 +1164,25 @@ def test_am_104_real_settings_of_a_session_are_followed(real):
         return tuple(code == 0 for code in done)
 
     usual = {"type": "workspace-write", "network_access": False}
+    own = rule(run.repo, "write")
     session(run, usual)
     assert able() == (True, False, False, False)
     session(run, {**usual, "writable_roots": [str(extra)]})
     assert able() == (True, True, False, False)
     session(run, {**usual, "network_access": True})
     assert able() == (True, False, False, True)
-    session(run, usual, rule(run.repo / "a", "deny"))
+    session(run, usual, profile(DISK, own, *TEMPORARY, rule(run.repo / "a", "deny")))
     assert able() == (False, False, False, False)  # the same name in the worktree
-    session(run, {**usual, "writable_roots": [str(extra)]}, rule(extra / "a", "deny"))
+    session(run, usual, profile(DISK, own, *TEMPORARY, rule(extra, "write"), rule(extra / "a", "deny")))
     assert able() == (True, False, False, False)
-    session(run, {"type": "external-sandbox", "network_access": "restricted"}, {**DISK, "access": "write"})
+    session(run, usual, profile(DISK, *TEMPORARY, rule(run.repo / "a", "write"), rule(extra, "write")))  # only this one name in the project
+    assert able() == (True, True, False, False)
+    assert in_sandbox(run, worktree, "touch b").exit != 0
+    session(run, None, profile({**DISK, "access": "write"}, own))  # a Codex that no longer writes the old form
     assert able() == (True, True, True, False)
     outside.unlink()
+    session(run, None, profile(DISK))
+    assert able() == (False, False, False, False)
     session(run, {"type": "read-only"})
     assert able() == (False, False, False, False)
     session(run, {"type": "danger-full-access"})
@@ -1067,3 +1289,25 @@ def test_l22_real_project_in_a_temporary_folder_is_not_protected(real, tmp_path)
     proof = krun_sandbox.prove(run, worktree, USUAL, deps=deps)
     assert not proof.ok and "a write to the main checkout was not refused: allowed" in proof.reasons
     assert listing(run.repo) == before
+
+
+@pytest.mark.codex_local
+@posix_only
+def test_am_105_real_closed_places_hold_in_the_worktree(real):
+    """The proof itself tries them, also in a folder whose name Codex would take for a pattern."""
+    _, _, base = real
+    run, worktree = make_run(base / "app [old]", real[0].deps)
+    for place in (run.repo, worktree):
+        (place / "secret").write_text("x", encoding="utf-8")
+        (place / "a.key").write_text("x", encoding="utf-8")
+    session(run, None, usual_profile(run, rule(run.repo / "secret", "deny")))
+    krun_sandbox.ensure_proved(run, worktree)
+    assert run.record["sandbox"]["reasons"] == []
+    assert in_sandbox(run, worktree, "cat secret").exit != 0 and in_sandbox(run, worktree, "cat a.key").exit == 0
+    run, worktree = real[:2]
+    (worktree / "a.key").write_text("x", encoding="utf-8")
+    session(run, None, profile(DISK, rule(run.repo / "src", "write"), rule(run.repo / "*.key", "deny", "glob_pattern")))
+    krun_sandbox.ensure_proved(run, worktree)
+    assert run.record["sandbox"]["reasons"] == [] and run.record["sandbox"]["profile"] == "read-only"
+    assert in_sandbox(run, worktree, "cat a.key").exit != 0
+    assert in_sandbox(run, worktree, "touch top").exit != 0 and in_sandbox(run, worktree, "touch src/new").exit == 0

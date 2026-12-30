@@ -760,7 +760,7 @@ def test_l32_begin_records_all_that_later_operations_need(fresh):
     assert (fresh.dir / "safety" / "files" / "a.txt").read_text() == "edited\n"
     assert (fresh.dir / "inputs" / "INTENT.md").read_text() == "# Intent\n" and (fresh.dir / "inputs" / "kata.config").exists()
     assert record["approval"] == {"chosen": "automatic", "policy": "unknown", "reviewer": "unknown", "sandboxMode": "unknown",
-                                  "network": "unknown", "status": "operator-stated"}
+                                  "network": "unknown", "files": [], "otherRules": False, "ownProfile": False, "status": "operator-stated"}
     assert record["beginAnswers"] == {"goal-paused": "yes, it is paused"}
     assert record["pushBlock"]["state"] == "active" and list(record["hooksAtStart"]["files"]) == ["pre-commit", "pre-push"]
     assert {item["state"] for item in record["items"]} == {"created"} and {item["type"] for item in record["items"]} == {"branch", "worktree", "hook"}
@@ -845,7 +845,9 @@ def test_l35_begin_compares_the_operators_choice_with_the_session(fresh):
     answer = fresh.begin(deps=session_record(fresh))
     assert answer.exit == 0 and fresh.record["surface"] == "app"
     assert fresh.record["approval"] == {"chosen": "automatic", "policy": "on-request", "reviewer": "auto_review", "sandboxMode": "workspace-write",
-                                        "network": "unknown", "status": "matches"}
+                                        "network": "unknown", "files": fresh.record["approval"]["files"], "otherRules": False, "ownProfile": False,
+                                        "status": "matches"}
+    assert ["special", ":root", "read"] in fresh.record["approval"]["files"] and "files" not in answer.json["data"]["approval"]
 
 
 def _full_access(kit: Fresh, monkeypatch) -> krun_env.Deps:
@@ -1376,7 +1378,7 @@ def test_am_46_preflight_says_when_sessions_cannot_be_told_apart(fresh):
 def test_l35_preflight_reads_the_sessions_settings(fresh):
     answer = preflight(fresh, session_record(fresh, mode="danger-full-access"))
     assert answer.json["data"]["session"] == {"surface": "app", "approvalPolicy": "on-request", "approvalReviewer": "auto_review",
-                                              "sandboxMode": "danger-full-access", "network": "unknown"}
+                                              "sandboxMode": "danger-full-access", "network": "allowed"}
     assert any("danger-full-access" in note and "not protected" in note for note in answer.json["notes"])
 
 

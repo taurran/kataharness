@@ -382,7 +382,10 @@ be told apart (AM-46).
   project, so the setting has to be read from the session's record and passed on. `-P :workspace` ignores `network_access`, and a profile that extends it with `network.enabled=true` allows the internet and this machine. The
   tests with the real program go through each setting.
   A review of the first version found that it passed on only the mode, the network and the opened folders. A session with closed temporary folders or a denied folder would have given its checks more than it had itself. Codex writes the full
-  rules into `permission_profile` of the same record entry, and Kata now passes them on. On Windows and Linux only the usual setting can be expected to work as written; the others were not tried.
+  rules into `permission_profile` of the same record entry, and Kata now passes them on.
+  A second review found that this was still not enough (AM-105): the mode came from Codex's word for it, rules were moved to the worktree by comparing text, names with brackets lost their rules, and the test of the
+  sandbox never tried a closed place, so all of that was stored as shown. The rights are now worked out from the rules alone. Tried with the real program: a denied name can be written as `[[]` for `[`, while read-only
+  and opened places cannot. The reviewer also read in Codex's public source that a newer build may write only `permission_profile`. The program of the app still writes both; no such record was seen. On Windows and Linux only the usual setting can be expected to work as written; the others were not tried.
 - **A real run with AM-104, macOS:** a unit converter for the command line, conducted by `codex exec` with build `336fe1f`, unattended, one message at the start, from `kata-initiate` to `krun close` in 14 minutes. Four tasks, two of them at the
   same time, seven merges. All 23 checks ran with the session's own setting, `workspace-write` without network, and the sandbox was shown to hold. `krun` refused nothing. The evaluator sent the work back once (long decimals were rounded twice), the
   final review found one more fault (a cut-off byte order mark was accepted), and both were repaired. The 128 tests also passed in a separate clone, and the examples of the brief were tried by hand. Verdict `UNVERIFIED`, because the brief asks for

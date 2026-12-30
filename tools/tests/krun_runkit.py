@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import yaml
-from krun_testkit import make_deps, make_repo, plain_git
+from krun_testkit import USUAL_APPROVAL, make_deps, make_repo, plain_git
 
 import krun_env
 import krun_plan
@@ -79,7 +79,7 @@ def make_run(
     plan = krun_plan.load_plan(repo, commit, PLAN_PATH)
     known: dict = {
         "runId": RUN_ID, "host": host, "attended": True,
-        "approval": {"chosen": "automatic", "status": "operator-stated"},
+        "approval": {**USUAL_APPROVAL, "chosen": "automatic", "status": "operator-stated"},
         "start": {"ref": "main", "commit": commit},
         "refsAtStart": {"refs/heads/main": commit},
         "main": {"branch": "main", "commit": commit},

@@ -295,7 +295,8 @@ it, because it could restart work past an approval stop. `begin` needs that answ
   "sessions": [{"id": "string", "from": "ISO-8601"}],
   "attended": true,
   "approval": {"chosen": "automatic|on-the-spot", "policy": "string|unknown", "reviewer": "string|unknown",
-               "sandboxMode": "string|unknown", "network": "allowed|blocked|unknown", "status": "matches|operator-stated"},
+               "sandboxMode": "string|unknown", "network": "allowed|blocked|unknown",
+               "files": [["special|path|pattern", "place", "write|read|deny"]], "otherRules": false, "ownProfile": false, "status": "matches|operator-stated"},
   "start": {"ref": "origin/main", "commit": "sha", "lastFetched": "ISO-8601 or null"},
   "refsAtStart": {"refs/heads/main": "sha"},
   "main": {"path": "abs", "branch": "name", "commit": "sha", "files": {"rel": "entry"}, "uncovered": ["rel"]},
@@ -308,7 +309,7 @@ it, because it could restart work past an approval stop. `begin` needs that answ
   "pushBlock": {"state": "active|declined|unavailable|no longer active|removed", "path": "abs", "sha256": "hex"},
   "hooksAtStart": {"setting": "core.hooksPath value or null", "folder": "rel to <main>, abs when outside it, null for <common>/hooks", "hooksDir": "rel in <run>/hooks",
                    "files": {"rel": "sha256"}, "states": {"pre-commit": "passed|failed|not tested|waived"}},
-  "sandbox": {"profile": "workspace-write[+network]|read-only|danger-full-access", "files": [["place", "access"]], "otherRules": false, "temporary": false, "holds": true, "reasons": [],
+  "sandbox": {"profile": "workspace-write[+network]|read-only|danger-full-access", "files": [["place", "access"]], "gaps": ["what cannot be passed on"], "windowsSandbox": "", "temporary": false, "holds": true, "reasons": [],
               "codexVersion": "string", "codexFilesDigest": "hex"},
   "startingCheck": {"result": 1, "failed": ["test id"], "noTests": false, "leftovers": ["rel"],
                     "scan": "passed|failed|not done|not configured", "signing": "off|works|unsigned", "done": true},
@@ -713,23 +714,26 @@ with the profile always named (P57). `codex` is found with `krun_env.find_progra
 
 | The session (L35) | Profile |
 |---|---|
-| `workspace-write`, or not readable now nor at `begin` | `:workspace` |
-| `read-only` | `:read-only` |
+| may write in the project; or not readable now nor at `begin`, which is said and counts as not shown | `:workspace` |
+| may not, or only in a part of it; the open part is then a rule for files | `:read-only` |
 | one of these with network access or rules of its own for files | `<p>`: `extends` one of the two, then `network.enabled=true` and `filesystem={"<place>"="write\|read\|deny"}` as they apply |
-| `external-sandbox` with a rule that opens the whole disk; Codex records its own rules that way | the same, with `":root"="write"` |
-| `danger-full-access`, or any other `external-sandbox`, where Codex leaves it to the environment | `:danger-full-access` |
+| may write on the whole disk | the same, with `":root"="write"`; said, and not shown |
+| has no sandbox (`disabled`), or Codex leaves it to the environment (`external`) | `:danger-full-access` |
 
 - `<p>` is a new random name per call, `k` plus 16 hex characters. A project's own Codex settings cannot widen a name they do not know (P65, P66) and
   cannot redefine a built-in one (P58).
-- **Rules for files** come from the session's record: folders that are opened as well, temporary folders that are closed, and every place or pattern that is denied or read-only. Codex calls such a
-  session `workspace-write` all the same, so the mode alone would give a check more than the session has. A rule that Kata does not know is said, and counts as not shown.
-- The place of the session's project folder is taken by the worktree, so a rule for something in it is passed on for both. An opened folder with `*`, `?` or `[` in its name is left out and named,
-  because Codex would take it for a pattern. A folder that the session opens and that holds `<main>` or `<common>`, or lies in one of them, is
-  left out, because workers and checks work in worktrees.
+- **All of it comes from the rules for files (AM-105)**, which Codex records in `permission_profile`, not from its word for the mode: Codex calls a session `workspace-write` also when it may write only
+  in one folder of the project. For a place the nearest rule above it counts. An older record without the profile has the shorter `sandbox_policy`, which is read as the same rules.
+- The worktree takes the place of `<main>`, wherever in the project the session was started and however a rule spells the path. A rule that closes something in `<main>` is passed on for both. One that opens
+  something there is passed on for the worktree only. An opened folder that holds `<main>` or `<common>`, or lies in `<common>`, is left out, because workers and checks work in worktrees.
+- Codex takes a name with `*`, `?` or `[` for a pattern, and a pattern can only deny. A denied place is written as a pattern for exactly that name. An opened one is left out and named.
+- **Whatever cannot be passed on is said and counts as not shown:** a rule that Kata does not know, a read-only place with such a name, a pattern of which Kata cannot tell whether it covers the worktree, and
+  connections under a profile that the operator wrote, because the record does not tell which addresses it allows.
 - When Claude Code conducts and Codex builds, it is the setting with which Kata starts the Codex workers: `workspace-write`.
 
 `prove(run, root, setting) -> Proof` runs one fixed script of the set inside the profile. It gets `<main>` and `<common>` from the record. It looks whether a write to `<main>`, to a
-sibling folder and to `<common>` is refused and, when the setting blocks connections, whether a direct internet connection is refused.
+sibling folder and to `<common>` is refused and, when the setting blocks connections, whether a direct internet connection is refused. When the project is read-only, it also tries to write at the top of
+the worktree. Each existing place that a rule closes is tried too, for reading or writing (AM-105). Patterns are passed on and not tried.
 
 The connection test is one TCP connect to `1.1.1.1:443` with a 3-second timeout. It sends no data and closes at once.
 
@@ -743,7 +747,7 @@ When the machine is offline the test still works, because the sandbox raises the
 network is therefore never read as a refusal.
 
 The test runs at run start, when the setting or the Codex version changes, and before the next confined call from a worktree whose `.codex` files changed. A result that is not good is never reused,
-because the operator can change something that Kata does not see, such as the kind of sandbox on Windows. With full access only a start is tried.
+because the operator can change something that Kata does not see. The kind of sandbox on Windows, `[windows] sandbox` in Codex's `config.toml`, is compared too. With full access only a start is tried.
 What was not shown is told to the operator, with the reasons, and the work goes on, as the session's own commands do. The same holds for full access and for a project in a temporary
 folder. Only `preflight.sandbox_required: true` turns it into the refusal `sandbox-not-proved`. If `codex sandbox` is missing or cannot start, the check or
 commit is refused by name, because nothing could run in it.
@@ -1086,7 +1090,7 @@ series, lasts until the final sprint.
 Push, pull request and merge use ordinary Git with their own approval, after the block is removed (D3).
 
 **L35. Session facts. (D26, D5, D16)** `codex_session.read_session(session_id, codex_home) -> SessionInfo` finds
-`<codex_home>/sessions/**/rollout-*<id>*.jsonl` and returns only `{originator, approvalPolicy, approvalReviewer, sandboxMode, network, files, otherRules, project}`.
+`<codex_home>/sessions/**/rollout-*<id>*.jsonl` and returns only `{originator, approvalPolicy, approvalReviewer, sandboxMode, network, files, otherRules, ownProfile}`.
 Lines are parsed one at a time, and only those fields of settings entries are kept. It never stores, prints or returns
 conversation text. "Codex Desktop" is `app` (P22); an originator containing "exec" is `exec`; any other known value is `cli`. No
 record, an ephemeral session or a new value is `unknown`, and the run continues with the tools actually present.
@@ -1657,4 +1661,5 @@ offline experiment before it was written.
 | AM-102 | L22 | On Windows a proof that could not start is tried again up to three times. One that let a connection out is never repeated, and the refusal names the setting that Codex needs | Codex gives its sandbox user access to new folders in the background. Its `unelevated` sandbox does not block connections; `mxc` and `elevated` do | T7 |
 | AM-103 | L12, L17 | On Windows `--file` and `--from-main` accept `\`, and Git works with paths over 260 characters | A file named the Windows way was refused as one that the task does not own | T1, T19 |
 | AM-104 | L22, L35, L26, L21 | Checks, scans and hooks run with the sandbox setting of the operator's Codex session. Kata's own network rule, its `local-only` and `strict` profiles and the refusal without a proof are gone. A weak or missing sandbox is said; `preflight.sandbox_required` makes it a refusal | Operator, 2026-12-28 (D41): the environment decides, on every platform alike. On Claude Code and Kiro Kata never had such a rule | T7, T16, T13, T14, T20 |
+| AM-105 | L22, L35, L26 | The rights of a check come from every rule for files in the session's record, not from Codex's word for the mode. What cannot be passed on or tried counts as not shown. The proof also tries closed places, and the question about a failed hook says what is known about its sandbox | Second review of AM-104: a session that may write only in a part of the project, that was started in a subfolder, or whose project has brackets in its name gave its checks more than it had, and the result was stored as shown | T7, T16, T13 |
 | AM-38 | Front text, sections 6 and 13 | Stale text corrected | Consistency | C-m7 |

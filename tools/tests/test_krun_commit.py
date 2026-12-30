@@ -761,6 +761,14 @@ def test_a_failing_hook_is_asked_about_and_can_be_skipped_for_this_commit(tmp_pa
     assert done.exit == 0 and any("pre-commit" in note for note in done.notes)
 
 
+def test_am_105_a_failing_hook_is_asked_about_with_what_is_known_about_its_sandbox(tmp_path):
+    kit = Kit(tmp_path, hooks={"pre-commit": "exit 1"})
+    fake_codex(kit.fake, probe="weak")
+    write(kit.path() / "a.txt", "better\n")
+    found = refused(kit, "hook-not-passed", lambda: kit.task_commit("a.txt"), "pre-commit", error=Question)
+    assert found.text.count("to hold in full") == 1 and "main checkout" in found.text
+
+
 def test_l27_a_failing_hook_can_be_skipped_for_one_commit_of_the_conductor(tmp_path):
     kit = Kit(tmp_path, hooks={"pre-commit": "echo no good; exit 1"})
     write(kit.integration / HANDOFF, "next\n")

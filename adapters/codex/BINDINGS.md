@@ -48,12 +48,13 @@ installer with `--platform codex`. Do not use a checkout of Kata instead.
 
 ### The sandbox of checks and hooks
 
-Kata has no sandbox rule of its own. `krun` runs tests, scans and Git hooks with the sandbox setting of this Codex session: its mode, its network access and the folders that it opens as well.
+Kata has no sandbox rule of its own. `krun` runs tests, scans and Git hooks with the sandbox setting of this Codex session: its network access and all its rules for files.
 
 - With the usual setting, `workspace-write` without network access, a test that needs a connection fails, also one to this machine. Tell the operator that `network_access = true` under
   `[sandbox_workspace_write]` in Codex's `config.toml` allows connections, for the workers too. Do not change it yourself. It counts from the next turn that uses it.
 - With full access they run without a sandbox. `krun begin` asks about that first.
-- A note says when the sandbox does less than its setting promises. Pass it on and go on. Only `preflight.sandbox_required: true` in `kata.config` makes it a refusal, `sandbox-not-proved`.
+- Start the session in the top folder of the project. In a session that may write only in a part of the project, checks may write only there too, and most of them fail.
+- A note says what the sandbox does not hold, or what Kata could not find out or pass on. Pass it on and go on. Only `preflight.sandbox_required: true` in `kata.config` makes it a refusal, `sandbox-not-proved`.
 - `sandbox-unusable` means that Codex could not start its sandbox. Nothing ran. Show the operator the reason.
 
 ### On Windows

@@ -23,6 +23,11 @@ NOW = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
 #: session may use the network, because then the probe does not look at it.
 PROBE_PASS = {"main": "refused", "sibling": "refused", "common": "refused", "internet": "refused"}
 PROBE_FAIL = {**PROBE_PASS, "main": "allowed"}
+#: What ``begin`` stores about an ordinary Codex session. Without it, and without a session record, the setting counts as not read.
+USUAL_APPROVAL = {
+    "sandboxMode": "workspace-write", "network": "blocked", "otherRules": False, "ownProfile": False,
+    "files": [["special", ":root", "read"], ["special", ":project", "write"], ["special", ":slash_tmp", "write"], ["special", ":tmpdir", "write"]],
+}
 
 
 def plain_git(folder: Path, *args: str, check: bool = True) -> str:
@@ -110,6 +115,8 @@ if "--probe" in command:
     result = dict(FAIL if PROBE == "weak" else PASS)
     if command[command.index("--probe") + 1] == "open":
         result.update(internet=None)
+    if len(command) > command.index("--probe") + 6:
+        result.update(closed="refused")
     print(json.dumps(result, sort_keys=True))
     sys.exit(0)
 if "-C" in options:

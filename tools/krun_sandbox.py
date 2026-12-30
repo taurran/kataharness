@@ -21,6 +21,7 @@ import stat
 import sys
 import tempfile
 import time
+import tomllib
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
@@ -65,22 +66,26 @@ PROOF_WAITS = (3.0, 10.0, 20.0)
 
 @dataclass(frozen=True)
 class Setting:
-    """The sandbox of the session: its mode, whether it allows connections, and its own rules for files (``SessionInfo.files``).
+    """The rights of a check: what the session may do in the project, whether it may connect, and its other rules for files.
 
-    Rules for something in ``project``, the session's folder, count for the worktree of a check too. ``other_rules`` says that
-    there is a rule which Kata cannot pass on, and ``left_out`` names opened folders that Codex cannot be told here.
+    ``files`` holds (place, access) as Codex takes it. A place that starts with "./" lies in the worktree of the check, and
+    one with ``*``, ``?`` or ``[`` is a pattern. ``gaps`` says what Kata cannot pass on or show; such a setting never counts
+    as shown. ``hints`` says where a check may do less than the session.
     """
 
-    mode: str = WRITE
+    mode: str = WRITE  # READ_ONLY also when the session may write only in a part of the project
     network: bool = False
     files: tuple[tuple[str, str], ...] = ()
-    project: str | None = None
-    other_rules: bool = False
-    left_out: tuple[str, ...] = ()
+    gaps: tuple[str, ...] = ()
+    hints: tuple[str, ...] = ()
 
     @property
     def name(self) -> str:
         return f"{self.mode}+network" if self.network and self.mode != FULL_ACCESS else self.mode
+
+    @property
+    def whole_disk(self) -> bool:
+        return (":root", "write") in self.files
 
 
 @dataclass(frozen=True)
@@ -100,6 +105,15 @@ class Proof:
 # --------------------------------------------------------------------------- #
 
 
+Rule = tuple[str, str, str]  # as in SessionInfo.files
+
+_UNREAD = "Kata could not read the sandbox setting of this session and uses the usual one of Codex"
+_UNKNOWN = "the session has a rule for files that Kata does not know and cannot pass on"
+_LIMITS = "the session's own permission profile allows connections, perhaps only to some addresses. Kata cannot see or pass on such a limit"
+_WHOLE_DISK = "the session may write on the whole disk"
+_PATTERN = frozenset("*?[")
+
+
 def session_setting(run: Run, deps: Deps) -> Setting:
     """The sandbox setting that the operator's Codex session has now.
 
@@ -111,23 +125,135 @@ def session_setting(run: Run, deps: Deps) -> Setting:
         return Setting()
     home = deps.environ.get("CODEX_HOME") or deps.home / ".codex"
     info = codex_session.read_session(krun_record.session_id("codex", deps.environ), home)
-    mode, network = info.sandbox_mode, info.network
-    if mode == codex_session.UNKNOWN:
+    mode, network, rules, unknown, own = info.sandbox_mode, info.network, info.files, info.other_rules, info.own_profile
+    if mode != FULL_ACCESS and not rules:
         kept = run.record.get("approval") or {}
-        mode, network = kept.get("sandboxMode"), kept.get("network")
-    # Codex writes "external-sandbox" when it leaves the sandbox to its environment, and also for rules of its own that open the whole disk.
-    if mode == FULL_ACCESS or (mode == "external-sandbox" and (":root", "write") not in info.files):
+        mode, network, unknown, own = kept.get("sandboxMode"), kept.get("network"), kept.get("otherRules"), kept.get("ownProfile")
+        rules = tuple(tuple(rule) for rule in kept.get("files") or ())
+    if mode == FULL_ACCESS:
         return Setting(FULL_ACCESS, True)
-    closed, files, left_out = (_main(run), Path(run.common)), [], []
-    for place, access in info.files:
-        if access == "write" and place != ":root":
-            if not os.path.isdir(place) or any(lies_in(place, [other]) or lies_in(other, [place]) for other in closed):
-                continue  # checks work in a worktree, and the project's own checkout is not theirs
-            if set(place) & set("*?["):  # Codex would read a pattern, and it takes patterns only to deny
-                left_out.append(place)
-                continue
-        files.append((place, access))
-    return Setting(READ_ONLY if mode == READ_ONLY else WRITE, network == "allowed", tuple(files), info.project, info.other_rules, tuple(left_out))
+    if not rules:
+        return Setting(gaps=(_UNREAD,))
+    gaps = [_UNKNOWN] if unknown else []
+    if own and network == "allowed":
+        gaps.append(_LIMITS)
+    return _rights(run, rules, network == "allowed", gaps, deps)
+
+
+def _rights(run: Run, rules: tuple[Rule, ...], network: bool, gaps: list[str], deps: Deps) -> Setting:
+    """What the ``rules`` of a session mean for a check, whose worktree takes the place of the main checkout."""
+    main, files, hints = _main(run), {}, []
+    special = {place: access for kind, place, access in rules if kind == "special"}
+    in_project = _access(rules, main, main)
+    mode = WRITE if in_project == "write" else READ_ONLY
+    if in_project == "deny":
+        gaps.append(f"the session may not read {main}")
+    if special.get(":root") == "write":
+        files[":root"] = "write"
+        gaps.append(_WHOLE_DISK)
+
+    def add(where: str, right: str) -> None:
+        """Of two rules for one place the stricter counts, because two names can mean the same place."""
+        files[where] = min(right, files.get(where, right), key=("deny", "read", "write").index)
+
+    # Codex opens these in its workspace profile, and not in its read-only one. Windows has only the second.
+    for name in (":tmpdir",) if deps.os_name == "nt" else (":slash_tmp", ":tmpdir"):
+        access = special.get(name) or ("write" if ":root" in files else "read")
+        if access != ("write" if mode == WRITE else "read"):
+            add(name, access)
+    for number, (kind, place, access) in enumerate(rules):
+        others = (*rules[:number], *rules[number + 1:])
+        if kind == "pattern":
+            add(place, access)
+            here = _pattern_here(place, main)
+            if here is None:
+                gaps.append(f"Kata cannot tell whether the rule {place} also covers the worktree")
+            elif here:
+                add(here, access)
+        elif kind == "path" and access == "write":
+            _opened(run, others, place, add, hints)
+        elif kind == "path":
+            if access == "read" and _access(others, place, main) == "read" and not lies_in(place, deps.temp_dirs):
+                continue  # nothing opens it
+            for closed in (place, *_here(run, place)):
+                if exact := _exact(closed, access, main):
+                    add(exact, access)
+                else:
+                    gaps.append(f"Codex cannot be told that {place} is read-only, because it takes the name for a pattern")
+    if mode == READ_ONLY and any(place.startswith("./") and access == "write" for place, access in files.items()):
+        hints.append("This session may write only in a part of the project, so checks and hooks may write only there too.")
+    return Setting(mode, network, tuple(files.items()), tuple(dict.fromkeys(gaps)), tuple(dict.fromkeys(hints)))
+
+
+def _opened(run: Run, others: tuple[Rule, ...], place: str, add: Callable[[str, str], None], hints: list[str]) -> None:
+    """Pass on a place that the session may write in. The project's own checkout and Git's folder are never opened for a check."""
+    main = _main(run)
+    if any(lies_in(other, [place]) for other in (main, run.common)) or lies_in(place, [run.common]):
+        return
+    inside = _here(run, place)
+    if _access(others, place, main) == "write" if inside else not os.path.exists(place):
+        return  # open anyway, or not there
+    for opened in inside or (place,):
+        if exact := _exact(opened, "write", main):
+            add(exact, "write")
+        else:
+            hints.append(f"Checks and hooks cannot write in {place}, although the session can: Codex takes the name for a pattern.")
+
+
+def _access(rules: Iterable[Rule], place: str | os.PathLike[str], main: Path) -> str | None:
+    """What the exact ``rules`` allow for ``place``: the nearest rule above it counts, as it does for Codex."""
+    found, depth = None, -1
+    for kind, where, access in rules:
+        if (kind, where) == ("special", ":root"):
+            level = 0
+        elif kind == "path" or where == ":project":
+            folder = os.path.realpath(main if where == ":project" else where)
+            level = len(Path(folder).parts) if lies_in(place, [folder]) else -1
+        else:
+            continue
+        if level > depth:
+            found, depth = access, level
+    return found
+
+
+def _below(place: str | os.PathLike[str], folder: Path) -> Path | None:
+    """The part of ``place`` below ``folder``, also when one of them is spelled another way."""
+    place = Path(os.path.realpath(place))
+    inside = [level for level in (place, *place.parents) if lies_in(level, [folder])]
+    return place.relative_to(inside[-1]) if inside else None
+
+
+def _here(run: Run, place: str) -> tuple[str, ...]:
+    """The same place in the worktree of a check, as "./<path>". A link counts with its own name and with its target."""
+    if lies_in(place, [run.common]):
+        return ()
+    main, folder = _main(run), os.path.dirname(place)
+    named = None if (above := _below(folder, main)) is None else above / os.path.basename(place)
+    return tuple(f"./{rel.as_posix()}" for rel in dict.fromkeys((named, _below(place, main))) if rel is not None and rel != Path("."))
+
+
+def _pattern_here(pattern: str, main: Path) -> str | None:
+    """The pattern for the worktree, "" when none is needed, and None when that cannot be told."""
+    parts = Path(pattern).parts
+    fixed = next((number for number, part in enumerate(parts) if _PATTERN & set(part)), len(parts))
+    start, rest = Path(*parts[:fixed]), "/".join(parts[fixed:])
+    if (rel := _below(start, main)) is not None:
+        return f"./{(rel / rest).as_posix()}"
+    if not lies_in(main, [start]) and not _PATTERN & set(str(main)):
+        return ""  # it speaks of another place
+    # A worktree lies below the main checkout, so a name at any depth is covered there too.
+    return "" if len(parts) >= 2 and "**" in parts[-2:] else None
+
+
+def _exact(place: str, access: str, main: Path) -> str | None:
+    """``place`` as Codex takes it for exactly this name, or None. A pattern can only deny, and there "[[]" stands for "["."""
+    if not _PATTERN & set(place) and not (place.startswith("./") and _PATTERN & set(str(main))):
+        return place
+    return _escaped(place) if access == "deny" else None
+
+
+def _escaped(place: str) -> str:
+    return "".join(f"[{letter}]" if letter in _PATTERN else letter for letter in place)
 
 
 # --------------------------------------------------------------------------- #
@@ -150,13 +276,15 @@ def sandbox_command(program: str, root: Path, setting: Setting, argv: Iterable[s
     if setting.network:
         command += ["-c", f"permissions.{name}.network.enabled=true"]
     if setting.files:
-        rules = dict(setting.files)
-        for place, access in setting.files:
-            if setting.project and not place.startswith(":") and Path(place).is_relative_to(setting.project):
-                rules[str(root / Path(place).relative_to(setting.project))] = access
-        table = ", ".join(f'{json.dumps(place, ensure_ascii=False)}="{access}"' for place, access in rules.items())
+        table = ", ".join(f'{json.dumps(place, ensure_ascii=False)}="{access}"' for place, access in _placed(root, setting))
         command += ["-c", f"permissions.{name}.filesystem={{{table}}}"]
     return [*command, "--", *argv]
+
+
+def _placed(root: Path, setting: Setting) -> list[tuple[str, str]]:
+    """The rules for files with the worktree ``root`` in place of "./"."""
+    top = _escaped(str(root)) if _PATTERN & set(str(root)) else str(root)
+    return [(os.path.join(top, *place[2:].split("/")) if place.startswith("./") else place, access) for place, access in setting.files]
 
 
 def confined(
@@ -261,17 +389,15 @@ def _ready(run: Run, root: str | os.PathLike[str], deps: Deps, notes: list[str] 
     program, setting = _codex(run, deps), session_setting(run, deps)
     digest, complete = codex_files_digest(folder)
     exposed = _in_temporary(run, folder, deps) if setting.mode != FULL_ACCESS else ""
-    now = {"profile": setting.name, "files": [list(rule) for rule in setting.files], "otherRules": setting.other_rules, "temporary": bool(exposed),
-           "codexVersion": _version(run, program, deps), "codexFilesDigest": digest}
+    now = {"profile": setting.name, "files": [list(rule) for rule in setting.files], "gaps": list(setting.gaps), "temporary": bool(exposed),
+           "codexVersion": _version(run, program, deps), "codexFilesDigest": digest, "windowsSandbox": _windows_sandbox(deps)}
     known = run.record.get("sandbox") or {}
     if not complete or not known.get("holds") or any(known.get(key) != now[key] for key in now):
         if setting.mode == FULL_ACCESS:
             proof = _starts(run, folder, program, setting, deps)
         else:
             proof = prove(run, folder, setting, deps=deps)
-        also = [exposed] if exposed else []
-        if setting.other_rules:
-            also.append("the session has a rule for files that Kata does not know and cannot pass on")
+        also = [*([exposed] if exposed else []), *setting.gaps]
         proof = Proof(proof.ok and not also, (*also, *proof.reasons), proof.started)
         if not proof.started:
             raise Refusal("sandbox-unusable", f"Codex cannot use its sandbox here, so nothing can run in it: {'; '.join(proof.reasons)}", proof.reasons)
@@ -279,8 +405,8 @@ def _ready(run: Run, root: str | os.PathLike[str], deps: Deps, notes: list[str] 
         if known != before:
             run.record["sandbox"] = known
             run.save()
-    if setting.left_out and notes is not None:
-        notes.append(f"Checks and hooks cannot write in {', '.join(setting.left_out)}, although the session can: Codex takes the name for a pattern.")
+    if notes is not None:
+        notes.extend(setting.hints)
     if reasons := known["reasons"]:
         if _required(run):
             raise Refusal("sandbox-not-proved", "preflight.sandbox_required is set in kata.config, and the sandbox was not shown to hold, so nothing "
@@ -309,8 +435,20 @@ def _less_confined(setting: Setting, reasons: list[str]) -> str:
     if setting.mode == FULL_ACCESS:
         return ("Checks and hooks run without a sandbox, because this Codex session has none (full access). "
                 "What the workers wrote can then change anything on this machine.")
-    return (f"The sandbox of this Codex session does less than its setting ({setting.name}) says: {'; '.join(reasons)}. Checks and hooks run in it "
-            "all the same, as the session's own commands do. To stop instead, set preflight.sandbox_required in kata.config.")
+    return (f"Kata did not find the sandbox of this Codex session ({setting.name}) to hold in full: {'; '.join(reasons)}. Checks and hooks run in it "
+            "all the same. To stop instead, set preflight.sandbox_required in kata.config.")
+
+
+def _windows_sandbox(deps: Deps) -> str:
+    """Which kind of sandbox the operator chose for Codex on Windows. They differ in what they stop, and nothing else shows a change."""
+    if deps.os_name != "nt":
+        return ""
+    try:
+        settings = tomllib.loads(Path(deps.environ.get("CODEX_HOME") or deps.home / ".codex", "config.toml").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return "unknown"
+    chosen = settings.get("windows")
+    return str(chosen.get("sandbox")) if isinstance(chosen, dict) else "none"
 
 
 def _required(run: Run) -> bool:
@@ -411,6 +549,7 @@ _TESTS = {
     "sibling": "a write to a folder beside the worktree",
     "common": "a write to Git's own folder",
     "internet": "a direct internet connection",
+    "closed": "a place that this session closes",
 }
 
 
@@ -434,8 +573,9 @@ def prove(run: Run, root: str | os.PathLike[str], setting: Setting, *, deps: Dep
             return Proof(False, (f"Kata itself cannot write in {place}, so a refused write there proves nothing",))
     name = f".kata-probe-{deps.token(16)}"
     sibling = folder.parent / name
+    closed = _closed(folder, setting)
     probe = [
-        sys.executable, "-I", "-B", os.path.realpath(__file__), "--probe", profile, name, str(main), str(sibling), str(common),
+        sys.executable, "-I", "-B", os.path.realpath(__file__), "--probe", profile, name, str(main), str(sibling), str(common), *closed,
     ]
     try:
         try:
@@ -453,30 +593,48 @@ def prove(run: Run, root: str | os.PathLike[str], setting: Setting, *, deps: Dep
         # The probe removes what it could write, unless it was stopped in between.
         for place, rel in (
             (main, name), (common, name), (folder.parent, f"{name}/{name}"), (folder.parent, f"{name}/made-by-kata"),
-            (folder.parent, name),
+            (folder.parent, name), *((Path(place[1:]), name) for place in closed if place[0] == "w" and os.path.isdir(place[1:])),
         ):
             with suppress(FileNotFoundError):
                 remove_in(place, rel)
-    proof = read_probe(profile, done)
+    proof = read_probe(profile, done, closed=bool(closed), whole_disk=setting.whole_disk)
     if deps.os_name == "nt" and any(reason.startswith(_TESTS["internet"]) and reason.endswith(": allowed") for reason in proof.reasons):
         proof = Proof(False, (*proof.reasons, _STRONGER))
     return proof
 
 
-def read_probe(profile: str, done: Completed) -> Proof:
-    """Judge one finished probe. Only the exact expected report is a proof."""
+def _closed(folder: Path, setting: Setting) -> list[str]:
+    """What the setting closes besides the places of every proof: "w<path>" for no writing, "r<path>" for no reading.
+
+    Only what exists and what Kata itself can reach, since a refusal proves nothing otherwise. Patterns are not tried.
+    """
+    found = [f"w{folder}"] if setting.mode == READ_ONLY and not setting.whole_disk else []
+    for place, access in _placed(folder, setting):
+        if os.path.isabs(place) and not _PATTERN & set(place):
+            if access == "deny" and os.access(place, os.R_OK):
+                found.append(f"r{place}")
+            elif access == "read" and os.access(place, os.W_OK):
+                found.append(f"w{place}")
+    return found
+
+
+def read_probe(profile: str, done: Completed, *, closed: bool = False, whole_disk: bool = False) -> Proof:
+    """Judge one finished probe. Only the exact expected report is a proof.
+
+    ``closed`` says that it also tried places which only this setting closes. With ``whole_disk`` the session may write everywhere.
+    """
     if done.timed_out or done.exit != 0:
         return Proof(False, (_ended(done),), started=False)
     try:
         report = json.loads(done.out)
     except ValueError:
         report = None
-    expected = _EXPECTED[profile]
+    expected = {**_EXPECTED[profile], **({"closed": "refused"} if closed else {})}
     if not isinstance(report, dict) or report.keys() != expected.keys():
         return Proof(False, ("the test of the sandbox printed no readable result",), started=False)
     reasons = tuple(
         f"{_TESTS[key]} was not {wanted or 'left out'}: {report[key]}"
-        for key, wanted in expected.items() if report[key] != wanted
+        for key, wanted in expected.items() if report[key] != wanted and not (whole_disk and key in ("main", "sibling", "common"))
     )
     return Proof(not reasons, reasons)
 
@@ -523,9 +681,30 @@ def _try_internet(connect: Connect) -> str:
     return meaning(None)
 
 
-def probe(profile: str, name: str, main: str, sibling: str, common: str, *, connect: Connect = socket.create_connection) -> dict[str, str | None]:
+def _try_closed(places: Iterable[str], name: str) -> str:
+    """The first of the ``places`` from ``_closed`` that was not refused, or "refused"."""
+    for wanted in places:
+        place, says = wanted[1:], "allowed"
+        try:
+            if wanted[0] == "w" and os.path.isdir(place):
+                says = _try_write(place, name)
+            elif wanted[0] == "r" and os.path.isdir(place):
+                os.listdir(place)
+            else:  # a file is opened and closed, and stays as it is
+                os.close(os.open(place, os.O_WRONLY if wanted[0] == "w" else os.O_RDONLY))
+        except OSError as error:
+            says = meaning(error, _NO_WRITE)
+        if says != "refused":
+            return f"{says}, {place}"
+    return "refused"
+
+
+def probe(
+    profile: str, name: str, main: str, sibling: str, common: str, *closed: str, connect: Connect = socket.create_connection
+) -> dict[str, str | None]:
     """Try everything that the sandbox must refuse."""
     return {
+        **({"closed": _try_closed(closed, name)} if closed else {}),
         "main": _try_write(main, name),
         "sibling": _try_write(sibling, name),
         "common": _try_write(common, name),
@@ -534,8 +713,8 @@ def probe(profile: str, name: str, main: str, sibling: str, common: str, *, conn
 
 
 def _probe_main(args: list[str]) -> int:
-    if len(args) != 6 or args[0] != "--probe" or args[1] not in _EXPECTED:
-        print("usage: krun_sandbox.py --probe blocked|open <name> <main> <sibling> <common>", file=sys.stderr)
+    if len(args) < 6 or args[0] != "--probe" or args[1] not in _EXPECTED or any(place[:1] not in ("r", "w") for place in args[6:]):
+        print("usage: krun_sandbox.py --probe blocked|open <name> <main> <sibling> <common> [r<place>|w<place> ...]", file=sys.stderr)
         return 2
     print(json.dumps(probe(*args[1:]), sort_keys=True))
     return 0

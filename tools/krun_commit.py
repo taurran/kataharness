@@ -92,9 +92,15 @@ class _CheckFailed(Exception):
 class _HookFailed(Exception):
     """A hook blocks the commit. The caller decides whether that is a question."""
 
-    def __init__(self, entry: dict) -> None:
+    def __init__(self, entry: dict, notes: Iterable[str]) -> None:
         super().__init__(entry["hook"])
         self.entry = entry
+        self.notes = tuple(notes)
+
+    def question(self, run: krun_record.Run) -> Question:
+        """The question about the hook, with what is known about its sandbox."""
+        asked = krun_hooks.skip_question(run, self.entry)
+        return Question(asked.code, "\n".join([asked.text, *self.notes]), asked.options, asked.items)
 
 
 # --------------------------------------------------------------------------- #
@@ -422,7 +428,7 @@ def _settle(work: _Work, name: str, check: Callable[[str], object], judge: Calla
         if moving := sorted({*work.names(tree, work.tree()), *work.names(tree, work.git("write-tree").out.strip())}):
             continue
         if hooks.failed:
-            raise _HookFailed(hooks.failed)
+            raise _HookFailed(hooks.failed, hooks.notes)
         _refuse_hooks(work, plan, task)
         return tree, hooks
     raise Refusal("files-keep-changing", f"still changing after {PASSES} passes: {', '.join(moving)}", moving)
@@ -591,7 +597,7 @@ def op_task_commit(run: Run, args: Namespace) -> OpResult:
         run.save()
         return krun_checks._finished(failed.result, notes, task=task, attempt=attempt["n"], state=krun_record.task_state(run, task), hooks=[])
     except _HookFailed as failed:
-        question = krun_hooks.skip_question(run, failed.entry)
+        question = failed.question(run)
         back()
         error = question if run.record["attended"] else stop(question.code, question.text, question.items, question.options)
         run.save()
@@ -880,7 +886,7 @@ def op_commit(run: Run, args: Namespace) -> OpResult:
             tree, hooks = _settle(work, name, lambda tree: None, judge, plan, None, mark)
             commit = _commit(work, name, tree, trailers, hooks.waived, mark)
     except _HookFailed as failed:
-        question = krun_hooks.skip_question(run, failed.entry)
+        question = failed.question(run)
         if run.record["attended"] or kind == "freeze":  # without its plan the run cannot go on
             raise question from None
         raise Refusal(question.code, f"{question.text}\nThis {kind} commit is missing. Report that; the files stay in {path}", question.items) from None

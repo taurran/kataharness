@@ -1,7 +1,7 @@
 """codex_session.py - the settings from the record of the current Codex session, and nothing else.
 
 A session record holds a private conversation. This module keeps only the originator, the approval policy, the
-approval reviewer, the sandbox mode, whether the sandbox allows connections, its rules for files and the project's folder. Lines are read one at a time, a line of another type is not even parsed,
+approval reviewer, the sandbox mode, whether the sandbox allows connections, and its rules for files. Lines are read one at a time, a line of another type is not even parsed,
 and no error carries text from the file. A value that does not look like a setting becomes ``unknown``.
 
 The format is Codex's own and has no promise of stability: one JSON object per line with ``type`` and ``payload``.
@@ -32,6 +32,10 @@ _WORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}")
 _SESSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{7,63}")
 _KINDS = (b'"session_meta"', b'"turn_context"')
 
+#: The places that have a name: the whole disk, the two temporary folders, and the project when the record does not say where it is.
+SPECIAL = (":root", ":slash_tmp", ":tmpdir", ":project")
+FULL_ACCESS = "danger-full-access"
+
 #: The names under which Codex records its automatic reviewer.
 _AUTOMATIC_REVIEWERS = ("auto_review", "guardian_subagent")
 
@@ -46,10 +50,11 @@ class SessionInfo:
     sandbox_mode: str = UNKNOWN
     surface: str = UNKNOWN  # "app" | "cli" | "exec" | "unknown"
     network: str = UNKNOWN  # "allowed" | "blocked" | "unknown"
-    # What the sandbox does with files besides its usual rules, as (path, pattern or ":root", "write" | "read" | "deny"). Used, never shown.
-    files: tuple[tuple[str, str], ...] = ()
+    # All rules for files, as (kind, place, access): "special" with one of SPECIAL, "path", or "pattern", and "write" | "read" | "deny".
+    # Empty means not read, or that there is no sandbox. Used, never shown.
+    files: tuple[tuple[str, str, str], ...] = ()
     other_rules: bool = False  # there is a rule for files that this module does not know
-    project: str | None = None  # the folder that the session works in
+    own_profile: bool = False  # the operator wrote the profile. It can hold limits that the record does not show
 
 
 def read_session(session_id: str | None, codex_home: str | os.PathLike[str]) -> SessionInfo:
@@ -69,18 +74,19 @@ def read_session(session_id: str | None, codex_home: str | os.PathLike[str]) -> 
     except OSError:
         return SessionInfo()
     originator = originator or UNKNOWN
-    policy, project = settings.get("sandbox_policy"), settings.get("cwd")
-    files, other_rules = _files(policy, settings.get("permission_profile"))
+    mode, network, files, other_rules = _from_profile(settings) or _from_policy(settings)
+    active = settings.get("active_permission_profile")
+    name = active.get("id") if isinstance(active, dict) else None
     return SessionInfo(
         originator=originator,
         approval_policy=_word(_variant(settings.get("approval_policy"))),
         approval_reviewer=_word(settings.get("approvals_reviewer")),
-        sandbox_mode=_word(_tag(policy)),
+        sandbox_mode=mode,
         surface=_surface(originator),
-        network=_network(policy),
+        network=network,
         files=files,
         other_rules=other_rules,
-        project=project if _is_place(project) else None,
+        own_profile=isinstance(name, str) and not name.startswith(":"),
     )
 
 
@@ -114,58 +120,94 @@ def _tag(value: object) -> object:
     return value.get("type") if isinstance(value, dict) else value
 
 
-def _network(policy: object) -> str:
-    value = policy.get("network_access") if isinstance(policy, dict) else None
-    if value in (True, "enabled"):
-        return "allowed"
-    return "blocked" if value in (False, "restricted") else UNKNOWN
-
-
 def _is_place(value: object) -> bool:
     return isinstance(value, str) and os.path.isabs(value) and value.isprintable()
 
 
-def _files(policy: object, profile: object) -> tuple[tuple[tuple[str, str], ...], bool]:
-    """The rules for files that differ from the usual ones, and whether there is one that is not known here.
+_Sandbox = tuple[str, str, tuple[tuple[str, str, str], ...], bool]
 
-    ``sandbox_policy`` has the short form: more writable folders, and temporary folders that are closed. Codex writes
-    every rule into ``permission_profile``; only there it says what is denied or read-only.
+
+def _from_profile(settings: dict) -> _Sandbox | None:
+    """Mode, network, rules for files and whether one is not known, from ``permission_profile``, or None without a known one.
+
+    This entry holds every rule. The mode is only a word for it: Codex has none for a profile that the operator wrote.
     """
-    policy, found, unknown = policy if isinstance(policy, dict) else {}, {}, False
-    roots = policy.get("writable_roots")
-    found.update({root: "write" for root in (roots if isinstance(roots, list) else []) if _is_place(root)})
-    for flag, name in (("exclude_slash_tmp", ":slash_tmp"), ("exclude_tmpdir_env_var", ":tmpdir")):
-        if policy.get(flag) is True:
-            found[name] = "read"
-    system = profile.get("file_system") if isinstance(profile, dict) else None
-    entries = system.get("entries") if isinstance(system, dict) else None
-    if not isinstance(entries, list):
-        return tuple(found.items()), False
-    whole_disk = False
+    profile = settings.get("permission_profile")
+    if not isinstance(profile, dict):
+        return None
+    if profile.get("type") in ("disabled", "external"):  # no sandbox, or one that Codex leaves to its environment
+        return FULL_ACCESS, "allowed", (), False
+    system = profile.get("file_system")
+    if profile.get("type") != "managed" or not isinstance(system, dict):
+        return None
+    network = {"enabled": "allowed", "restricted": "blocked"}.get(str(profile.get("network")), UNKNOWN)
+    if system.get("type") == "unrestricted":
+        return "workspace-write", network, (("special", ":root", "write"),), False
+    entries = system.get("entries")
+    if system.get("type") != "restricted" or not isinstance(entries, list):
+        return None
+    found, unknown = {}, False
     for entry in entries:
-        place, access = _rule(entry)
-        whole_disk = whole_disk or place == ":root"
-        if place is None:
+        rule = _rule(entry, settings.get("cwd"))
+        if rule is None:
             unknown = True
-        elif access in ("deny", "read") and place != ":root" and "missing_path_behavior" not in entry:  # Codex adds those itself, for .git and the like
-            found[place] = access
-        elif (place, access) == (":root", "write"):
-            found[place] = access
-    return tuple(found.items()), unknown or not whole_disk
+        elif rule:
+            found[rule[:2]] = rule[2]  # for the same place the last one counts
+    files = tuple((*place, access) for place, access in found.items())
+    writes = any(access == "write" and place not in (":slash_tmp", ":tmpdir") for _, place, access in files)
+    return "workspace-write" if writes else "read-only", network, files, unknown or ("special", ":root") not in found
 
 
-def _rule(entry: object) -> tuple[str | None, object]:
-    """One entry of a permission profile as (place, access). The place is None when the entry is not understood."""
-    if not isinstance(entry, dict) or not isinstance(entry.get("path"), dict):
-        return None, None
-    path, access = entry["path"], entry.get("access")
-    value = path.get("value")
-    kind = value.get("kind") if isinstance(value, dict) and path.get("type") == "special" else None
-    place = {"path": path.get("path"), "glob_pattern": path.get("pattern"), "special": f":{kind}"}.get(str(path.get("type")))
-    known = place in (":root", ":slash_tmp", ":tmpdir") or _is_place(place)
-    if not known or access not in ("write", "read", "deny") or (place, access) == (":root", "deny"):
-        return None, None
-    return place, access
+def _rule(entry: object, project: object) -> tuple[str, str, str] | tuple[()] | None:
+    """One entry as (kind, place, access). Empty when Codex adds it itself to every sandbox, None when it is not understood."""
+    path = entry.get("path") if isinstance(entry, dict) else None
+    if not isinstance(path, dict):
+        return None
+    access, value = {"none": "deny"}.get(str(entry.get("access")), entry.get("access")), path.get("value")
+    if access not in ("write", "read", "deny"):
+        return None
+    if path.get("type") == "special":
+        name = value.get("kind") if isinstance(value, dict) else None
+        if name == "inherited_metadata":
+            return ()
+        if name in ("project_roots", "current_working_directory"):
+            below = value.get("subpath")
+            if below is None:
+                return ("path", project, access) if _is_place(project) else ("special", ":project", access)
+            place = os.path.join(project, below) if _is_place(project) and isinstance(below, str) else None
+            return ("path", place, access) if _is_place(place) else None
+        place = f":{name}"
+        return ("special", place, access) if place in SPECIAL[:3] and (place, access) != (":root", "deny") else None
+    if path.get("type") == "glob_pattern":  # Codex takes patterns only to deny
+        return ("pattern", path["pattern"], access) if _is_place(path.get("pattern")) and access == "deny" else None
+    if path.get("type") != "path" or not _is_place(path.get("path")):
+        return None
+    # Codex protects .git, .codex and the like in every folder that it opens, and marks those entries.
+    return () if access == "read" and "missing_path_behavior" in entry else ("path", path["path"], access)
+
+
+def _from_policy(settings: dict) -> _Sandbox:
+    """The same from ``sandbox_policy``, the older and shorter form."""
+    policy, project = settings.get("sandbox_policy"), settings.get("cwd")
+    mode = _word(_tag(policy))
+    policy = policy if isinstance(policy, dict) else {}
+    network = {True: "allowed", "enabled": "allowed", False: "blocked", "restricted": "blocked"}.get(_plain(policy.get("network_access")), UNKNOWN)
+    if mode in (FULL_ACCESS, "external-sandbox"):
+        return FULL_ACCESS, "allowed", (), False
+    if mode not in ("workspace-write", "read-only"):
+        return mode, network, (), False
+    files = [("special", ":root", "read")]
+    if mode == "workspace-write":
+        files.append(("path", project, "write") if _is_place(project) else ("special", ":project", "write"))
+        files += [("special", name, "write") for flag, name in (("exclude_slash_tmp", ":slash_tmp"), ("exclude_tmpdir_env_var", ":tmpdir"))
+                  if policy.get(flag) is not True]
+        roots = policy.get("writable_roots")
+        files += [("path", root, "write") for root in (roots if isinstance(roots, list) else []) if _is_place(root)]
+    return mode, network, tuple(files), False
+
+
+def _plain(value: object) -> object:
+    return value if isinstance(value, (bool, str)) else None
 
 
 def _surface(originator: str) -> str:
