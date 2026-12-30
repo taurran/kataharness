@@ -453,6 +453,24 @@ def test_l29_many_modules_are_asked_in_several_calls(make, monkeypatch):
     assert asked == [["a" * 20], ["bbbbb", "cccccc"], ["ddddd"]]
 
 
+def test_am_107_a_group_too_long_for_windows_is_asked_in_halves(make, monkeypatch):
+    project = make({"pyproject.toml": "", **{f"src/{name}.py": MARKED for name in ("aa", "bb", "cc")}})
+    project.editable()
+    confined, asked = krun_packages.confined, []
+
+    def short(run, root, argv, *rest, **options):
+        names = argv[argv.index(os.fspath(root)) + 1:]
+        if len(names) > 1:
+            raise krun_env.Refusal("command-too-long", "too long")
+        asked.extend(names)
+        return confined(run, root, argv, *rest, **options)
+    monkeypatch.setattr(krun_packages, "confined", short)
+    assert project.problems() == [] and asked == ["aa", "bb", "cc"]
+    monkeypatch.setattr(krun_packages, "confined", lambda *_given, **_options: (_ for _ in ()).throw(krun_env.Refusal("command-too-long", "too long")))
+    with pytest.raises(krun_env.Refusal):  # one name alone does not fit either
+        project.problems()
+
+
 # --------------------------------------------------------------------------- #
 # The real program. No model, no account, a temporary CODEX_HOME
 # --------------------------------------------------------------------------- #

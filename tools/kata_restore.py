@@ -145,9 +145,10 @@ def fold_board(board_content: str) -> dict[str, Any]:
     """Fold the board to a frontier view: what was still being built, and what had been finished.  Pure function — no
     filesystem access.
 
-    ``starts`` and ``ends`` span a re-dispatched task from its earliest CLAIM to its latest DONE.  A task whose newest
-    CLAIM is later than its latest DONE is in flight again (AM-110).  Non-ISO / corrupted rows are skipped
-    (never raise).
+    ``starts`` and ``ends`` span a re-dispatched task from its earliest CLAIM to its latest DONE.  A task is in flight
+    while the agent of its newest CLAIM has written no DONE after it (AM-110).  The order of the rows counts, as in
+    ``protocol/board.md``: a DONE belongs to its own agent's open CLAIM, else to the newest one.  Non-ISO / corrupted
+    rows are skipped (never raise).
 
     Returns
     -------
@@ -166,7 +167,8 @@ def fold_board(board_content: str) -> dict[str, Any]:
     starts: dict[str, datetime] = {}
     ends:   dict[str, datetime] = {}
     owner:  dict[str, str]      = {}
-    newest: dict[str, datetime] = {}
+    newest: dict[str, str]      = {}  # agent of the newest CLAIM
+    opened: dict[str, set[str]] = {}  # agents whose CLAIM has no DONE yet
 
     for raw in board_content.splitlines():
         parts = [p.strip() for p in raw.split("|")]
@@ -182,12 +184,15 @@ def fold_board(board_content: str) -> dict[str, Any]:
             if task not in starts or when < starts[task]:
                 starts[task] = when          # earliest CLAIM = true in-flight start
             owner.setdefault(task, agent)
-            newest[task] = max(when, newest.get(task, when))
+            newest[task] = agent
+            opened.setdefault(task, set()).add(agent)
         elif typ == "DONE":
             if task not in ends or when > ends[task]:
                 ends[task] = when            # latest DONE = true in-flight end
+            waiting = opened.get(task, set())
+            waiting.discard(agent if agent in waiting else newest.get(task, ""))
 
-    in_flight  = frozenset(t for t in starts if t not in ends or newest[t] > ends[t])
+    in_flight  = frozenset(t for t in starts if newest[t] in opened[t])
     completed  = frozenset(starts) - in_flight
 
     return {

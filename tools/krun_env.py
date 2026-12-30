@@ -774,6 +774,11 @@ def operator_environ(environ: Mapping[str, str] = os.environ) -> dict[str, str]:
     return _without_git(environ)
 
 
+def command_length(argv: Iterable[str]) -> int:
+    """How long ``argv`` is as the one line that Windows starts a program with."""
+    return len(subprocess.list2cmdline(argv))
+
+
 #: What ``check_env`` sets itself. Its result holds ``KATA_COPY_ROOT``; the environment of a hook does not.
 CHECK_SETS = ("UV_CACHE_DIR", "UV_NO_SYNC", "UV_OFFLINE", "PYTHONDONTWRITEBYTECODE", "KATA_COPY_ROOT", "KATA_PACKAGE_SOURCE", "UV_PROJECT_ENVIRONMENT",
               "KATA_CHECK_PYTHON", "PYTHONPATH")

@@ -1026,6 +1026,23 @@ def test_am_110_a_repair_that_was_still_running_is_in_flight():
     assert folded["in_flight"] == frozenset() and folded["completed"] == {"T1"}
 
 
+@pytest.mark.parametrize("more", [
+    ["2026-01-01T10:10:00+00:00 | b | CLAIM | T1 | in the same second"],
+    ["2026-01-01T10:20:00+00:00 | b | CLAIM | T1 | repair", "2026-01-01T10:21:00+00:00 | a | CLAIM | T2 | x", "2026-01-01T10:22:00+00:00 | a | DONE | T2 | x"],
+])
+def test_am_110_the_order_of_the_rows_tells_what_is_in_flight(more):
+    lines = ["2026-01-01T10:00:00+00:00 | a | CLAIM | T1 | x", "2026-01-01T10:10:00+00:00 | a | DONE | T1 | x", *more]
+    assert kata_restore.fold_board("\n".join(lines))["in_flight"] == {"T1"}
+
+
+def test_am_110_a_late_done_of_the_replaced_worker_does_not_end_the_new_one():
+    lines = ["2026-01-01T10:00:00+00:00 | a | CLAIM | T1 | x", "2026-01-01T10:20:00+00:00 | b | CLAIM | T1 | again",
+             "2026-01-01T10:30:00+00:00 | a | DONE | T1 | late"]
+    assert kata_restore.fold_board("\n".join(lines))["in_flight"] == {"T1"}
+    # The other way round nobody waits for the worker that was replaced.
+    assert kata_restore.fold_board("\n".join([*lines[:2], "2026-01-01T10:30:00+00:00 | b | DONE | T1 | x"]))["completed"] == {"T1"}
+
+
 def test_fold_board_ignores_progress_lines():
     # F8(7): a PROGRESS heartbeat line (F3) must never enter starts/ends/owners —
     # the board reduce is CLAIM/DONE only (corroboration stays uncorrupted).

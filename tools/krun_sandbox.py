@@ -19,7 +19,6 @@ import os
 import re
 import socket
 import stat
-import subprocess
 import sys
 import tempfile
 import time
@@ -41,6 +40,7 @@ from krun_env import (
     Completed,
     Deps,
     Refusal,
+    command_length,
     find_program,
     lies_in,
     operator_environ,
@@ -366,7 +366,7 @@ def confined(
     command, env = _own_path(run, command, env, deps)
     own = _own_values(env, deps)
     full = sandbox_command(program, folder, setting, command, deps.token, own)
-    if deps.os_name == "nt" and len(subprocess.list2cmdline(full)) > LONGEST_COMMAND:
+    if deps.os_name == "nt" and command_length(full) > LONGEST_COMMAND:
         longest = max(own, key=lambda name: len(own[name]), default="the command itself")
         raise Refusal("command-too-long", f"this call is too long for Windows, which allows {LONGEST_COMMAND} characters. The longest part Kata adds is {longest}", (longest,))
     return deps.run(full, cwd=folder, env=env, timeout=timeout)

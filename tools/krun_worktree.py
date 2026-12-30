@@ -153,10 +153,13 @@ def _is_real_folder(path: Path) -> bool:
 
 
 def _files_below(top: Path, rel: str, skip: Iterable[str] = ()) -> Iterator[str]:
-    """Every entry below ``top/rel`` that is not a folder, relative to ``top``. A link is given, never followed."""
+    """Every entry below ``top/rel`` that is not a folder, relative to ``top``. A link is given, never followed.
+
+    ``skip`` names folders, or links in their place, that are left out. A plain file with such a name is given.
+    """
     for entry in sorted(os.scandir(top / rel), key=lambda entry: entry.name):
         name = f"{rel}/{entry.name}"
-        if entry.name in skip:
+        if entry.name in skip and not entry.is_file(follow_symlinks=False):
             continue
         if _is_real_folder(Path(entry.path)):
             yield from _files_below(top, name)
@@ -699,7 +702,7 @@ def _remove_own_files(run: Run, item: Mapping, path: Path) -> str:
         own = [name for code, name in _status(run.repo, path) if code == "??" and _is_own(name)] if os.path.lexists(path) else []
         for name in own:
             parts = PurePosixPath(name).parts
-            if not (len(parts) > 2 and parts[1] in _NOT_SAVED):
+            if len(parts) < 2 or parts[1] not in _NOT_SAVED or (len(parts) == 2 and not (path / name).is_symlink()):
                 try:
                     now = read_in(path, name)
                 except FileNotFoundError:

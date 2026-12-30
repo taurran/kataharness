@@ -154,9 +154,18 @@ def import_origins(
         first = f"{names[0]} ({modules[names[0]]})"
         return [Problem("no-environment", f"No Python environment for {first} and the project's other modules: {where}", names)]
     problems = []
-    for group in _groups(names):
+    waiting = list(_groups(names))
+    while waiting:
+        group = waiting.pop(0)
         argv = [python, "-E", "-S", "-B", "-c", _FINDER, str(run.record["main"]["path"]), os.fspath(root), *group]
-        done = confined(run, root, argv, env, LOOK_WAIT, deps=deps)
+        try:
+            done = confined(run, root, argv, env, LOOK_WAIT, deps=deps)
+        except krun_env.Refusal as refused:
+            if refused.code != "command-too-long" or len(group) < 2:
+                raise
+            half = len(group) // 2  # on Windows the import path and the rules for files need a part of the same line
+            waiting[:0] = [group[:half], group[half:]]
+            continue
         answers = _read_answers(done, len(group))
         if answers is None:
             why = "it ran out of time" if done.timed_out else f"exit code {done.exit}"

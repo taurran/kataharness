@@ -1171,12 +1171,28 @@ def test_am_108_only_what_was_saved_is_deleted(tmp_path, monkeypatch, change):
             write(place / ".kata" / ("a" if change == "changed" else "b"), "two\n")
     monkeypatch.setattr(kw, "_unlink_packages", late)
     assert kit.remove(path).removed is (change == "gone")
-    monkeypatch.undo()
+    monkeypatch.setattr(kw, "_unlink_packages", unlink)  # not undo(): nothing_runs has to stay
     if change != "gone":
         assert (path / ".kata" / ("a" if change == "changed" else "b")).read_text(encoding="utf-8") == "two\n"
         assert kit.remove(path).removed
     saved = everything(kit.dir / "diffs" / f"worktree-{kit.item(path)['id']}")
     assert saved == {"gone": {".kata/a": "one\n"}, "new": {".kata/a": "one\n", ".kata/b": "two\n"}, "changed": {".kata/a": "two\n"}}[change]
+
+
+@posix
+@pytest.mark.parametrize("kind", ["link", "file"])
+def test_am_108_a_cache_that_is_no_folder_does_not_keep_the_worktree(tmp_path, kind):
+    kit = Kit(tmp_path, landed=("T1",), files={".gitignore": "__pycache__/\n"})
+    path, target = kit.path(), tmp_path / "elsewhere"
+    write(target / "x", "stays\n")
+    (path / ".kata").mkdir(exist_ok=True)
+    if kind == "link":
+        (path / ".kata" / "uv-cache").symlink_to(target)
+    else:
+        write(path / ".kata" / "uv-cache", "one\n")
+    removal = kit.remove(path)
+    assert removal.removed, removal.why
+    assert (target / "x").read_text(encoding="utf-8") == "stays\n"
 
 
 def keep(kit: Kit, path: Path, *words: str) -> None:
