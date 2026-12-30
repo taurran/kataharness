@@ -41,7 +41,7 @@ start. Three tasks were built at the same time, the review found a fault, and it
 | Observed in a Kata run that Codex conducted | `codex exec` | Interactive CLI | App |
 |---|---|---|---|
 | From start to closeout without a message in between: four tasks merged in the right order, an independent one beside the others, `main` not moved, nothing left behind | yes | yes | yes |
-| A task whose check fails is parked, and no task that needs it starts | parked, yes; no task needed it | yes | yes |
+| A task whose check fails is parked, and no task that needs it starts | yes | yes | yes |
 | A project in TypeScript with Vitest | yes | yes | not tried |
 | A file outside the task is refused by name, and does not reach a commit | not tried | yes | yes |
 | The session ends in the middle; a new one finishes the run and repeats no merged task | yes, killed while three tasks were built | yes | yes |

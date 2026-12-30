@@ -929,7 +929,7 @@ PROTOCOL_PINNED_CLAUSES: dict[str, list[str]] = {
 #: registry-shaped fingerprint exemptions; see the SCOPE note above.
 PROTOCOL_FINGERPRINTS: dict[str, str] = {
     "advice.md": "c811801ef8701f0873a8e2dc9edd093da891d17a1c1eb250e1fd8fdca69f500a",
-    "authored-artifact-gate.md": "5cec3f4527a973c6b2314da071835a820495ac09f79ca6413a58e6e3a1a18b96",
+    "authored-artifact-gate.md": "57f47f3f3b2ba4d15b092d1ce31e4bdd1c10822490da2a88bcb9907ead0ab956",
     "board.md": "a592490c7dff3919b24e8e13e5ca5d120d95825e0a0c7c6e8c6cdf6fa0cca620",
     "dependencies.md": "8bf904f7e5197aa59cb71d4c442f399589e27c24888c242885781658102e723e",
     "engram.md": "ad01a873d4aff387c85f3798db7494ed6750aab4c1054b876e9282c9fbf2d879",

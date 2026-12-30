@@ -62,7 +62,7 @@ provenance is recorded here, not re-derived from first principles at each site t
 
 | Site | Skill / artifact | Role |
 |---|---|---|
-| **Conductor freeze gate** | `kata-orchestrate` (Integration & gate) | Applies the six rows to a returned `DESIGN.md`/`PLAN.md` before writing it into the main tree — the primary gating site. |
+| **Conductor freeze gate** | `kata-orchestrate` (Integration & gate) | Applies the six rows to a returned `DESIGN.md`/`PLAN.md` before writing it into the main tree, in `.planning/specs/<name>/` — the primary gating site. |
 | **Design freeze dispatch** | `kata-design-doc` (Precondition/Output) | Names this file as the contract the `design-author` role's output will be gated against. |
 | **Plan freeze dispatch** | `kata-plan-essential`/`-standard`/`-advanced` (Precondition) | Names this file as the contract the `plan-author` role's output will be gated against. |
 

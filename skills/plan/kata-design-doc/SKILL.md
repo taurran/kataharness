@@ -44,7 +44,7 @@ the conductor's own context (`protocol/orchestration.md`: the conductor gates, i
 - **The brief** names the inputs and the one file that the agent may write, by absolute path: a draft in `<main>/.kata/`. The agent changes
   nothing else and commits nothing.
 - **Then** the conductor applies `protocol/authored-artifact-gate.md`'s six-row rubric (KH-B42) to the returned `DESIGN.md` before
-  writing it into the main tree. For row 1 take `git status --porcelain -uall` and the checksums of the files it names and of the inputs before the start, and compare after.
+  writing it into the main tree as `.planning/specs/<name>/DESIGN.md`, never into the top folder. For row 1 take `git status --porcelain -uall` and the checksums of the files it names and of the inputs before the start, and compare after.
 
 ## Inputs
 The decision ledger (`resources/DECISION-LEDGER.md` shape), the glossary ([[kata-context]]), any ADRs, and
@@ -82,7 +82,7 @@ the original spec/requirements.
 - The doc is the *control*: if it feeds an A/B or multiple executors, it must be identical for all of them.
 
 ## Output
-A `DESIGN.md` (SCREAMING-KEBAB, durable). Hand to [[kata-plan]] for the task-level execution plan. Once
+`.planning/specs/<name>/DESIGN.md` (durable). Hand to [[kata-plan]] for the task-level execution plan. Once
 written, the DESIGN is **frozen** — changes are deliberate re-freezes, not edits-in-flight ([[kata-orchestrate]]).
 
 **Two-part output contract when dispatched as `design-author`:** (1) write the `DESIGN.md` file to the

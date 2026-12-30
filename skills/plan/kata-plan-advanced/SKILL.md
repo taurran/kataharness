@@ -36,7 +36,7 @@ the conductor session starts a fresh agent with this skill as role `plan-author`
 running it in the conductor's own context (`protocol/orchestration.md`: the conductor gates, it does not
 author under its own gate). [[kata-design-doc]] (*Precondition*) says how to start it on each host and what its brief names:
 the agent tool of the host, no `tools/kata_dispatch.py`, no worktree, one draft file. The conductor applies `protocol/authored-artifact-gate.md`'s six-row rubric
-(KH-B42) to the returned `PLAN.md` before writing it into the main tree. If a genuinely unresolved
+(KH-B42) to the returned `PLAN.md` before writing it into the main tree, beside the design in `.planning/specs/<name>/`. If a genuinely unresolved
 plan-level question surfaces (not a scoped advisor question — see the escalation section below), this skill
 has no `AskUserQuestion` channel and so does not decide it here: it raises the **existing** `human-required`
 escalation (`protocol/escalation.md`) and the task parks; the conductor routes it back to a human decision on

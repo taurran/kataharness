@@ -443,3 +443,12 @@ def test_am_114_findings_that_share_a_file_share_a_task():
     standard = _flat((ROOT / "skills/plan/kata-plan-standard/SKILL.md").read_text(encoding="utf-8"))
     assert "(one wave after another)" not in rubric and "sequence shared-file contention" not in standard
     assert "one file has one owner" in rubric and "one file has one owner" in standard
+
+
+def test_am_113_every_text_that_writes_the_design_or_the_plan_names_the_place():
+    """The freeze commit takes them from no other place."""
+    for name in ("skills/plan/kata-design-doc/SKILL.md", "protocol/authored-artifact-gate.md",
+                 *(f"skills/plan/kata-plan-{tier}/SKILL.md" for tier in ("essential", "standard", "advanced"))):
+        text = _flat((ROOT / name).read_text(encoding="utf-8"))
+        places = [text[found.end():found.end() + 80] for found in re.finditer(r"writ(?:ing|ten) it into the main tree", text)]
+        assert places and all(".planning/specs/<name>/" in place for place in places), (name, places)
