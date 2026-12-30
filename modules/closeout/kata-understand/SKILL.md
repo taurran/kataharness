@@ -82,7 +82,7 @@ Files that appear in BOTH the run footprint (or git diff) AND the graph's `file`
 - Note edge types present: `def` (defines symbols), `import` (imported by / imports), `ref` (referenced by).
 
 For files NOT in the graph (e.g. pure markdown/YAML): list them as **untracked by graph** — they changed but
-carry no structural role in the Python map.
+carry no structural role in the code map (Python and TypeScript).
 
 #### Added
 Symbols and files that are NEW in this run (present in the current graph, absent from the prior graph or not
@@ -90,7 +90,7 @@ present in any `--prev` graph node set):
 - New `file` nodes: new source files introduced this run.
 - New `symbol` nodes (`symKind: function|class|method`): new top-level functions, classes, or methods, with
   their `span` and `signature` if available.
-- New skill/module paths (non-Python): discovered via `git diff --name-only --diff-filter=A`.
+- New files that the graph does not cover, such as skills: discovered via `git diff --name-only --diff-filter=A`.
 
 #### Structural role / blast context
 For each changed file that appears in the graph:
