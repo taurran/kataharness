@@ -1,9 +1,10 @@
 """Keeps every run of these tests within the load limits of ``kata_limits`` and away from the user's own installed Kata."""
 from pathlib import Path
 
-import kata_install
 import kata_limits
 import pytest
+
+import kata_install
 
 _limits = None
 
