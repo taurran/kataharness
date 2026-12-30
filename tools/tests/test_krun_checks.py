@@ -1218,6 +1218,19 @@ def test_the_second_mismatch_in_a_row_names_its_question(ready):
 
 
 @posix
+def test_am_110_a_report_that_would_void_the_evaluation_is_refused_first(ready):
+    store(ready)
+    for name in ("report.md", "docs/report.md"):
+        write(ready.integration / name, "fine\n")
+        with refused("report-place"):
+            ready.verdict(ready.number, report=str(ready.integration / name))
+        (ready.integration / name).unlink()
+    assert ready.fingerprint(ready.number)["state"] == "open"
+    write(ready.integration / ".kata" / "reports" / "evaluation" / "evaluator.md", "fine\n")
+    assert ready.verdict(ready.number, report=str(ready.integration / ".kata/reports/evaluation/evaluator.md")).data["verdict"] == "PASS"
+
+
+@posix
 def test_am_108_a_good_verdict_names_the_red_team_as_the_next_step(ready):
     store(ready)
     done = ready.verdict(ready.number, "NEEDS_WORK")

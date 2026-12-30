@@ -561,18 +561,18 @@ def _cmd(test_name: str) -> str:
 
 
 def test_mutation_proof_non_clobber_guard_condition():
-    """(a) Removing the guard condition makes idempotent-write test go red.
+    """(a) Taking the guard condition away makes the clobber test go red.
 
     Asserted line (exact, 8-space indent):
         '        if existing_open and incoming_open and different_decision:'
-    Removed -> orphan raise -> IndentationError on import -> all tests fail including
-    test_write_escalation_idempotent_same_decision_allowed.
+    The file would not parse without it, so `if False:` takes its place (AM-110) -> nothing is refused any more ->
+    test_write_escalation_clobber_different_decision_raises fails.
     """
     import mutation_run
 
     asserted_line = "        if existing_open and incoming_open and different_decision:"
     verdict = mutation_run.prove_non_vacuous(
-        _src(), asserted_line, _cmd("test_write_escalation_idempotent_same_decision_allowed")
+        _src(), asserted_line, _cmd("test_write_escalation_clobber_different_decision_raises")
     )
     assert verdict["nonVacuous"] is True, f"guard condition not load-bearing: {verdict}"
 

@@ -1012,6 +1012,55 @@ def test_a_record_names_file_line_test_and_commit(tmp_path, no_kata):
     assert (record["commit"], record["uncommitted"]) == (commit, True) and "tests" not in record
 
 
+def test_am_110_a_proof_from_before_the_syntax_check_is_made_again(tmp_path, no_kata):
+    import mutation_run
+
+    source, cmd, commit = _repository(tmp_path)
+    no_kata.setenv("PYTHONPATH", "src")
+    spec = {"source_path": str(source), "asserted_line": "    total += 0 if a else 1", "test_cmd": cmd, "inputs": ["app/check.py"]}
+    first = mutation_run.prove_many([spec], since=commit, repo=str(tmp_path), previous_results={})
+    [record] = first
+    again = {"since": commit, "repo": str(tmp_path)}
+    [carried] = mutation_run.prove_many([spec], previous_results={record["id"]: record}, **again)
+    assert "carried" in carried
+    old = {name: value for name, value in record.items() if name != "mutantParses"}
+    [made] = mutation_run.prove_many([spec], previous_results={record["id"]: old}, **again)
+    assert "carried" not in made and made["mutantParses"] is True
+
+
+def test_am_110_uncommitted_is_about_the_project_and_the_source_itself(tmp_path, no_kata):
+    import mutation_run
+
+    source, cmd, _ = _repository(tmp_path)
+    no_kata.setenv("PYTHONPATH", "src")
+    spec = {"source_path": str(source), "asserted_line": "    total += 0 if a else 1", "test_cmd": cmd}
+    (tmp_path / "kata.graph.json").write_text("{}", encoding="utf-8")  # Kata's own
+    assert mutation_run.prove_many([spec])[0]["uncommitted"] is False
+    (tmp_path / ".git" / "info" / "exclude").write_text("made.py\n", encoding="utf-8")
+    ignored = source.with_name("made.py")
+    ignored.write_text("def f():\n    x = 1\n    return x\n", encoding="utf-8")
+    [record] = mutation_run.prove_many([{**spec, "source_path": str(ignored), "asserted_line": "    x = 1"}])
+    assert record["uncommitted"] is True  # no commit holds this file
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows allows symbolic links only with a special right")
+def test_am_110_a_package_link_of_kata_is_no_uncommitted_change(tmp_path, no_kata):
+    import mutation_run
+
+    source, cmd, _ = _repository(tmp_path / "repo")
+    no_kata.setenv("PYTHONPATH", "src")
+    (tmp_path / "packages").mkdir()
+    os.symlink(tmp_path / "packages", tmp_path / "repo" / "app" / "node_modules")
+    spec = {"source_path": str(source), "asserted_line": "    total += 0 if a else 1", "test_cmd": cmd}
+    assert mutation_run.prove_many([spec])[0]["uncommitted"] is False
+
+
+def test_am_110_reading_a_mutant_prints_no_warning_of_the_project():
+    code = r"import mutation_check; print(mutation_check.parses('x = \"\\d\"\n', '.py'))"
+    done = subprocess.run([sys.executable, "-B", "-c", code], capture_output=True, text=True, cwd=Path(__file__).parents[1])
+    assert (done.stdout.strip(), done.stderr) == ("True", "")
+
+
 def test_red_only_through_a_syntax_error_is_no_proof(tmp_path, no_kata):
     """The test asserts nothing about ``add``. It goes red because nothing can import the file any more."""
     import mutation_run

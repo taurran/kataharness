@@ -729,7 +729,7 @@ def test_mutation_proof_overlap_gate():
 
     Asserted line (exact, 8-space indent):
         '        if not token_overlap(cand, query_terms):'
-    Removed → orphaned `continue` → IndentationError on import →
+    Removed → orphaned `continue` → no valid file, so another line takes its place (AM-110) →
     test_zero_overlap_recent_excluded goes red.
     """
     import mutation_run
@@ -794,7 +794,7 @@ def test_mutation_proof_dotdot_guard():
 
     Asserted line (exact, 4-space indent):
         '    if any(part == ".." for part in p.parts):'
-    Removed → orphaned raise → IndentationError on import →
+    Removed → orphaned raise → no valid file, so another line takes its place (AM-110) →
     test_guard_path_rejects_dotdot goes red.
     """
     import mutation_run
@@ -810,7 +810,7 @@ def test_mutation_proof_open_contract_source():
 
     Asserted line (exact, 4-space indent):
         '    if not isinstance(rec.get("source"), str):'
-    Removed → orphaned errors.append → IndentationError on import →
+    Removed → orphaned errors.append → no valid file, so another line takes its place (AM-110) →
     test_external_adapter_payload_validates goes red. This is the open-acceptance
     line for `source` (type-checked str, NOT a closed enum — B1).
     """
@@ -861,7 +861,7 @@ def test_mutation_proof_n1_gates_feed_records():
 
     Asserted line (exact, 8-space indent — the SAME gate as proof (a)):
         '        if not token_overlap(cand, query_terms):'
-    Removed → orphaned `continue` → IndentationError on import →
+    Removed → orphaned `continue` → no valid file, so another line takes its place (AM-110) →
     test_feed_page_surfaces_and_n1_gates goes red (the non-overlapping page
     would otherwise be surfaced — N1 must still gate feed records).
     """
@@ -878,7 +878,7 @@ def test_mutation_proof_sorted_walk():
 
     Asserted line (exact, 8-space indent):
         '        pages = sorted(root.rglob("*.md"))'
-    Removed → empty ``try`` body → IndentationError on import →
+    Removed → empty ``try`` body → no valid file, so another line takes its place (AM-110) →
     test_parse_synthesis_pages_sorted_walk goes red.
     """
     import mutation_run

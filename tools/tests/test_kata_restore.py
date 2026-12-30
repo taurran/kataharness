@@ -1017,6 +1017,15 @@ def test_parse_plan_tasks_scalar_builds_against_is_bc_noop(tmp_path):
     assert kata_restore.parse_plan_tasks(plan) == {"A1"}
 
 
+def test_am_110_a_repair_that_was_still_running_is_in_flight():
+    lines = ["2026-01-01T10:00:00+00:00 | a | CLAIM | T1 | x", "2026-01-01T10:10:00+00:00 | a | DONE | T1 | x",
+             "2026-01-01T10:20:00+00:00 | b | CLAIM | T1 | repair"]
+    folded = kata_restore.fold_board("\n".join(lines))
+    assert folded["in_flight"] == {"T1"} and folded["completed"] == frozenset()
+    folded = kata_restore.fold_board("\n".join([*lines, "2026-01-01T10:30:00+00:00 | b | DONE | T1 | x"]))
+    assert folded["in_flight"] == frozenset() and folded["completed"] == {"T1"}
+
+
 def test_fold_board_ignores_progress_lines():
     # F8(7): a PROGRESS heartbeat line (F3) must never enter starts/ends/owners —
     # the board reduce is CLAIM/DONE only (corroboration stays uncorrupted).

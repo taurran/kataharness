@@ -44,7 +44,7 @@ The default-FAIL gate is and stays [[kata-evaluate]]. `kata-closeout`:
 On a run with a run record, everything below happens in this order. `<run>` is the run record's folder, `<common>/kata/runs/<run-id>/` (`protocol/state.md`, *The run record*).
 `<integration worktree>` is `integration.path` in `<run>/record.json`. On a run without a run record, do Steps 1 to 5 as they stand; there is nothing for `krun` to do.
 
-Write nothing in the integration worktree while a fingerprint of the evaluator or the red team is open.
+Write nothing in the integration worktree while a fingerprint of the evaluator or the red team is open, except the evaluator's result and `evaluator.md` in `.kata/reports/evaluation/`.
 
 1. **Save the evidence**, once the overall result is there: `krun save --name RESULT.json --from "<integration worktree>/.kata/RESULT.json"`. If the run has one, also
    `krun save --name concurrency.json --from "<integration worktree>/.kata/concurrency.json"`. The next run reads these copies.

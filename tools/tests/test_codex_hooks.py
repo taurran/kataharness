@@ -267,7 +267,7 @@ _OPERATIONS = {
     "task-stopped": "--task --host-confirmed", "stop-check": "--task --worker-replied",
     "task-commit": "--task --file --message", "integrate": "--task --also-remove-finished", "integration-check": "",
     "restore-integration": "--fingerprint", "check": "--level --fingerprint --select", "fingerprint": "--role --compare",
-    "verdict": "--fingerprint --evaluator --unverified", "install-packages": "--task --approved",
+    "verdict": "--fingerprint --evaluator --report --unverified", "install-packages": "--task --approved",
     "register-copy": "--purpose --path", "save": "--name --from", "status": "", "resume": "--operator-confirms",
     "sweep": "", "close": "--incomplete", "close-old": "--operator-confirms",
     "record-commit": "--kind --commit --task", "record-check": "--level --result --task --fingerprint",

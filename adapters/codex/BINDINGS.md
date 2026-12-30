@@ -176,7 +176,7 @@ If the answer is `unconfirmed`, start no replacement, and tell the operator that
 | Changed contract | `krun commit --kind contract --file <file> --message "<message>"` |
 | Finding in merged work | `krun task-start --task <task> --repair "<reason>" --worker codex-native` |
 | Integration worktree was changed | `krun restore-integration`, with `--fingerprint <N>` after a void verdict |
-| Gate, in this order | commit your own notes with `krun commit --kind closeout`; `krun integration-check`; `krun check --level mutation --select <file>`; `krun fingerprint --role evaluator`; `krun check --level evaluation --fingerprint <N>`; start the evaluator, with `<N>` and the number of that result in its brief; write its whole answer, unchanged, to `.kata/reports/evaluation/evaluator.md` in the integration worktree; `krun verdict --fingerprint <N> --evaluator PASS --report <absolute path of that file>`, or `NEEDS_WORK`, with `--unverified <criterion>` for each criterion that nobody saw. If the build changes code or a contract: `krun fingerprint --role red-team`, start the red team, `krun fingerprint --compare <N>` |
+| Gate, in this order | commit your own notes with `krun commit --kind closeout`; `krun integration-check`; `krun check --level mutation --select <file>`; `krun fingerprint --role evaluator`; `krun check --level evaluation --fingerprint <N>`; start the evaluator, with `<N>` and the number of that result in its brief; write its whole answer, unchanged, to `.kata/reports/evaluation/evaluator.md` in the integration worktree; `krun verdict --fingerprint <N> --evaluator PASS --report <absolute path of that file>`, or `NEEDS_WORK`, with `--unverified <criterion>` for each criterion that nobody saw; then delete `evaluator.md` there, because Kata has its copy and the next evaluator must not find it. If the build changes code or a contract: `krun fingerprint --role red-team`, start the red team, `krun fingerprint --compare <N>` |
 | File for the next run | `krun save --name RESULT.json --from <file>` |
 | Benchmark copy | `krun register-copy --purpose benchmark --path <folder>` |
 | End | `krun commit --kind closeout --file <file> --message "<message>"`, `krun sweep`, `krun close` |
@@ -201,6 +201,6 @@ Do this first, whether or not a hook fired:
 If a run is open and `krun` finds no run record, stop and report it. To give up an old run instead, ask the operator, then
 `krun close-old --operator-confirms "<the operator's own words>"`. It keeps unmerged work.
 
-A closed terminal window does not stop a run: Codex goes on with it in the background. To stop it, the operator interrupts the turn (Esc) before closing the window. `codex resume` shows the chat again, still running or interrupted.
+With Codex as it starts by default, a closed terminal window does not stop a run: Codex goes on with it in the background. So a closed window alone does not mean that the session has ended. Started with `--no-daemon`, it ends with the window. To stop it, the operator interrupts the turn (Esc) before closing the window. `codex resume` shows the chat again, still running or interrupted.
 
 Codex hooks are optional. Call them active only if `krun status` says so for this session.

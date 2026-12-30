@@ -491,16 +491,14 @@ def remove(run: Run, item: Mapping) -> Removal:
         reasons, undeclared = _reasons_to_keep(run, item, path)
         if reasons:
             return Removal(False, "; ".join(reasons), size)
-        own = []
         if os.path.lexists(path):
             _save_own_files(run, item, path)
-            own = [name for code, name in _status(run.repo, path) if code == "??" and _is_own(name)]
     except (Refusal, OSError) as error:  # what cannot be looked at is kept
         return Removal(False, error.message if isinstance(error, Refusal) else str(error), size)
     set_item(run, item["id"], "removing")
     _unlink_packages(run, path)
-    for name in own:  # they are saved or can be made again, and Git would refuse because of them
-        remove_in(path, name)
+    if left := _remove_own_files(run, item, path):
+        return _still_there(run, item, f"still in use: {left}", size)
     done = git(run.repo, "worktree", "remove", str(path), check=False)
     if os.path.lexists(path) or str(path) in worktrees(run.repo):
         return _still_there(run, item, f"still in use. {_reason(done)}", size)
@@ -690,6 +688,30 @@ def _save_own_files(run: Run, item: Mapping, path: Path) -> None:
         names.append(_OWN_GRAPH)
     for name in names:
         write_in(run.dir, f"diffs/worktree-{item['id']}/{name}", read_in(path, name))
+
+
+def _remove_own_files(run: Run, item: Mapping, path: Path) -> str:
+    """Remove the files of Kata that Git calls untracked, because it would refuse the removal for them (AM-108). Returns why one stays.
+
+    Only a file that lies in the record as it is now goes, or one in the two folders that Kata can make again.
+    """
+    try:
+        own = [name for code, name in _status(run.repo, path) if code == "??" and _is_own(name)] if os.path.lexists(path) else []
+        for name in own:
+            parts = PurePosixPath(name).parts
+            if not (len(parts) > 2 and parts[1] in _NOT_SAVED):
+                try:
+                    now = read_in(path, name)
+                except FileNotFoundError:
+                    continue
+                kept = run.dir / "diffs" / f"worktree-{item['id']}" / name
+                if not os.path.lexists(kept) or read_in(run.dir, f"diffs/worktree-{item['id']}/{name}") != now:
+                    return f"{name} was written while the worktree was being removed"
+            if left := _delete_all(path, name):
+                return f"{_listed(left)} cannot be deleted"
+    except (Refusal, OSError) as error:
+        return error.message if isinstance(error, Refusal) else str(error)
+    return ""
 
 
 def _remove_finished(run: Run) -> dict:

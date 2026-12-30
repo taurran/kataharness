@@ -77,8 +77,10 @@ path-redirects `test_cmd` into it; (2) runs the redirected command on the pristi
 would not parse without it (`replacedBy`), and writes the result to the SANDBOX copy; (4) runs again → `mutated_passed`; (5) removes the sandbox in `finally`;
 (6) returns `{testWentRed, nonVacuous}` with the facts of the proof: `file`, `line`, `lineNumber`, `testCmd`, `commit`, `uncommitted`, `mutantParses`.
 
-`mutantParses: false` means that the file had a syntax error without the line. Every test fails then, so it is no proof: name another line. `null` means that Kata has no
-parser for this language: look at the test's output and make sure that it did not go red through a syntax error.
+`mutantParses: false` means that the file had a syntax error without the line. Every test fails then, so it is no proof: name another line. For TypeScript and JavaScript `true` is
+not certain, because the parser is more lenient than the language: look twice at a line that belongs to a list or an `async` function. `null` means that Kata
+could not tell, because it has no parser for the language or cannot read the unchanged file. The test's output is not kept. Name only a line without which the file still
+compiles, and say so in your report.
 
 **Name the interpreter in every proof command:** the Python of the project's own environment, as an absolute path.
 The sandbox excludes `.venv`, and that path survives redirection by design, so the proof reuses the live environment. A bare

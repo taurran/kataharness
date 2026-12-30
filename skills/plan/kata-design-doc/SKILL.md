@@ -44,7 +44,7 @@ the conductor's own context (`protocol/orchestration.md`: the conductor gates, i
 - **The brief** names the inputs and the one file that the agent may write, by absolute path: a draft in `<main>/.kata/`. The agent changes
   nothing else and commits nothing.
 - **Then** the conductor applies `protocol/authored-artifact-gate.md`'s six-row rubric (KH-B42) to the returned `DESIGN.md` before
-  writing it into the main tree. For row 1 compare `git status` from before and after.
+  writing it into the main tree. For row 1 take `git status --porcelain -uall` and the checksums of the files it names and of the inputs before the start, and compare after.
 
 ## Inputs
 The decision ledger (`resources/DECISION-LEDGER.md` shape), the glossary ([[kata-context]]), any ADRs, and
@@ -69,9 +69,9 @@ the original spec/requirements.
 8. **Dependency Manifest** — write `kata.dependencies.json` from the external dependencies enumerated
    during grilling, one entry per `protocol/dependencies.md` schema, with all fields filled. This manifest
    is approved at freeze (not at build time; D29); the PRE-FLIGHT phase provisions the approved set before
-   the loop launches. **No external dependencies: write no file**, and PRE-FLIGHT is not required.
+   the loop launches. **No external dependencies: write that sentence in the DESIGN and write no file**; PRE-FLIGHT is then not required.
    As a dispatched `design-author` put its content into the DESIGN; the conductor writes the file. When the operator has approved it, the
-   conductor writes `kata.freeze-approval.json` beside it: `{ "manifestHash": "<sha256 of the manifest's bytes, in hex>" }`.
+   conductor writes `kata.freeze-approval.json` at the root of the repository: `{ "manifestHash": "<sha256 of the manifest's bytes, in hex>" }`.
 
 ## Quality bar (freeze-readiness)
 - **Trade-offs over verdicts** (BMAD): each LOCKED decision records the trade-off and the rejected
@@ -87,8 +87,8 @@ written, the DESIGN is **frozen** — changes are deliberate re-freezes, not edi
 
 **Two-part output contract when dispatched as `design-author`:** (1) write the `DESIGN.md` file to the
 brief's one `owned_files` path; (2) emit, as your FINAL message, the completion JSON
-`{ "designPath": <path>, "verdict": "ready"|"needs-rework", "deviations": [<str>, ...] }` — the shape
-`tools/kata_dispatch.py`'s `normalize()` validates (DESIGN §4.3). `verdict` is your own self-assessment; it
+`{ "designPath": <path>, "verdict": "ready"|"needs-rework", "deviations": [<str>, ...] }` — the conductor
+checks this shape itself (DESIGN §4.3). `verdict` is your own self-assessment; it
 is never a substitute for the conductor actually reading the file (`protocol/authored-artifact-gate.md` row
 2). `deviations` names any place you extrapolated beyond, or found ambiguous in, the cited ledger — every
 entry is independently checked against the ledger by the conductor, never accepted at face value (row 5).

@@ -140,17 +140,13 @@ def read_board_from_trail(repo_root: str = ".") -> str:
     return result.stdout
 
 
-# canonical reduce — keep in lockstep with protocol/board.md (K3)
+# a view of the board by task. The intervals of each attempt come from the snippet in protocol/board.md
 def fold_board(board_content: str) -> dict[str, Any]:
-    """Fold the board to a frontier view using the canonical concurrency reduce.
-
-    Implements the canonical snippet from ``protocol/board.md`` (K3 — single
-    source of truth for the concurrency reduce logic).  Pure function — no
+    """Fold the board to a frontier view: what was still being built, and what had been finished.  Pure function — no
     filesystem access.
 
-    The reduce pairs the earliest CLAIM (true in-flight start) and the latest
-    DONE (true in-flight end) per task, exactly as the canonical snippet does,
-    to correctly span re-dispatched tasks.  Non-ISO / corrupted rows are skipped
+    ``starts`` and ``ends`` span a re-dispatched task from its earliest CLAIM to its latest DONE.  A task whose newest
+    CLAIM is later than its latest DONE is in flight again (AM-110).  Non-ISO / corrupted rows are skipped
     (never raise).
 
     Returns
@@ -160,8 +156,8 @@ def fold_board(board_content: str) -> dict[str, Any]:
             "starts":    {task_id: datetime},   # earliest CLAIM per task
             "ends":      {task_id: datetime},   # latest DONE per task
             "owners":    {task_id: str},         # agent of first CLAIM per task
-            "in_flight": frozenset[str],         # CLAIM but no DONE (corroborating)
-            "completed": frozenset[str],         # both CLAIM and DONE (corroborating)
+            "in_flight": frozenset[str],         # no DONE since the newest CLAIM (corroborating)
+            "completed": frozenset[str],         # DONE since the newest CLAIM (corroborating)
         }``
 
     The board CORROBORATES in-flight ownership but NEVER gates the re-dispatch
@@ -170,6 +166,7 @@ def fold_board(board_content: str) -> dict[str, Any]:
     starts: dict[str, datetime] = {}
     ends:   dict[str, datetime] = {}
     owner:  dict[str, str]      = {}
+    newest: dict[str, datetime] = {}
 
     for raw in board_content.splitlines():
         parts = [p.strip() for p in raw.split("|")]
@@ -185,12 +182,13 @@ def fold_board(board_content: str) -> dict[str, Any]:
             if task not in starts or when < starts[task]:
                 starts[task] = when          # earliest CLAIM = true in-flight start
             owner.setdefault(task, agent)
+            newest[task] = max(when, newest.get(task, when))
         elif typ == "DONE":
             if task not in ends or when > ends[task]:
                 ends[task] = when            # latest DONE = true in-flight end
 
-    in_flight  = frozenset(t for t in starts if t not in ends)
-    completed  = frozenset(t for t in starts if t in ends)
+    in_flight  = frozenset(t for t in starts if t not in ends or newest[t] > ends[t])
+    completed  = frozenset(starts) - in_flight
 
     return {
         "starts":    starts,

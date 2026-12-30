@@ -1141,6 +1141,44 @@ def test_am_108_a_link_among_katas_untracked_files_still_keeps_the_worktree(tmp_
     keep(kit, kit.path(), ".kata/y")
 
 
+@posix
+def test_am_108_a_file_of_kata_that_cannot_be_deleted_keeps_the_worktree(tmp_path):
+    kit = Kit(tmp_path, landed=("T1",), files={".gitignore": "__pycache__/\n"})
+    path = kit.path()
+    write(path / ".kata" / "closed" / "x", "1\n")
+    (path / ".kata" / "closed").chmod(0o555)
+    try:
+        for _ in range(2):
+            removal = kit.remove(path)
+            assert not removal.removed and ".kata/closed/x" in removal.why and path.exists()
+    finally:
+        (path / ".kata" / "closed").chmod(0o755)
+    assert kit.remove(path).removed
+
+
+@pytest.mark.parametrize("change", ["gone", "new", "changed"])
+def test_am_108_only_what_was_saved_is_deleted(tmp_path, monkeypatch, change):
+    """A program can still write between the copy and the removal."""
+    kit = Kit(tmp_path, landed=("T1",), files={".gitignore": "__pycache__/\n"})
+    path, unlink = kit.path(), kw._unlink_packages
+    write(path / ".kata" / "a", "one\n")
+
+    def late(run, place):
+        unlink(run, place)
+        if change == "gone":
+            (place / ".kata" / "a").unlink(missing_ok=True)
+        else:
+            write(place / ".kata" / ("a" if change == "changed" else "b"), "two\n")
+    monkeypatch.setattr(kw, "_unlink_packages", late)
+    assert kit.remove(path).removed is (change == "gone")
+    monkeypatch.undo()
+    if change != "gone":
+        assert (path / ".kata" / ("a" if change == "changed" else "b")).read_text(encoding="utf-8") == "two\n"
+        assert kit.remove(path).removed
+    saved = everything(kit.dir / "diffs" / f"worktree-{kit.item(path)['id']}")
+    assert saved == {"gone": {".kata/a": "one\n"}, "new": {".kata/a": "one\n", ".kata/b": "two\n"}, "changed": {".kata/a": "two\n"}}[change]
+
+
 def keep(kit: Kit, path: Path, *words: str) -> None:
     """The worktree must be kept, untouched and with the reason."""
     files, item, listed = everything(path), kit.item(path), kit.listed()

@@ -60,7 +60,7 @@ qualifies.
 
 ## Who writes it — the read-only seam
 
-`kata-review` is fresh-context, **read-only** ("findings, not fixes" — no Write/Edit; structural per
+`kata-review` is fresh-context, **read-only** ("findings, not fixes" — no Write/Edit; per
 `STANDARDS §1`). The reviewer does **NOT** write the manifest.
 
 Instead:

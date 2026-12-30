@@ -151,6 +151,19 @@ def test_am_108_a_missing_red_team_is_said_at_the_end(tmp_path, verdict):
     assert done.exit == 0 and any("red team" in note and "Say so" in note for note in done.notes)
 
 
+def test_am_108_work_after_the_red_team_and_a_void_round_do_not_hide_that_it_is_missing(tmp_path):
+    kit = Kit(tmp_path, TWO, landed=("T1",))
+    judged(kit, 1, "evaluator", verdict={"verdict": "PASS"})
+    judged(kit, 2, "evaluator", "void", verdict={"verdict": "void"})
+    assert any("red team" in note for note in call(kit, "sweep").notes)
+    judged(kit, 3, "red-team")
+    assert not any("red team" in note for note in call(kit, "sweep").notes)
+    kit.land("T2")
+    assert any("red team" in note for note in call(kit, "sweep").notes)
+    judged(kit, 4, "evaluator", verdict={"verdict": "NEEDS_WORK"})
+    assert not any("red team" in note for note in call(kit, "sweep").notes)
+
+
 def test_r_a_damaged_sweep_file_is_put_aside(tmp_path):
     kit = Kit(tmp_path, ONE)
     write(kit.dir / "sweep.json", "{half")

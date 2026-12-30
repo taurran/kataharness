@@ -71,6 +71,7 @@ from __future__ import annotations
 import functools
 import hashlib
 import json
+import os
 import re
 import shlex
 from collections.abc import Callable
@@ -397,6 +398,19 @@ def _load_approved_hash(approved_hash_path: Path) -> str | None:
 # Default subprocess runner (no shell=True) — mirrors kata_dispatch._subprocess_runner
 # ---------------------------------------------------------------------------
 
+def _program_in(root: Path, name: str, os_name: str = os.name) -> str:
+    """``name`` with the project's root in front when it names a file there. Windows would look from the caller's folder, not from ``cwd``.
+
+    A name without a folder is looked up on ``PATH`` as usual.
+    """
+    if not os.path.dirname(name):
+        return name
+    for ending in ("", ".exe") if os_name == "nt" else ("",):
+        if (root / f"{name}{ending}").is_file():
+            return str(root / f"{name}{ending}")
+    return name
+
+
 def _default_runner(argv: list[str], cwd: Path | None = None) -> tuple[int, str, str]:
     """Default real runner: ``subprocess.run(argv)`` with ``shell=False``.
 
@@ -413,8 +427,8 @@ def _default_runner(argv: list[str], cwd: Path | None = None) -> tuple[int, str,
     """
     import subprocess  # noqa: PLC0415  (lazy to keep import light for pure-unit tests)
 
-    if cwd is not None and Path(argv[0]).parent != Path() and (cwd / argv[0]).is_file():
-        argv = [str(cwd / argv[0]), *argv[1:]]  # Windows looks for the program from the caller's folder, not from cwd
+    if cwd is not None:
+        argv = [_program_in(cwd, argv[0]), *argv[1:]]
     result = subprocess.run(argv, capture_output=True, text=True, cwd=cwd)  # noqa: S603
     return result.returncode, result.stdout, result.stderr
 

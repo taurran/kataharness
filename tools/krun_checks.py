@@ -1108,6 +1108,10 @@ def op_verdict(run: Run, args: Namespace) -> OpResult:
     report, source = None, getattr(args, "report", None)
     if source is not None:
         words = _given(run, source, [Path(run.record["integration"]["path"])])  # also when the branch was moved, which voids
+        place, top = Path(os.path.normpath(run.repo / source)), Path(run.record["integration"]["path"])
+        if place.is_relative_to(top) and not place.is_relative_to(top / ".kata"):
+            raise Refusal("report-place", f"{source} would count as a change of the integration worktree and void the evaluation. "
+                          "Put it into .kata/reports/evaluation/ there", (source,))
         if not words.strip():
             raise Refusal("empty-report", f"{source} is empty. Put the evaluator's whole answer into it", (source,))
         report = f"fingerprints/{number}.md"

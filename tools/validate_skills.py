@@ -929,8 +929,8 @@ PROTOCOL_PINNED_CLAUSES: dict[str, list[str]] = {
 #: registry-shaped fingerprint exemptions; see the SCOPE note above.
 PROTOCOL_FINGERPRINTS: dict[str, str] = {
     "advice.md": "c811801ef8701f0873a8e2dc9edd093da891d17a1c1eb250e1fd8fdca69f500a",
-    "authored-artifact-gate.md": "236bcdffbca4359034d1424d4b3879970030ade48f8274c623175bad427c7699",
-    "board.md": "e6e64cec234d33d15f25d245248767c43a5f2b4e1e19f990cc2cda09e9fc0585",
+    "authored-artifact-gate.md": "5cec3f4527a973c6b2314da071835a820495ac09f79ca6413a58e6e3a1a18b96",
+    "board.md": "a592490c7dff3919b24e8e13e5ca5d120d95825e0a0c7c6e8c6cdf6fa0cca620",
     "dependencies.md": "8bf904f7e5197aa59cb71d4c442f399589e27c24888c242885781658102e723e",
     "engram.md": "ad01a873d4aff387c85f3798db7494ed6750aab4c1054b876e9282c9fbf2d879",
     "escalation.md": "ac9724a093c7f4890fbe567efec8849465517b36cb4f048f1842b9348e116a76",
@@ -948,7 +948,7 @@ PROTOCOL_FINGERPRINTS: dict[str, str] = {
     "reuse-claims.md": "4cc12760aca1c920f72f833b9f7b7a6131e21ed447cc3bcc2ef8b4d52921f732",
     "state.md": "215fe4a50b55677e0bbc23b3346dae00b3ce8611045a646ffdc032bac2cea392",
     "steering.md": "df9bed6779b1e96244d9c0f087bb3a7c450187b44bad8b9857fab62f2086f5b4",
-    "validation-misses.md": "e91ebdad99de2e7d38f49fbc00ab8c5a1c1a45a2d34bd544ed3fca4fd8ede461",
+    "validation-misses.md": "5f7d82afe15f546956ebb158ae06de02d479258ff001aa7d7899c5d11a708b33",
 }
 
 

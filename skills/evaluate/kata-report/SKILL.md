@@ -79,6 +79,7 @@ If there is none, write "none"; never drop the row. The *kept verdict* is the fi
 |---|---|---|
 | Overall result | `verdict` and `reasons` in the kept verdict | The word as it stands. `UNVERIFIED` is not a pass and not a failure |
 | Criteria that nobody saw | `unverified` in the kept verdict | Each by name, with the surface |
+| Red team | fingerprints with `role` `red-team` in `<run>/fingerprints/` after the last evaluator's | SHIP or HOLD, and each finding that was not fixed. If there was none: that no red team looked at the final result, and why |
 | Skipped tests | `record.json`: `choices` of kind `skip-test`; `notRun` and `skippedTests` in the kept verdict | Each test as "not run", its `reason` (`start`, `fix-limit` or `sandbox-refused`) and the operator's `answer`. Also every skipped test that no choice names |
 | Skipped hooks | `record.json`: `choices` of kind `skip-hook` | The hook, its `scope`, the `answer`, and every commit in `commits` that was made without it. Everything inside the hook was skipped too, such as a secret scan |
 | Tests expected to be fixed | `record.json`: `choices` of kind `expect-fix`; `expectedToFix` in the evaluation's `<run>/results/<n>.json` | The test, the `answer`, its last state, and each edit to its file. If it was skipped later, name both choices |

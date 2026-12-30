@@ -723,7 +723,8 @@ def _line_only_in_main(run: Run, commit: str) -> tuple[str, ...]:
     if not set(_KATA_LINES) & set(there) or set(_KATA_LINES) & set(here):
         return ()
     return ("The line for .kata is only in the .gitignore of the main checkout, not in this branch. Make one more freeze commit with "
-            "--from-main .gitignore (on Claude Code: commit that file, then record-commit).",)
+            "--from-main .gitignore (on Claude Code: commit that file, then record-commit). If that file has other changes of yours, add only this line in the "
+            "integration worktree and use --file .gitignore.",)
 
 
 def _judge_contract(run: Run, parent: str, tree: str, changed: list[str], trailers: Mapping, message: str) -> _Follows:

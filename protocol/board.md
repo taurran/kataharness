@@ -72,7 +72,7 @@ before any multi-machine run** (a skew-tolerant or orchestrator-issued monotonic
 A task that was repaired or dispatched again has one entry in `intervals` for each attempt that wrote `DONE`. Its `start` is
 that of the first, its `end` the latest, and `sec` is the time of all attempts together, without the pauses between them.
 `maxInFlight`, `overlaps` and `genuinelyParallel` come from the intervals alone. `workerCount` counts tasks. `unfinished` names every
-`CLAIM` without a `DONE`, for example of a worker that died: nobody knows when it ended, so the overlap may be larger than shown, never smaller.
+`CLAIM` without a `DONE`, for example of a worker that died: nobody knows when it ended, so the overlap may be larger than shown, never smaller, as long as every worker wrote its own `CLAIM`.
 
 **Canonical snippet (single source of truth — K3; orchestrator runs this in-context at the gate):**
 
@@ -144,7 +144,8 @@ out = {"maxInFlight": max_in_flight, "genuinelyParallel": max_in_flight >= 2,
 print(json.dumps(out, indent=2))
 ```
 
-Run form (Windows; `python` not on PATH): `uv run --directory tools python - <abs-path-to-.kata> <<'PY' … PY`.
+Run form: save the snippet as a file outside `<set>`, for example `<main>/.kata/concurrency.py`, then `"<python>" -B <that file> "<main>/.kata"`. `<set>` and `<python>` are `path` and
+`python` of your host's entry in `~/.kata-install/current.json`. Never use `uv run` in the installed copy: it would change files there, and `krun` would then refuse.
 
 **Evidence, not a gate trigger (K6).** `concurrency.json` is parallelism evidence. A single-worker run
 legitimately has `maxInFlight:1`/`genuinelyParallel:false` — that is **not** a failure. `kata-evaluate`

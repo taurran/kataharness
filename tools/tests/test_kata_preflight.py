@@ -1762,3 +1762,13 @@ class TestAllowlistWindowsPathNormalization:
         ctx = {"harness_home": r"C:\Dev\Projects\KataHarness"}
         warnings = pf.check_allowlist_coverage(["git"], ctx)
         assert [w for w in warnings if w["class"] == "harness-tools"]
+
+
+@pytest.mark.parametrize(("name", "made"), [("./tool.bat", "tool.bat"), ("bin/tool", "bin/tool.exe"), ("bin\\tool.bat", "bin\\tool.bat")])
+def test_am_110_a_program_below_the_project_is_found_as_windows_needs_it(tmp_path, name, made):
+    place = tmp_path / made if os.name == "nt" else tmp_path / made.replace("\\", "/")
+    place.parent.mkdir(exist_ok=True)
+    place.write_text("", encoding="utf-8")
+    given = name if os.name == "nt" else name.replace("\\", "/")
+    assert Path(pf._program_in(tmp_path, given, os_name="nt")).resolve() == place.resolve()
+    assert pf._program_in(tmp_path, "tool", os_name="nt") == "tool"  # a plain name is looked up on PATH

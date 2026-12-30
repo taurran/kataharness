@@ -95,7 +95,7 @@ Mark each conformance-escape in your findings output with these three fields (in
 
 Per `protocol/validation-misses.md` (the full entry schema and when-to-log rule).
 
-**You do NOT write the manifest.** You are fresh-context, read-only — no Write/Edit (structural, per
+**You do NOT write the manifest.** You are fresh-context, read-only — no Write/Edit (per
 `STANDARDS §1`). The orchestrator reads your flagged findings and appends each conformance-escape to
 `.planning/validation-misses.jsonl` via `validation_misses.append_miss` (non-fatally). Your job is to
 flag; the orchestrator's job is to record.

@@ -58,7 +58,7 @@ folder, `<common>/kata/runs/<run-id>/` (`protocol/state.md`, *The run record*). 
 | The frozen plan | `git show <plan.commit>:<plan.path>`, with both values from `plan` in `<run>/record.json`. Not `<run>/inputs/PLAN.md`: that copy lacks a contract change made during the run |
 | The gate evidence | `<run>/evidence/<N>/`, a protected copy taken together with your fingerprint. The file names are those in the table of artifacts below |
 | Every check, with its output | `<run>/results/<n>.json` and `<run>/results/<n>.log` |
-| What the operator decided | `choices` in `<run>/record.json` |
+| What the operator decided | `choices`, and `questions` with their `answer`, in `<run>/record.json`. A superseding decision is also in `.planning/DECISIONS.md` of the graded commit; it counts for item 3 only with such an answer |
 
 **Tests.** This decides how the tests of the rubric are run, also where an item says "run it yourself":
 - **On Codex:** Run no test yourself, and no build. The conductor runs `krun check --level evaluation --fingerprint <N>`, which tests the recorded commit in a new
@@ -131,7 +131,8 @@ for example "AC-4: CLI seen, app `UNVERIFIED`". One unverified surface makes the
      stated scope is a note, not a violation.
    - A decision without a stated scope holds as written. Do not narrow it yourself. If only input that nobody will meet violates it, it is
      still NEEDS_WORK; add that the operator can give the decision a scope instead (`human-required`).
-   - A deviation is authorized only by a recorded decision of the operator. That the builder disclosed it is not enough, also in an unattended run.
+   - A deviation is authorized only by a recorded decision of the operator (*What the operator decided* in the table above). That the builder disclosed it is not enough, also in an unattended run.
+   - A contract surface that a registered contract commit changed (`Kata-Supersede`) is judged at its new hash. It is a deviation only if it contradicts a LOCKED decision of the DESIGN.
 4. **Ownership respected.** Each task touched only its owned files; concurrent merges were conflict-free.
    Ownership is judged **commit-scoped** (the task's own changes vs. its fork point — `withinFootprint`
    fed by `footprint.changed_in_task`, a three-dot merge-base diff), **not** a branch-range
@@ -242,7 +243,7 @@ to the emitter):
 |---|---|---|
 | Gate result | `.kata/RESULT.json` | The pinned `run_result.build_result` schema (see table above) |
 | Footprint manifest | `.kata/footprint.json` | `footprint`, `changed`, `inFootprint`, `outOfFootprint`, `withinFootprint`, `diffstat`, `codeBearing` (bool — present when produced by MAJOR-3+; absent in older artifacts) |
-| Mutation proof | `.kata/mutation.json` | `records` (list of `{testWentRed, nonVacuous, …}`; each also names `file`, `line`, `lineNumber`, `testCmd`, `commit` and `uncommitted`. `mutantParses: false` means a syntax error without the line, so it is no proof; `null` means that Kata has no parser for the language: look at the test's output yourself) + `allNonVacuous` (bool) — **REQUIRED for any run that introduces or changes executable logic** (`allNonVacuous: true` must be present; absent or `false` ⇒ rubric item 1 is NEEDS_WORK); exempt for pure data/config/docs tasks |
+| Mutation proof | `.kata/mutation.json` | `records` (list of `{testWentRed, nonVacuous, …}`; each also names `file`, `line`, `lineNumber`, `testCmd`, `commit` and `uncommitted`. `mutantParses: false` means a syntax error without the line, so it is no proof; `null` means that Kata could not tell, because it has no parser for the language or cannot read the unchanged file. The test's output is not kept. Look at `file` and `line`: if the file would not compile without that line, the record is no proof, and if you cannot tell, it is none either: NEEDS_WORK, name another line) + `allNonVacuous` (bool) — **REQUIRED for any run that introduces or changes executable logic** (`allNonVacuous: true` must be present; absent or `false` ⇒ rubric item 1 is NEEDS_WORK); exempt for pure data/config/docs tasks |
 | Concurrency evidence | `.kata/concurrency.json` | None on Codex: the attempts in the run record take its place. `maxInFlight` (int), `genuinelyParallel` (bool), `workerCount` (int), `workers` (map of task-id → `{agent, start, end, sec}`), `overlaps` (list of `[iso-start, iso-end]` windows where ≥2 workers were in-flight), `source` (string); emitted by the canonical snippet in `protocol/board.md` (Concurrency evidence) |
 | IaC findings | `.kata/iac.json` | `tasks` (list of per-task entries, schema `protocol/iac-safety.md §7`): each entry carries `taskId`, `kind`, `scanner` (counts + `wired` bool), `smells`, `destructive`, and `verdict:"pass"\|"fail"\|"escalate"`. **Present only when IaC-classed tasks ran; absent on non-IaC runs (N/A — not a failure, BC, MINOR-7).** |
 
@@ -309,7 +310,7 @@ the same with `--evaluator NEEDS_WORK`. Kata keeps a copy for each round; `repor
 ### What `krun verdict` answers
 Only a clean pass gives exit 0. Exit 1 means one of the other three results. Exit 2 with `no-evaluation-check` means that the full evaluation check of this commit is
 missing: run it, then ask again. The fingerprint stays open until then. Kata keeps the result for the report: the field `verdict` in
-`<run>/fingerprints/<N>.json` holds `verdict`, `reasons`, `tested`, `unverified`, `notRun` and `skippedTests`.
+`<run>/fingerprints/<N>.json` holds `verdict`, `reasons`, `tested`, `unverified`, `notRun`, `skippedTests` and `report`.
 
 | Field | Meaning |
 |---|---|
@@ -320,6 +321,7 @@ missing: run it, then ask again. The fingerprint stays open until then. Kata kee
 | `notRun`, `skippedTests` | Tests that the operator skipped, and every test that was reported as skipped. In a run that Claude Code conducts `skippedTests` is empty, because its results name no tests: use `skipped` in `.kata/reports/evaluation/RESULT.json` |
 | `changed`, `diff` | What changed since the fingerprint, by part, and where in `<run>/` the difference is. `main` and `kept` are only reported |
 | `then` | What follows a changed file: `again` (restore, then a new evaluator), `operator` (an input changed: ask), `stop` (the second time in a row: ask). `accept`: nothing changed that counts |
+| `report` | Where Kata's copy of your answer lies, below `<run>/`; null when none was given |
 | `shown`, `question` | The hash of the changed inputs, for `krun choice --kind accept-inputs --shown <hash> --answer "<the operator's own words>"`, and the number of the question that Kata recorded |
 
 *(In injected-knowledge mode, output is the per-finding GROUND/REJECT/ESCALATE verdict + cited evidence instead.)*

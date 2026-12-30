@@ -91,8 +91,7 @@ each a checklist; report PASS / WARN / BLOCK per item and an overall verdict.
   when the sprint-progression rebuild (above) finds `.kata/` absent or stale but `refs/kata/trail` is present, treat this as a
   *lost-run* condition and extend the rebuild to include the durable board:
   1. Read `board.md` from `refs/kata/trail` (`git cat-file -p refs/kata/trail:board.md`) and fold it to the
-     frontier using the canonical concurrency reduce (`protocol/board.md` canonical snippet, `fold_board` in
-     `tools/kata_restore.py`).  The folded board CORROBORATES in-flight ownership but **never gates** the
+     frontier with `fold_board` in `tools/kata_restore.py`.  The folded board CORROBORATES in-flight ownership but **never gates** the
      re-dispatch set.
   2. Re-dispatch set = all task-ids in the frozen PLAN **minus** those with an integration commit on the
      integration branch (mapped via the `Kata-Task: <id>` trailer in each commit — `collect_integrated_tasks`

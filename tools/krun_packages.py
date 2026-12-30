@@ -54,7 +54,7 @@ if TYPE_CHECKING:
 LOOK_WAIT = 120.0
 
 #: Characters of module names in one call. Windows allows 32,767 for a whole command line.
-NAMES_PER_CALL = 16_000
+NAMES_PER_CALL = 12_000
 
 _MARK = "kata-origins:"
 

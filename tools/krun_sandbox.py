@@ -19,6 +19,7 @@ import os
 import re
 import socket
 import stat
+import subprocess
 import sys
 import tempfile
 import time
@@ -35,6 +36,7 @@ if __name__ == "__main__":  # the proof starts this file with -I, which leaves i
     tempfile.tempdir = os.sep  # krun_env asks for the temporary folder, and a read-only sandbox has none
 
 from krun_env import (
+    CHECK_SETS,
     DEFAULT_DEPS,
     Completed,
     Deps,
@@ -289,6 +291,10 @@ def _name(place: str) -> str | None:
 # --------------------------------------------------------------------------- #
 
 
+#: Windows allows 32,767 characters for a whole command line.
+LONGEST_COMMAND = 32_000
+
+
 def sandbox_command(
     program: str, root: Path, setting: Setting, argv: Iterable[str], token: Callable[[int], str], values: Mapping[str, str] = MappingProxyType({})
 ) -> list[str]:
@@ -318,13 +324,16 @@ def _variable(name: str, value: str) -> str:
 
 
 def _own_values(env: Mapping[str, str], deps: Deps) -> dict[str, str]:
-    """What Kata itself added or changed in the environment of a check.
+    """What Kata itself set in the environment of a check, also where the operator happens to have the same value.
 
     Codex passes on the rest as the operator set it (``shell_environment_policy``). ``PATH`` has its own way (AM-89).
+    ``codex`` refuses a whole call with an argument that is not UTF-8, so such a value is left to that policy.
     """
     before = operator_environ(deps.environ)
+    always = CHECK_SETS if "KATA_COPY_ROOT" in env else ()
     return {name: value for name, value in sorted(env.items())
-            if before.get(name) != value and name.upper() != "PATH" and re.fullmatch(r"[A-Za-z0-9_-]+", name)}
+            if (name in always or before.get(name) != value) and name.upper() != "PATH" and re.fullmatch(r"[A-Za-z0-9_-]+", name)
+            and not re.search("[\ud800-\udfff]", value)}
 
 
 def _placed(root: Path, setting: Setting) -> list[tuple[str, str]]:
@@ -355,7 +364,11 @@ def confined(
         raise ValueError("no command to run")
     program, folder, setting = _ready(run, root, deps, notes)
     command, env = _own_path(run, command, env, deps)
-    full = sandbox_command(program, folder, setting, command, deps.token, _own_values(env, deps))
+    own = _own_values(env, deps)
+    full = sandbox_command(program, folder, setting, command, deps.token, own)
+    if deps.os_name == "nt" and len(subprocess.list2cmdline(full)) > LONGEST_COMMAND:
+        longest = max(own, key=lambda name: len(own[name]), default="the command itself")
+        raise Refusal("command-too-long", f"this call is too long for Windows, which allows {LONGEST_COMMAND} characters. The longest part Kata adds is {longest}", (longest,))
     return deps.run(full, cwd=folder, env=env, timeout=timeout)
 
 

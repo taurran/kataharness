@@ -191,8 +191,8 @@ quantum, clamped by the 0.80 hard cap of the worker window.
 - Any "reuses / composes / already exists" claim in `read_first` or `action` obeys `protocol/reuse-claims.md` —
   the surface is cited with a concrete `file:line`, or the capability is labeled NEW.
 - If the DESIGN names external dependencies, the Dependency Manifest (`kata.dependencies.json`) is present at freeze per
-  `protocol/dependencies.md` (D29); the PRE-FLIGHT phase provisions the approved set before `kata-orchestrate` dispatches. Without
-  any there is no manifest, and PRE-FLIGHT is not required.
+  `protocol/dependencies.md` (D29); the PRE-FLIGHT phase provisions the approved set before `kata-orchestrate` dispatches. If the
+  DESIGN says that there are none, there is no manifest and PRE-FLIGHT is not required. If it says neither, the freeze fails.
 - Any per-task `estimate:` present is numeric (minutes); a present-but-non-numeric `estimate:` **fails the
   freeze** (A1-Q3 freeze-time validation — bootstrap does not validate plans, so the freeze is the gate).
 - Any per-task `class:` present is one of `code | research | debug`; an unknown value **fails the freeze**

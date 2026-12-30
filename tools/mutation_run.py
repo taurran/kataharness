@@ -498,10 +498,17 @@ def _place(path: Path, root: Path) -> dict:
         top = Path(delta_select._git(str(root), ["rev-parse", "--show-toplevel"]).strip()).resolve()
         commit = delta_select._resolve(str(top), "HEAD")
         changed = delta_select._changed_files(str(top), commit, commit, worktree=True)
-        return {"file": path.relative_to(top).as_posix(), "commit": commit,
-                "uncommitted": any(name.split("/", 1)[0] != ".kata" for name in changed)}
+        file = path.relative_to(top).as_posix()
+        known = delta_select._git(str(top), ["ls-files", "-z", "--", f":(literal){file}"])
+        return {"file": file, "commit": commit, "uncommitted": not known or any(not _is_kata(top, name) for name in changed)}
     except (delta_select.SelectionError, ValueError):
         return {"file": path.relative_to(root).as_posix(), "commit": None, "uncommitted": None}
+
+
+def _is_kata(top: Path, name: str) -> bool:
+    """A file of Kata in a checkout: its folder, its graph of the code, and its links to installed packages."""
+    return name.split("/", 1)[0] == ".kata" or name == "kata.graph.json" or (
+        name.rsplit("/", 1)[-1] == "node_modules" and ((top / name).is_symlink() or (top / name).is_junction()))
 
 
 def mutation_spec_id(spec: dict, repo_root: Path) -> str:
@@ -554,7 +561,7 @@ def _delta_plan(
         for cid, s in zip(ids, specs)
     ]
     usable = [k for k, v in previous.items() if isinstance(v, dict) and isinstance(v.get("nonVacuous"), bool)
-              and isinstance(v.get("testWentRed"), bool)]
+              and isinstance(v.get("testWentRed"), bool) and "mutantParses" in v]  # without it nobody looked for a syntax error (AM-110)
     # Re-runs execute on the files on disk, so a carry is only comparable when head IS the
     # checked-out commit; any other head (or an unresolvable one) carries nothing.
     try:

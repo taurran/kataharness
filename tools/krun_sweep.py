@@ -565,11 +565,29 @@ def _finished(run: Run, op: str, report: Report, more: dict) -> OpResult:
         notes.append(f"These references changed, and Kata's action log does not say why: {', '.join(entry['name'] for entry in more['references'])}")
     if more.get("safetyCopy") == "kept":
         notes.append(f"The safety copy of the main checkout stays in {run.dir / 'safety'}, because files changed since the run began.")
-    if op in ("sweep", "close") and not more.get("incomplete") and krun_record.lacks_red_team(run):
+    if op in ("sweep", "close") and not more.get("incomplete") and _lacks_red_team(run):
         what = ("Say so in your final message, if the build changed code or a contract." if op == "close" else
                 "If the build changes code or a contract, start it before you close: krun fingerprint --role red-team. Otherwise say in the closeout why there was none.")
         notes.append(f"No red team has looked at the final result. {what}")
     return OpResult({**data, "commit": None, "files": []}, exit=5 if report.unexplained else 0, notes=tuple(notes))
+
+
+def _lacks_red_team(run: Run) -> bool:
+    """True when the last evaluation that counts gave ``PASS`` or ``UNVERIFIED`` and no red team saw that work as it is now.
+
+    Whether the run needs one is for the conductor.
+    """
+    known = krun_record._fingerprints(run)
+    counted = [place for place, one in enumerate(known) if one["role"] == "evaluator" and (one.get("verdict") or {}).get("verdict") not in (None, "void")]
+    if not counted or known[counted[-1]]["verdict"]["verdict"] == "NEEDS_WORK":
+        return False
+    return not any(one["role"] == "red-team" and one["state"] == "matched" and not _work_since(run, one["commit"]) for one in known[counted[-1] + 1:])
+
+
+def _work_since(run: Run, commit: str) -> bool:
+    """Whether the integration branch got more than documents since ``commit``. Without its commits nobody can say, so yes."""
+    done = git(run.repo, "log", "--first-parent", "--format=%(trailers:key=Kata-Kind,valueonly,separator=%x2C)", f"{commit}..{run.record['integration']['commit']}", check=False)
+    return done.exit != 0 or any(line not in ("freeze", "closeout") for line in done.out.split("\n")[:-1])
 
 
 def _append(run: Run, entry: dict) -> None:

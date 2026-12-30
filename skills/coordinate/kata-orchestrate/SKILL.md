@@ -451,7 +451,7 @@ Do these in this order. Preconditions 0 to 2 and 4 come first; the steps below s
    Repeat it after each answer, with the same `--plan` and the same `--scan`, until it exits 0. On Codex this is precondition 3; on Claude Code run the
    project's gate yourself in the integration worktree. If it is refused with `leftover-files`, Git must ignore each named file; ask the operator to
    declare them, then repeat. If an answer needs another plan, for example a task that fixes a test, freeze the plan again and repeat.
-4. In the integration worktree do preconditions 5 and 6, then make the freeze commit. It holds the frozen plan, its design documents, the contracts and the package seeds.
+4. In the integration worktree do preconditions 5 and 6, then make the freeze commit. It holds the frozen plan, its design documents, the contracts, the package seeds and, if there is a manifest, `kata.dependencies.json` with `kata.freeze-approval.json`.
    - Codex, or Claude Code with Codex workers: `krun commit --kind freeze --from-main <plan> --file <file> --message "<message>"`. `--from-main` takes a document that
      is still in `<main>`, `--file` one that is in the integration worktree. Repeat either for each file. If `krun` added the line to `.gitignore`, that file belongs in this commit.
    - Claude Code: an ordinary commit with the same files, then `krun record-commit --kind freeze --commit <full id>`.
@@ -1592,7 +1592,7 @@ After the frontier drains (all tasks integrated), in this order. The calls are t
 5. `krun fingerprint --role red-team`, the red team, `krun fingerprint --compare <N>` (step 7).
 6. `krun save`, the closeout commit, `krun sweep`, `krun close` (step 8).
 
-From the fingerprint of the evaluator or the red team until its comparison, commit and merge nothing and write no evidence file. If a repair follows step 4, or any commit other than the closeout commit of step 6, begin again at 2.
+From the fingerprint of the evaluator or the red team until its comparison, commit and merge nothing and write no evidence file. The one exception is what belongs in `.kata/reports/evaluation/`: the evaluator's result and `evaluator.md`. If a repair follows step 4, or any commit other than the closeout commit of step 6, begin again at 2.
 
 ### The steps of the gate
 
@@ -1692,7 +1692,8 @@ From the fingerprint of the evaluator or the red team until its comparison, comm
      `krun record-check --level evaluation --fingerprint <N> --result <absolute path>/.kata/reports/evaluation/RESULT.json`.
 
    Write the evaluator's whole answer, unchanged, to `.kata/reports/evaluation/evaluator.md` in the integration worktree; the red team and a repair read the copy that
-   `report` in the next answer names, below `<run>`. Then close it: `krun verdict --fingerprint <N> --evaluator PASS --report <absolute path of that file>`, or `--evaluator NEEDS_WORK` if the evaluator said so. Add `--unverified "<criterion>"` for each criterion that nobody saw, also for one that
+   `report` in the next answer names, below `<run>`. Then close it: `krun verdict --fingerprint <N> --evaluator PASS --report <absolute path of that file>`, or `--evaluator NEEDS_WORK` if the evaluator said so,
+   and delete `evaluator.md` there: Kata has its copy, and the next evaluator must not find it. Add `--unverified "<criterion>"` for each criterion that nobody saw, also for one that
    only a skipped test covers: `krun` lists the skipped tests, but cannot know which criterion they belong to. `krun` answers with one of four results. Only `PASS` exits 0.
 
    | Result | What follows |
@@ -1804,7 +1805,7 @@ From the fingerprint of the evaluator or the red team until its comparison, comm
    derived artifacts that don't reproduce from source, and overclaim/slop (RUBRIC surface 6). This is the **second
    lens** the project learned it needs ([[LESSONS-LEARNED]] L10c, recurred as L12) — `kata-evaluate` grades against
    the plan; this actively attacks. It answers **SHIP** or **HOLD**. **HOLD, or a confirmed finding that has to be fixed → targeted fixes against the same plan, then
-   re-confirm.** It is *additive* to the [[kata-evaluate]] gate (item 9 *reproduces* artifacts; this *attacks* the
+   re-confirm.** A confirmed finding that is not fixed goes into `DEFERRED.md` and the report, with its severity and the reason. It is *additive* to the [[kata-evaluate]] gate (item 9 *reproduces* artifacts; this *attacks* the
    whole build), never a replacement.
    - **Under a fingerprint:** `krun fingerprint --role red-team` before, `krun fingerprint --compare <N>` after. If files changed (exit 1), its findings do not count; `data.then` says what
      follows, as in the table of step 5. A fix is a repair (step 6), and the gate begins again. Do the two bullets on validation misses and recurrence only after the comparison, and write

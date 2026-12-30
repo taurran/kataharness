@@ -8,7 +8,7 @@ description: >-
   returns a severity-ranked Report{passed, findings[]}. Report-only by default; fixes are
   per-finding human-gated and applied by a single writer, then re-validated once.
 license: Apache-2.0
-version: 0.1.0
+version: 0.1.1
 category: evaluate
 status: beta
 agnostic: true
@@ -81,8 +81,10 @@ Before any validation leg runs, emit the branded validation-loop init banner via
 terminal renders color:
 
 ```
-uv run python -m tools.kata_banner --validation [--color]
+"<python>" -B "<set>/tools/kata_banner.py" --validation [--color]
 ```
+
+`<set>` (Kata's installed copy) and `<python>` are `path` and `python` of your host's entry in `~/.kata-install/current.json`.
 
 This calls `tools/kata_banner.render_validation_banner(color=...)` — the deterministic "Running
 KataHarness validation loop…" marker, byte-identical every run. Drop `--color` (or honor `NO_COLOR`)

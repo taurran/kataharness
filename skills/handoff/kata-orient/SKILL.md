@@ -151,8 +151,7 @@ If no trail → no durable state to restore from; surface as WARN and offer a co
 
 ### Read the durable board
 `git cat-file -p refs/kata/trail:board.md` reads the last durably committed board snapshot.
-Fold it to a frontier view with the canonical concurrency reduce (`fold_board` in `tools/kata_restore.py`,
-which implements the `protocol/board.md` canonical snippet).  The folded frontier shows which tasks had
+Fold it to a frontier view with `fold_board` in `tools/kata_restore.py`. A task that was claimed again after its last `DONE` counts as in flight.  The folded frontier shows which tasks had
 in-flight CLAIMs and which had completed CLAIM+DONE at the point of loss.
 
 ### Compute the re-dispatch set (PLAN-minus-integration)

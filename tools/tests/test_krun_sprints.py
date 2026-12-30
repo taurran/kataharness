@@ -369,7 +369,7 @@ def test_l24_the_verdict_is_kept_in_the_run_record(tmp_path):
     said = kit.judge("PASS", "AC-3")
     with open_run(kit.repo, RUN_ID, SESSION, write=False, op="test", deps=kit.deps) as run:
         kept = krun_record.last_verdict(run)
-    assert kept == {name: said[name] for name in ("verdict", "reasons", "tested", "unverified", "notRun", "skippedTests")}
+    assert kept == {name: said[name] for name in ("verdict", "reasons", "tested", "unverified", "notRun", "skippedTests", "report")}
 
 
 def test_l6_claude_code_commits_the_next_plan_with_git(tmp_path, monkeypatch):

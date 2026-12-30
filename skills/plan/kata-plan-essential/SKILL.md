@@ -68,8 +68,8 @@ coverage level.
 
 **Two-part output contract when dispatched as `plan-author`:** (1) write the `PLAN.md` file to the brief's
 one `owned_files` path; (2) emit, as your FINAL message, the completion JSON
-`{ "planPath": <path>, "verdict": "ready"|"needs-rework", "deviations": [<str>, ...] }` — the shape
-`tools/kata_dispatch.py`'s `normalize()` validates (DESIGN §4.3). `verdict` is your own self-assessment; it
+`{ "planPath": <path>, "verdict": "ready"|"needs-rework", "deviations": [<str>, ...] }` — the conductor
+checks this shape itself (DESIGN §4.3). `verdict` is your own self-assessment; it
 is never a substitute for the conductor actually reading the file (`protocol/authored-artifact-gate.md` row
 2). `deviations` names any place you extrapolated beyond, or found ambiguous in, the cited DESIGN — every
 entry is independently checked against the DESIGN by the conductor, never accepted at face value (row 5).

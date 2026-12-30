@@ -758,15 +758,6 @@ def last_verdict(run: Run) -> dict | None:
     return last[0].get("verdict") if last else None
 
 
-def lacks_red_team(run: Run) -> bool:
-    """True when the newest result is ``PASS`` or ``UNVERIFIED`` and no red team has looked at it since. Whether it needs one is for the conductor."""
-    known = _fingerprints(run)
-    last = max((place for place, fingerprint in enumerate(known) if fingerprint["role"] == "evaluator"), default=None)
-    if last is None or (known[last].get("verdict") or {}).get("verdict") not in ("PASS", "UNVERIFIED"):
-        return False
-    return not any(fingerprint["role"] == "red-team" and fingerprint["state"] == "matched" for fingerprint in known[last + 1:])
-
-
 # --------------------------------------------------------------------------- #
 # Questions (L2)
 # --------------------------------------------------------------------------- #

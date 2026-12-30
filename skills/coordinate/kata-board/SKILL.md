@@ -42,9 +42,9 @@ The append must be **atomic** so concurrent writers don't interleave; the mechan
 invariant (one whole line, append-only) is the contract.
 ```
 # POSIX (illustrative — a single short write to an O_APPEND fd is atomic):
-printf '%s | %s | %s | %s | %s\n' "$(date -u +%FT%TZ)" "$AGENT" "$TYPE" "$TASK" "$MSG" >> .kata/board.md
+printf '%s | %s | %s | %s | %s\n' "$(date -u +%FT%TZ)" "$AGENT" "$TYPE" "$TASK" "$MSG" >> "<main>/.kata/board.md"
 # Windows PowerShell:
-Add-Content .kata/board.md "$([DateTime]::UtcNow.ToString('o')) | $AGENT | $TYPE | $TASK | $MSG"
+Add-Content "<main>/.kata/board.md" "$([DateTime]::UtcNow.ToString('o')) | $AGENT | $TYPE | $TASK | $MSG"
 ```
 If a host cannot guarantee atomic multi-writer append, use the v0.1 default: **orchestrator-as-sole-writer**
 — workers return their line in their result and [[kata-orchestrate]] appends it.

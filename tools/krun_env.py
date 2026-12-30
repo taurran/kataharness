@@ -774,6 +774,10 @@ def operator_environ(environ: Mapping[str, str] = os.environ) -> dict[str, str]:
     return _without_git(environ)
 
 
+#: What ``check_env`` sets itself. Its result holds ``KATA_COPY_ROOT``; the environment of a hook does not.
+CHECK_SETS = ("UV_CACHE_DIR", "UV_NO_SYNC", "UV_OFFLINE", "PYTHONDONTWRITEBYTECODE", "KATA_COPY_ROOT", "KATA_PACKAGE_SOURCE", "UV_PROJECT_ENVIRONMENT",
+              "KATA_CHECK_PYTHON", "PYTHONPATH")
+
 _CHECK_REMOVES = ("PYTEST_ADDOPTS", "VIRTUAL_ENV", "PYTHONHOME", "PYTHONPATH", "PYTHONSTARTUP")
 
 

@@ -10,6 +10,7 @@ import os
 import re
 import subprocess
 import sys
+import warnings
 
 
 def mutation_verdict(baseline_passed: bool, mutated_passed: bool, mutant_parses: bool | None = None) -> dict:
@@ -68,6 +69,10 @@ def _cut(source: str, target_line: str) -> tuple[str, str, str]:
 #: Endings that the TypeScript grammars read, with the ending to give to ``ts_parse``. TSX covers JavaScript.
 _TYPESCRIPT = {".ts": ".ts", ".mts": ".mts", ".cts": ".cts", ".tsx": ".tsx",
                ".js": ".tsx", ".jsx": ".tsx", ".mjs": ".tsx", ".cjs": ".tsx"}
+
+
+# What Python has to say about the style of a project's file is no news about the proof.
+warnings.filterwarnings("ignore", category=SyntaxWarning, module="<mutant>")
 
 
 def parses(source: str, suffix: str) -> bool | None:

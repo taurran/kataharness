@@ -1401,6 +1401,36 @@ def test_am_107_what_kata_sets_is_named_and_nothing_else(project, runner):
         {"shell_environment_policy": {"set": {"OTHER": 'a "b" \\ ü'}}}, {"shell_environment_policy": {"set": {"PYTHONPATH": "src"}}}]
 
 
+def test_am_107_what_kata_sets_is_named_also_when_the_operator_has_the_same_value(project, runner):
+    run, worktree, _ = project
+    run.deps = replace(run.deps, environ={**run.deps.environ, "PYTHONDONTWRITEBYTECODE": "1", "UV_OFFLINE": "1"})
+    env = krun_env.check_env(run.record, worktree, {"kind": "pytest", "cwd": "."}, environ=run.deps.environ)
+    krun_sandbox.confined(run, worktree, ["true"], env, 9, deps=run.deps)
+    given = " ".join(runner.commands[-1])
+    for name in ("PYTHONDONTWRITEBYTECODE", "UV_OFFLINE", "UV_NO_SYNC", "PYTHONPATH", "KATA_COPY_ROOT"):
+        assert f"shell_environment_policy.set.{name}=" in given
+    # A hook runs with the operator's own variables, and there Kata sets none of them.
+    krun_sandbox.confined(run, worktree, ["true"], {**run.deps.environ}, 9, deps=run.deps)
+    assert "shell_environment_policy.set.UV_OFFLINE" not in " ".join(runner.commands[-1])
+
+
+def test_am_107_a_value_that_codex_cannot_read_is_left_out(project, runner):
+    run, worktree, _ = project
+    krun_sandbox.confined(run, worktree, ["true"], {**run.deps.environ, "BAD": "a\udcff", "GOOD": "ü"}, 9, deps=run.deps)
+    given = " ".join(runner.commands[-1])
+    assert "set.GOOD" in given and "set.BAD" not in given
+
+
+def test_am_107_a_command_line_too_long_for_windows_is_refused(project, monkeypatch):
+    run, worktree, _ = project
+    monkeypatch.setattr(krun_sandbox, "_ready", lambda run, root, deps, notes: ("codex", worktree, USUAL))
+    run.deps = replace(run.deps, os_name="nt")
+    env = {**run.deps.environ, "PYTHONPATH": "x" * 33_000}
+    with pytest.raises(krun_env.Refusal) as refused:
+        krun_sandbox.confined(run, worktree, ["true"], env, 9, deps=run.deps)
+    assert refused.value.code == "command-too-long" and "PYTHONPATH" in refused.value.message
+
+
 @pytest.mark.codex_local
 @posix_only
 @pytest.mark.parametrize("policy", ['inherit = "core"', 'inherit = "none"', 'exclude = ["PYTHON*", "UV_*"]', 'set = { PYTHONPATH = "other", MINE = "kept" }'])

@@ -24,7 +24,7 @@ reading call — see the honesty note below).
 
 | # | Row | What is checked | Evidence that satisfies it | FAIL looks like | Kind |
 |---|---|---|---|---|---|
-| 1 | **SCOPE** | The author touched only the one file that its brief names: a draft of `DESIGN.md` or `PLAN.md`. Nothing else changed. | `git status` (or a file listing) from before and after the author's work shows no change besides that one file. | A second file, a code file, or any other change. | **Mechanical.** |
+| 1 | **SCOPE** | The author touched only the one file that its brief names: a draft of `DESIGN.md` or `PLAN.md`. Nothing else changed. | `git status --porcelain -uall`, and a checksum of every file it names and of every input in the brief, taken before and after the author's work, show no difference besides that one file. | A second file, a code file, or any other change. | **Mechanical.** |
 | 2 | **CLAIM vs ARTIFACT** | The conductor reads the returned **file itself** — never the dispatch payload's self-reported `verdict` as a substitute for reading it. | A record that the conductor opened the file at the returned path (`designPath`/`planPath`) before writing anything into the main tree. | The conductor writes the artifact into the main tree on the strength of the payload's `verdict` field alone, without having read the file. | **Mechanical to confirm the file was opened; judgment to assess what it says** (split row). |
 | 3 | **CITATIONS RESOLVE** *(the design-document analogue of GATE RE-RUN)* | Every `file:line` citation in the artifact is independently re-opened by the conductor, not trusted because the author claims it checked. | The conductor re-greps/re-reads each cited `file:line` and confirms the cited text exists. | A citation points at a line that does not say what the artifact claims, or does not exist. | **Mechanical for existence** (grep resolves or it does not); **judgment for whether the cited text actually supports the claim.** |
 | 4 | **NO UNCITED REUSE CLAIM** *(the design-document analogue of EVIDENCE VERIFIED, per `protocol/reuse-claims.md`)* | Every "reuses / composes / via the existing X" sentence carries a cited `file:line` exposing the exact surface assumed. | `protocol/reuse-claims.md`'s guard applied by the conductor: grep the phrase pattern, confirm each hit has an adjacent citation. | A reuse claim with no citation, or a citation that names a file but not the specific field/event/output/path assumed. | **Mechanical to detect an uncited claim; judgment to confirm a cited one actually substantiates it.** |
@@ -44,7 +44,7 @@ needed for `PLAN.md` — this is stated explicitly so a future reader does not i
 ## Honesty note — do not overstate enforcement (PD-2)
 
 Rows 1 and 3's existence-check half, and row 4's uncited-claim-detection half, are genuinely mechanical: a
-`git status` or a `grep` either finds the violation or it does not, and that half can be a real command a future
+comparison of files or a `grep` either finds the violation or it does not, and that half can be a real command a future
 task could script. **Rows 2 (content), 3 (citation-supports-claim), 5, and 6 are judgment** — the same class
 of check `protocol/orchestration.md` already names as binding but "NOT mechanically provable." This rubric
 does not claim it makes gating a design doc as mechanical as re-running a test suite; it claims the six checks
