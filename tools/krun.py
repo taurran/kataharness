@@ -10,7 +10,7 @@ is ever imported, and until every file of the copy is compared with its record o
 - ``guard`` is the one place that proves that Git can be written, vets Git's settings, and looks at the push block and the integration
   branch. ``main`` calls it before every operation that is not in ``READ_ONLY``.
 - ``main`` runs the operation in ``krun_env.own_environment`` and writes the action log, also for a refused call.
-- ``verify-install``, ``preflight`` and ``begin`` are here. The other operations are the ``op_`` functions in ``OPERATIONS``.
+- ``verify-install``, ``preflight`` and ``begin`` are here, and ``reclaim`` is in ``krun_reclaim``, because these four need no run. The other operations are the ``op_`` functions in ``OPERATIONS``.
 
 There is no operation that publishes, fetches, moves a branch back or takes a Git command.
 
@@ -140,6 +140,7 @@ if __name__ == "__main__":
 # --------------------------------------------------------------------------- #
 
 import codex_session  # noqa: E402
+import disk_space  # noqa: E402
 import install_set  # noqa: E402
 import krun_checks  # noqa: E402
 import krun_commit  # noqa: E402
@@ -149,12 +150,14 @@ import krun_git  # noqa: E402
 import krun_hooks  # noqa: E402
 import krun_packages  # noqa: E402
 import krun_pushblock  # noqa: E402
+import krun_reclaim  # noqa: E402
 import krun_record  # noqa: E402
 import krun_resume  # noqa: E402
 import krun_sandbox  # noqa: E402
 import krun_start  # noqa: E402
 import krun_sweep  # noqa: E402
 import krun_worktree  # noqa: E402
+import project_copy  # noqa: E402
 from krun_env import DEFAULT_DEPS, Deps, OpResult, Question, Refusal  # noqa: E402
 from krun_record import Run  # noqa: E402
 
@@ -196,7 +199,7 @@ READ_ONLY = ("verify-install", "preflight", "status")
 GUARDED = (
     "begin", "start-checks", "commit", "choice", "question", "answer", "task-start", "task-stopped", "stop-check", "task-commit", "integrate",
     "integration-check", "restore-integration", "check", "fingerprint", "verdict", "install-packages", "register-copy", "record-commit",
-    "record-check", "save", "resume", "sweep", "close", "close-old",
+    "record-check", "save", "resume", "sweep", "close", "close-old", "reclaim",
 )
 #: What still works after something else moved the integration branch (L12).
 AFTER_MOVE = ("resume", "question", "answer", "save", "sweep", "close", "close-old", "record-commit")
@@ -280,7 +283,6 @@ def _parser() -> tuple[_Parser, dict[str, argparse.ArgumentParser]]:
     flag(one, "--retry", "--continue")
     one.add_argument("--repair")
     one.add_argument("--worker")
-    flag(one, "--also-remove-finished")
 
     one = operation("task-stopped")
     one.add_argument("--task", required=True)
@@ -297,7 +299,6 @@ def _parser() -> tuple[_Parser, dict[str, argparse.ArgumentParser]]:
 
     one = operation("integrate")
     one.add_argument("--task", required=True)
-    flag(one, "--also-remove-finished")
 
     operation("integration-check")
 
@@ -346,6 +347,10 @@ def _parser() -> tuple[_Parser, dict[str, argparse.ArgumentParser]]:
     operation("sweep")
     flag(operation("close"), "--incomplete")
     operation("close-old").add_argument("--operator-confirms", required=True)
+
+    one = operation("reclaim", run=False)
+    one.add_argument("--operator-confirms")
+    several(one, "--path")
     return parser, parsers
 
 
@@ -359,13 +364,24 @@ def operations() -> dict[str, list[str]]:
 # --------------------------------------------------------------------------- #
 
 
+#: With less free space than this in bytes, writing a small file can already fail.
+_FULL = 20_000_000
+
+
 def guard(run: Run | None, repo: Path, op: str, args: Mapping, deps: Deps) -> list[str]:
-    """What has to hold before an operation changes anything. Returns notes. ``run`` is None only for ``begin``.
+    """What has to hold before an operation changes anything. Returns notes. ``run`` is None only for ``begin`` and ``reclaim``.
 
     Raises ``Refusal`` with exit 4 when Git cannot be written, and with exit 2 for a setting that could run project code and for an
     integration branch that something else moved. A lost push block is only said.
     """
-    krun_git.prove_writable(repo, deps.token(4))
+    full = disk_space.usage(repo)[0] < _FULL
+    if full and run is not None:
+        krun_worktree._shrink_stopped(run)  # needs no room itself, and gives Git and the record some
+    try:
+        krun_git.prove_writable(repo, deps.token(4))
+    except Refusal:
+        if op != "reclaim" or not full:  # reclaim frees space first
+            raise
     if run is None:
         if _codex_builds(args):
             _refuse_settings(repo, ())
@@ -379,7 +395,7 @@ def guard(run: Run | None, repo: Path, op: str, args: Mapping, deps: Deps) -> li
 
 
 def _codex_builds(args: Mapping) -> bool:
-    return args["host"] == "codex" or args["codex_builds"]
+    return args.get("host") == "codex" or bool(args.get("codex_builds"))
 
 
 def _worktrees_in_use(run: Run, task: str | None) -> list[str]:
@@ -505,6 +521,10 @@ def _do(call: _Call, deps: Deps) -> OpResult:
     if call.op == "verify-install":
         with krun_env.own_environment(repo, temp_dirs=deps.temp_dirs):
             return verify_install(repo, args, deps)
+    if call.op == "reclaim":
+        with krun_env.own_environment(repo, temp_dirs=deps.temp_dirs):
+            call.notes += guard(None, repo, call.op, call.args, deps)
+            return krun_reclaim.reclaim(repo, args, deps)
     krun_resume.require_host({"host": args.host}, deps.environ)
     known = {"main": {"path": str(repo)}, "programDirs": _program_dirs(args.host, deps)}
     with krun_env.own_environment(repo, known, temp_dirs=deps.temp_dirs):
@@ -747,7 +767,8 @@ def preflight(repo: Path, known: Mapping, args: argparse.Namespace, deps: Deps) 
     """``--host``. What the operator should know before a run. Proves that Git can be written, and changes nothing.
 
     ``data``: ``schema``, ``session`` (what the host recorded), ``start`` (``ref``, ``commit``, ``lastFetched``), ``main`` (``branch``, ``commit``),
-    ``openRuns``, ``lastRun`` (the newest closed run, if its branch is not merged), ``kataIgnored``, ``codexVersion``, ``approvals``.
+    ``openRuns``, ``lastRun`` (the newest closed run, if its branch is not merged), ``kataIgnored``, ``codexVersion``, ``approvals``,
+    ``free`` (bytes on the drive) and ``oldWorktrees`` (the number of linked worktrees that no open run made).
     """
     krun_git.prove_writable(repo, deps.token(4))
     if args.host == "codex":
@@ -778,6 +799,9 @@ def preflight(repo: Path, known: Mapping, args: argparse.Namespace, deps: Deps) 
         alone = "A run on Codex never works beside another one, and two" if "codex" in (args.host, *(run["host"] for run in runs)) else "Two"
         notes.append(f"Open runs in this repository: {', '.join(run['runId'] for run in runs)}. "
                      f"Resume one, or close it. {alone} runs at once can get in each other's way.")
+    free, old = disk_space.usage(repo)[0], _old_worktrees(repo, [run["runId"] for run in runs])
+    if old:
+        notes.append(f"The drive has {disk_space.shown(free)} free. {old} other worktrees belong to no open run. krun reclaim shows their size and which can go; it changes nothing by itself.")
     last = _unmerged_last_run(repo, {run["runId"] for run in runs}, (head, start["commit"]), notes, deps)
     ignored = _is_ignored(repo, deps)
     if not ignored:
@@ -796,8 +820,14 @@ def preflight(repo: Path, known: Mapping, args: argparse.Namespace, deps: Deps) 
         "session": {"surface": info.surface, "approvalPolicy": info.approval_policy, "approvalReviewer": info.approval_reviewer, "sandboxMode": info.sandbox_mode,
                     "network": info.network},
         "start": start, "main": {"branch": branch, "commit": head}, "openRuns": runs, "lastRun": last, "kataIgnored": ignored,
-        "codexVersion": version, "approvals": APPROVALS,
+        "codexVersion": version, "approvals": APPROVALS, "free": free, "oldWorktrees": old,
     }, notes=(*notes, *LIMITS, *(CODEX_LIMITS if args.host == "codex" else ())))
+
+
+def _old_worktrees(repo: Path, open_runs: Sequence[str]) -> int:
+    """How many linked worktrees have no branch of an open run. Measuring them takes minutes, so only ``reclaim`` does that."""
+    linked = [facts for path, facts in krun_git.worktrees(repo).items() if path != str(repo) and not set(Path(path).parts) & set(open_runs)]  # a check has no branch
+    return sum(not (facts["branch"] or "").startswith(tuple(f"kata/{run_id}/" for run_id in open_runs)) for facts in linked)
 
 
 def _unprotected(mode: str) -> str:
@@ -950,6 +980,7 @@ def _fill(run: Run, args: argparse.Namespace, state: krun_fingerprint.MainState,
     """Everything after the lock. Each thing is recorded before it is made, so that a crash leaves nothing unexplained."""
     repo = run.repo
     _copy_inputs(run, notes)
+    project_copy.clear_dead(None)
     if add_line:
         _add_ignore_line(repo, run.deps)
         state = krun_fingerprint.measure_main(repo)

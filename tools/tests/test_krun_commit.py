@@ -125,7 +125,7 @@ class Kit:
             run.record["main"].update(files=state.files, uncovered=state.uncovered)
             run.save()
             for task, worker in start.items():
-                given = {"task": task, "retry": False, "continue": False, "repair": None, "worker": worker, "also_remove_finished": False}
+                given = {"task": task, "retry": False, "continue": False, "repair": None, "worker": worker}
                 krun_worktree.op_task_start(run, Namespace(**given))
                 krun_worktree.op_task_stopped(run, Namespace(task=task, host_confirmed=False))
         return top
@@ -1279,7 +1279,7 @@ def test_a3_7_a_hook_that_a_merged_task_owned_does_not_stop_the_conductor(tmp_pa
     waive(kit, "run")  # whether it runs does not matter here
     write(kit.path() / "githooks" / "pre-commit", "#!/bin/sh\nexit 0 # new\n")
     kit.task_commit("githooks/pre-commit")
-    kit.do(krun_worktree.op_integrate, Namespace(task="T1", also_remove_finished=False))
+    kit.do(krun_worktree.op_integrate, Namespace(task="T1"))
     write(kit.integration / HANDOFF, "next\n")
     assert kit.commit("closeout", HANDOFF).exit == 0
     write(kit.integration / "githooks" / "pre-commit", "#!/bin/sh\nexit 0 # newer\n")

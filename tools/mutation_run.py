@@ -22,7 +22,8 @@ Sandbox contract (grill D1–D5)
 - The PROJECT ROOT (first ancestor of the source carrying ``pyproject.toml`` or
   ``.git``; explicit ``project_root=`` overrides; no marker ⇒ raise, D136) is
   copied to a temp tree, excluding ``.git``/``.venv``/``.kata``/``__pycache__``/
-  ``.pytest_cache``/``.ruff_cache``/``node_modules``.
+  ``.pytest_cache``/``.ruff_cache``/``node_modules`` and Cargo's ``target``.  ``prove_many`` makes one copy for each worker and
+  restores it between proofs (``project_copy``).
 - ``test_cmd`` is PATH-REDIRECTED: every literal occurrence of the resolved root
   (``str()`` and ``as_posix()`` flavors) is substituted with the sandbox root —
   EXCEPT occurrences continuing into ``.venv`` (the live interpreter reference,
@@ -34,8 +35,7 @@ Sandbox contract (grill D1–D5)
 - BOTH runs (baseline on the pristine copy, mutated after the copy's source is
   rewritten) execute inside the sandbox with ``cwd`` = the sandbox root, so the
   comparison differs ONLY by the mutation (DETERMINISM-DOCTRINE law 8).
-- ``finally`` removes the sandbox (best-effort) — a leaked temp dir on a hard
-  kill is harmless; a mutated live file was not.
+- ``finally`` removes the sandbox.  What a hard kill leaves is removed by the next start.
 
 Environment of a prepared check (codex-host-parity L23, L28; unset ⇒ behaviour unchanged)
 ------------------------------------------------------------------------------------------
@@ -55,7 +55,8 @@ Kata has no parser for the language: then only the test's own output shows why i
 Command line
 ------------
 ``mutation_run.py --specs <json> --out <json>`` runs ``prove_many`` over a JSON list of specs and
-writes the list of records.  Exit 0: every test bites; 1: at least one proves nothing; 2: not run.
+writes the list of records.  Exit 0: every test bites; 1: at least one proves nothing; 2: not run;
+3: not run, because the drive has too little room for a copy.
 
 Security note
 -------------
@@ -73,18 +74,12 @@ import json
 import os
 import queue
 import re
-import shutil
 import subprocess
 import sys
-import tempfile
+import threading
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-
-#: Directories never copied into the sandbox (grill D1).
-_SANDBOX_EXCLUDES: tuple[str, ...] = (
-    ".git", ".venv", ".kata", "__pycache__", ".pytest_cache", ".ruff_cache", "node_modules",
-)
 
 # ---------------------------------------------------------------------------
 # Path-traversal guard (CWE-23) — mirrors gate_emit._safe_path
@@ -179,71 +174,26 @@ def _redirect_cmd(test_cmd: str, project_root: Path, sandbox_root: Path) -> str:
     return redirected
 
 
+def _never_copied() -> set[str]:
+    """Names of the folders that no copy gets (grill D1)."""
+    import project_copy  # noqa: PLC0415 - sibling tool
+
+    return set(project_copy.EXCLUDES)
+
+
 def _copy_parent(project_root: Path) -> str | None:
     """The folder for the copy from ``KATA_COPY_ROOT``, made if needed; None = the temp folder."""
     named = os.environ.get("KATA_COPY_ROOT")
     if not named:
         return None
     parent = _safe_source_path(named)
-    if parent.is_relative_to(project_root) and not (
-        set(parent.relative_to(project_root).parts) & set(_SANDBOX_EXCLUDES)
-    ):
+    if parent.is_relative_to(project_root) and not set(parent.relative_to(project_root).parts) & _never_copied():
         raise ValueError(
             f"mutation_run: KATA_COPY_ROOT {parent} lies in a part of the project that is copied, "
             "so the copy would contain itself. Use a folder below .kata or outside the project."
         )
     parent.mkdir(parents=True, exist_ok=True)
     return str(parent)
-
-
-def _make_sandbox(project_root: Path) -> tuple[Path, Path, dict[str, str]]:
-    """Copy *project_root* into a fresh tree (grill D1 excludes applied).
-
-    Returns ``(holder, sandbox_root, links)``: *holder* is the mkdtemp dir to remove, and *links* the
-    package links below ``holder/tree`` (``{}`` unless ``KATA_PACKAGE_SOURCE`` is set).
-
-    With packages, the copy keeps the project's place in its checkout (first ancestor with ``.git``),
-    together with the ``package.json`` of the folders above it: Node also looks for packages there.
-    """
-    package_source = os.environ.get("KATA_PACKAGE_SOURCE")
-    checkout = project_root
-    if package_source:
-        checkout = next((p for p in (project_root, *project_root.parents) if (p / ".git").exists()), project_root)
-    place = project_root.relative_to(checkout)
-
-    holder = Path(tempfile.mkdtemp(prefix="kata-mutation-", dir=_copy_parent(project_root)))
-    tree = holder / "tree"
-    links: dict[str, str] = {}
-    try:
-        shutil.copytree(
-            project_root, tree / place, ignore=shutil.ignore_patterns(*_SANDBOX_EXCLUDES)
-        )
-        if package_source:
-            import package_links  # noqa: PLC0415 — sibling tool, needed only for a prepared check
-
-            for above in place.parents:
-                if (checkout / above / "package.json").is_file():
-                    shutil.copyfile(checkout / above / "package.json", tree / above / "package.json")
-            links = package_links.link_tree(package_source, tree)
-    except BaseException:
-        shutil.rmtree(holder, ignore_errors=True)
-        raise
-    return holder, tree / place, links
-
-
-def _remove_sandbox(holder: Path, links: dict[str, str]) -> None:
-    """Remove the copy, best-effort: first its package links, one by one, then the folder.
-
-    Neither step follows a link, so installed packages keep every file.
-    """
-    if links:
-        import package_links  # noqa: PLC0415
-
-        try:
-            package_links.unlink_tree(holder / "tree", links)
-        except (OSError, package_links.LinkError):  # the test replaced a link; rmtree follows none either
-            pass
-    shutil.rmtree(holder, ignore_errors=True)
 
 
 # ---------------------------------------------------------------------------
@@ -261,10 +211,13 @@ def _sanitized_gate_env() -> dict:
     gate command is arbitrary — it may not be pytest at all, where an injected argv
     flag would break it; a target that needs an autoloaded plugin opts back in via
     ``-p <plugin>`` / config (which still loads under autoload-disable).
+    ``PYTHONDONTWRITEBYTECODE`` is set, because Python takes a mutant that has the size and the second of the
+    file before it for that file, and would run the old compiled code (bounded-disk B4).
     """
     env = os.environ.copy()
     env.pop("PYTEST_ADDOPTS", None)
     env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
     return env
 
 
@@ -304,7 +257,7 @@ def _reroot_path(value: str, project_root: Path, sandbox_root: Path) -> str:
             for spelling in (Path(os.path.realpath(entry)), Path(os.path.normpath(entry))):
                 if spelling.is_relative_to(project_root):
                     rel = spelling.relative_to(project_root)
-                    if not set(rel.parts) & set(_SANDBOX_EXCLUDES):
+                    if not set(rel.parts) & _never_copied():
                         entry = str(sandbox_root / rel)
                     break
         moved.append(entry)
@@ -318,6 +271,7 @@ def _default_runner(
     timeout: float = 600.0,
     env: dict[str, str] | None = None,
     reroot: tuple[Path, Path] | None = None,
+    timed_out: list[str] | None = None,
 ) -> bool:
     """Run *cmd* in a shell (sanitized env, *cwd*) and return True if it exits 0.
 
@@ -336,6 +290,7 @@ def _default_runner(
     the gate goes red).  *env* holds per-worker overrides (e.g. a distinct
     ``CARGO_TARGET_DIR`` per parallel worker) merged over the sanitized env.
     *reroot* ``(project root, copy)`` leads ``PYTHONPATH`` into the copy (:func:`_reroot_path`).
+    *timed_out* gets a command that was stopped: its own programs may go on, so its copy is not used again.
     """
     run_env = _sanitized_gate_env()
     if env:
@@ -348,6 +303,8 @@ def _default_runner(
             env=run_env, cwd=cwd,
         )
     except subprocess.TimeoutExpired:
+        if timed_out is not None:
+            timed_out.append(cmd)
         print(f"[kata] gate runner timeout after {timeout}s: {cmd!r}", file=sys.stderr)
         return False
     return result.returncode == 0
@@ -366,6 +323,7 @@ def prove_non_vacuous(
     project_root: str | None = None,
     env: dict[str, str] | None = None,
     say_baseline: bool = False,
+    _copies: tuple | None = None,
 ) -> dict:
     """Run the deterministic, SANDBOXED non-vacuity PROVE step for one asserted line.
 
@@ -376,16 +334,17 @@ def prove_non_vacuous(
        (``pyproject.toml``/``.git``; none ⇒ raise, D136).
     2. Read the original file bytes from the LIVE tree — its ONLY access; the
        live file is never written.
-    3. Copy the project root into a fresh temp sandbox (excludes: ``.git``,
+    3. Copy the project root into a temp sandbox (excludes: ``.git``,
        ``.venv``, ``.kata``, ``__pycache__``, ``.pytest_cache``, ``.ruff_cache``,
-       ``node_modules``) and PATH-REDIRECT ``test_cmd`` into it (live-root
+       ``node_modules`` and Cargo's ``target``), or restore the copy that
+       ``prove_many`` made for this worker, and PATH-REDIRECT ``test_cmd`` into it (live-root
        substitution with a ``.venv`` lookahead + the residual live-root guard).
     4. Run the redirected command in the pristine sandbox → ``baseline_passed``.
     5. Apply ``mutation_check.plant`` (the line removed, or ``pass`` / ``if False:`` in
        its place where a Python file would not parse without it) and write the mutated
        text to the SANDBOX copy of the source; run again → ``mutated_passed``.
-    6. In a ``finally`` block: remove the sandbox (best-effort — a leaked temp
-       dir on a hard kill is harmless).
+    6. In a ``finally`` block: remove the sandbox, or hand it back to ``prove_many``. The
+       next start removes what a hard kill left (``project_copy.clear_dead``).
     7. Return ``mutation_check.mutation_verdict(...)`` with the facts of the proof.
 
     Args:
@@ -450,7 +409,8 @@ def prove_non_vacuous(
         ) from None
 
     # 2. Read original bytes — the live tree's ONLY access (never written).
-    original_text = path.read_bytes().decode("utf-8")
+    original = path.read_bytes()
+    original_text = original.decode("utf-8")
 
     # Compute the mutated text BEFORE paying for the sandbox copy
     # (raises ValueError if the line is not found — nothing was copied or run).
@@ -458,36 +418,65 @@ def prove_non_vacuous(
     facts = {**_place(path, root), "line": asserted_line, **planted, "testCmd": test_cmd}
 
     # 3. Sandbox + redirect (grill D1/D4/D5).
-    holder, sandbox_root, links = _make_sandbox(root)
-    if default_runner and os.environ.get("KATA_COPY_ROOT"):
-        runner = functools.partial(runner, reroot=(root, sandbox_root))
-    try:
-        sandbox_source = sandbox_root / rel_source
-        if links and not sandbox_source.resolve().is_relative_to(holder.resolve()):
-            raise ValueError(
-                f"mutation_run: {path} belongs to an installed package, which the copy only links to — "
-                "writing there would change the installed files. STOP."
-            )
-        redirected_cmd = _redirect_cmd(test_cmd, root, sandbox_root)
-        sandbox_cwd = str(sandbox_root)
-        extra: dict = {}
-        if env is not None:
-            extra["env"] = {k: _redirect_cmd(v, root, sandbox_root) for k, v in env.items()}
+    copies, slot = _copies or (_new_copies(root), 0)
+    timed_out: list[str] = []
+    while True:
+        copy, whole = copies.take(slot, root), False
+        try:
+            sandbox_root = copy.root
+            sandbox_source = sandbox_root / rel_source
+            if copy.links and not sandbox_source.resolve().is_relative_to(copy.holder.resolve()):
+                raise ValueError(
+                    f"mutation_run: {path} belongs to an installed package, which the copy only links to — "
+                    "writing there would change the installed files. STOP."
+                )
+            if sandbox_source.read_bytes() != original:
+                raise ValueError(f"mutation_run: {path} was changed while proofs were running. Run them again. STOP.")
+            run = runner
+            if default_runner:
+                run = functools.partial(run, timed_out=timed_out)
+                if os.environ.get("KATA_COPY_ROOT"):
+                    run = functools.partial(run, reroot=(root, sandbox_root))
+            redirected_cmd = _redirect_cmd(test_cmd, root, sandbox_root)
+            sandbox_cwd = str(sandbox_root)
+            extra: dict = {}
+            if env is not None:
+                extra["env"] = {k: _redirect_cmd(v, root, sandbox_root) for k, v in env.items()}
 
-        # 4. Baseline on the PRISTINE sandbox copy (grill D3).
-        baseline_passed: bool = runner(redirected_cmd, sandbox_cwd, **extra)
+            # 4. Baseline on the PRISTINE sandbox copy (grill D3).
+            baseline_passed: bool = run(redirected_cmd, sandbox_cwd, **extra)
+            if not baseline_passed:
+                copy.require_room()
+                if copy.used and not timed_out:
+                    continue  # an earlier proof may have left something that spoils this one, so it gets a new copy
 
-        # 5. Mutate the SANDBOX copy and re-run.
-        sandbox_source.write_bytes(mutated_text.encode("utf-8"))
-        mutated_passed: bool = runner(redirected_cmd, sandbox_cwd, **extra)
-    finally:
-        # 6. Remove the sandbox — best-effort; the live tree needs no restore.
-        _remove_sandbox(holder, links)
+            # 5. Mutate the SANDBOX copy and re-run.
+            sandbox_source.write_bytes(mutated_text.encode("utf-8"))
+            mutated_passed: bool = run(redirected_cmd, sandbox_cwd, **extra)
+            if not mutated_passed:
+                copy.require_room()
+            whole = not timed_out
+            break
+        finally:
+            # 6. Hand the sandbox back, or remove it; the live tree needs no restore.
+            if whole and _copies is not None:
+                copies.give(slot, copy)
+            else:
+                copy.remove()
 
     # 7. Return verdict
     verdict = {**mutation_check.mutation_verdict(baseline_passed, mutated_passed, planted["mutantParses"]), **facts}
     # Only on request.
     return {**verdict, "baselinePassed": False} if say_baseline and not baseline_passed else verdict
+
+
+def _new_copies(root: Path):
+    """Where the copies of these proofs go. Copies that a dead process left there are deleted first."""
+    import project_copy  # noqa: PLC0415 - sibling tool
+
+    parent = _copy_parent(root)
+    project_copy.clear_dead(parent)
+    return project_copy.Copies(parent, os.environ.get("KATA_PACKAGE_SOURCE"))
 
 
 def _place(path: Path, root: Path) -> dict:
@@ -618,8 +607,8 @@ def prove_many(
     Delta gate (all optional; with none of them the behaviour is the original
     serial loop and the records are those of ``prove_non_vacuous``):
 
-    - ``workers`` > 1 runs independent specs in a thread pool.  Every run keeps
-      its own sandbox, so the live tree is still never written.
+    - ``workers`` > 1 runs independent specs in a thread pool.  Every worker keeps
+      one sandbox, which is restored between its proofs, so the live tree is still never written.
     - ``worker_env`` (one dict per worker) gives each concurrently-running
       worker its own env overrides, e.g. a distinct ``CARGO_TARGET_DIR``; no two
       in-flight runs ever hold the same slot.
@@ -669,9 +658,21 @@ def prove_many(
     todo = [i for i in range(len(specs)) if i not in results]
     batch = [i for i in todo if not specs[i].get("solo")]
     solo = [i for i in todo if specs[i].get("solo")]
-    slots: queue.SimpleQueue[int] = queue.SimpleQueue()
-    for s in range(workers):
+    # last in, first out: a short list makes no more copies than it needs
+    slots: queue.LifoQueue[int] = queue.LifoQueue()
+    for s in reversed(range(workers)):
         slots.put(s)
+    copies: list = []
+    making = threading.Lock()
+
+    def the_copies(spec: dict):
+        """Made for the first proof, because only that one has a checked project root."""
+        with making:
+            if not copies:
+                path = _safe_source_path(spec["source_path"])
+                named = spec.get("project_root")
+                copies.append(_new_copies(_safe_source_path(named) if named is not None else _find_project_root(path)))
+            return copies[0]
 
     def run_one(i: int) -> dict:
         spec = specs[i]
@@ -685,6 +686,7 @@ def prove_many(
                 project_root=spec.get("project_root"),
                 env=worker_env[slot] if worker_env is not None else None,
                 say_baseline=say_baseline,
+                _copies=(the_copies(spec), slot),
             )
         finally:
             slots.put(slot)
@@ -694,21 +696,25 @@ def prove_many(
             verdict = {**verdict, "id": ids[i]}
         return verdict
 
-    if workers == 1 or len(batch) <= 1:
-        for i in batch:
+    try:
+        if workers == 1 or len(batch) <= 1:
+            for i in batch:
+                results[i] = run_one(i)
+        else:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                futures = {i: pool.submit(run_one, i) for i in batch}
+                try:
+                    for i in batch:
+                        results[i] = futures[i].result()
+                except BaseException:
+                    for f in futures.values():
+                        f.cancel()
+                    raise
+        for i in solo:  # load-sensitive: alone, after the batch
             results[i] = run_one(i)
-    else:
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            futures = {i: pool.submit(run_one, i) for i in batch}
-            try:
-                for i in batch:
-                    results[i] = futures[i].result()
-            except BaseException:
-                for f in futures.values():
-                    f.cancel()
-                raise
-    for i in solo:  # load-sensitive: alone, after the batch
-        results[i] = run_one(i)
+    finally:
+        for made in copies:
+            made.close()
     return [results[i] for i in range(len(specs))]
 
 
@@ -729,6 +735,7 @@ def _read_specs(path: Path) -> list[dict]:
 
 def main(argv: list[str] | None = None) -> int:
     """Prove the specs of ``--specs`` and write their records, in the same order, to ``--out``."""
+    import disk_space  # noqa: PLC0415 — sibling tool
     from fs_atomic import atomic_write_text  # noqa: PLC0415 — only the command writes a file
 
     parser = argparse.ArgumentParser(description="Run mutation proofs against copies of the project.")
@@ -742,9 +749,9 @@ def main(argv: list[str] | None = None) -> int:
         records = prove_many(_read_specs(args.specs), say_baseline=True)
         args.out.parent.mkdir(parents=True, exist_ok=True)
         atomic_write_text(args.out, json.dumps(records, indent=2, sort_keys=True) + "\n")
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, disk_space.NoRoom) as exc:
         print(f"mutation_run: no proof was recorded: {exc}", file=sys.stderr)
-        return 2
+        return disk_space.EXIT if isinstance(exc, disk_space.NoRoom) else 2
     empty = sum(not record["nonVacuous"] for record in records)
     print(f"mutation_run: {empty} of {len(records)} proofs show nothing" if empty
           else f"mutation_run: all {len(records)} proofs hold")

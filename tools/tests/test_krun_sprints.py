@@ -88,7 +88,7 @@ class Kit:
             return krun_resume.classify(run.record, seen), krun_resume.run_steps(run.record, seen)
 
     def start(self, task: str, **more) -> OpResult:
-        given = {"retry": False, "continue": False, "repair": None, "worker": None, "also_remove_finished": False, **more}
+        given = {"retry": False, "continue": False, "repair": None, "worker": None, **more}
         return self.do(krun_worktree.op_task_start, task=task, **given)
 
     def build(self, task: str, files: Mapping[str, str], **more) -> dict:
@@ -98,7 +98,7 @@ class Kit:
             self.write(Path(brief["path"]) / name, text)
         self.do(krun_worktree.op_task_stopped, task=task, host_confirmed=False)
         self.do(krun_commit.op_task_commit, task=task, file=list(files), message=f"Build {task}")
-        self.do(krun_worktree.op_integrate, task=task, also_remove_finished=False)
+        self.do(krun_worktree.op_integrate, task=task)
         assert self.do(krun_checks.op_integration_check, x=None).exit == 0
         return brief
 

@@ -8,7 +8,7 @@ description: >-
   branch, commit, push, open or merge a pull request, tag a release, set up a new repository, or undo
   a change that already landed — even if the user only says "ship it", "merge it" or "push this".
 license: Apache-2.0
-version: 0.2.0
+version: 0.2.1
 category: coordinate
 status: beta
 agnostic: true
@@ -63,6 +63,9 @@ A human's earlier "yes" covers the PR it was given for, not the next one.
 git fetch origin
 git worktree add ../<repo>-<topic> -b feat/<topic> origin/master
 ```
+
+That is for work outside a Kata run; in a run `krun` makes every worktree. Remove it when its branch is merged: `git worktree remove ../<repo>-<topic>`, never with `--force`, and only
+when `git status --porcelain` is empty there and no commit of it is missing on the remote.
 
 ## 2. Commit
 

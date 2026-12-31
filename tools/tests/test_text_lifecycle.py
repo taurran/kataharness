@@ -102,8 +102,8 @@ def _before(text: str, *words: str) -> None:
 
 
 @pytest.mark.parametrize("rel, version", [
-    (LOOP, "0.2.1"), (INITIATE, "0.9.0"), (READINESS, "0.3.0"), (ORIENT, "0.5.0"), (SPRINT, "0.2.0"), (BOOTSTRAP, "0.8.0"), (TDD, "0.5.0"),
-    (GRAPH, "0.2.0"), (GITOPS, "0.2.0"),
+    (LOOP, "0.2.1"), (INITIATE, "0.9.0"), (READINESS, "0.3.0"), (ORIENT, "0.5.0"), (SPRINT, "0.2.0"), (BOOTSTRAP, "0.8.1"), (TDD, "0.5.1"),
+    (GRAPH, "0.2.0"), (GITOPS, "0.2.1"),
 ])
 def test_each_changed_skill_has_its_new_version(rel, version):
     assert yaml.safe_load(_text(rel).split("---\n")[1])["version"] == version

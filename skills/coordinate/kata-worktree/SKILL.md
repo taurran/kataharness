@@ -6,7 +6,7 @@ description: >-
   human's active checkout. Covers creating/removing worktrees, per-task branches, clean disjoint merges,
   and the cross-repo rule (isolate the TARGET repo, not the harness repo).
 license: Apache-2.0
-version: 0.3.0
+version: 0.3.1
 category: coordinate
 status: beta
 agnostic: true
@@ -62,9 +62,11 @@ If the integration worktree was changed by something else, `krun restore-integra
 ## Removing worktrees
 
 `krun` removes a task worktree only when its work is merged, the integration check passed after that merge, nothing in it is uncommitted or untracked, and no program still uses it.
-It does so with `krun sweep`, with `krun close`, and on the next `krun task-start` or `krun integrate` that has `--also-remove-finished`.
+It does so right after the integration check that finishes the task, and again with `krun task-start`, `krun integrate`, `krun sweep` and `krun close`.
 
-- A removal is never forced. What does not meet the rule is kept and listed with its size and the reason.
+- A removal is never forced. What does not meet the rule is kept and listed with its size and the reason. A dirty worktree is not touched at all; a clean one that stays loses only its build output.
+- `krun reclaim` lists what older runs and other tools left in this repository. It removes only what is clean, on a remote and in no active session, and only with the operator's answer.
+- Before you remove a worktree or clone that `krun` did not make: `git status --porcelain`, then `git rev-list --max-count=1 HEAD --not --remotes`. If either prints something, or a session may still use it, skip it and tell the operator. Git refuses to remove a worktree with work in it; never override that.
 - `krun` deletes no branch. A stopped or parked attempt keeps its worktree and branch until the operator deals with it.
 - Never delete a worktree or `.kata/` yourself. Unfinished work can exist there and nowhere else.
 - To undo a run, leave the integration branch unmerged. The operator's checkout never moved.

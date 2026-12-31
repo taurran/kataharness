@@ -18,17 +18,23 @@ import hashlib
 import json
 import os
 import re
+import tarfile
 from argparse import Namespace
 from collections.abc import Callable, Iterable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 
+import disk_space
+import krun_archive
+import krun_disk
 import krun_env
 import krun_fingerprint
 import krun_process
 import krun_pushblock
 import krun_record
 import krun_worktree as kw
+import project_copy
 from fs_atomic import patiently
 from krun_env import OpResult, Refusal, read_in, remove_in
 from krun_git import git, refs, scan_nested, worktrees
@@ -48,11 +54,27 @@ _WATCHED = ("refs/heads/", "refs/tags/", "refs/remotes/")
 
 @dataclass
 class Report:
-    """What one sweep did. Each entry is ``{type, name, why, size}``; a removed one also has ``undeclared`` (L20)."""
+    """What one sweep did. Each entry is ``{type, name, why, size}``; a removed one also has ``undeclared`` (L20).
+
+    A kept one that lost its build output has ``freed``. ``dead_copies`` counts the mutation copies of processes that are gone.
+    """
 
     removed: list[dict] = field(default_factory=list)
     kept: list[dict] = field(default_factory=list)
     unexplained: list[dict] = field(default_factory=list)
+    dead_copies: int = 0
+
+    def balance(self) -> str:
+        """What the sweep freed and what is left, in one sentence or two (bounded-disk B8)."""
+        freed = sum(entry["size"] for entry in self.removed) + sum(entry.get("freed", 0) for entry in self.kept)
+        text = f"Freed {disk_space.shown(freed)}: {len(self.removed)} {'thing' if len(self.removed) == 1 else 'things'} removed"
+        text += f", {self.dead_copies} copies of ended programs deleted." if self.dead_copies else "."
+        left = sorted((*self.kept, *self.unexplained), key=lambda entry: -entry["size"])
+        if not left:
+            return f"{text} Nothing is left."
+        named = "; ".join(f"{entry['name']} ({disk_space.shown(entry['size'])}): {entry['why']}" for entry in left[:3])
+        more = f"; and {len(left) - 3} more" if len(left) > 3 else ""
+        return f"{text} {len(left)} left, {disk_space.shown(sum(entry['size'] for entry in left))} in all: {named}{more}."
 
     def add(self, to: list[dict], type: str, name: object, why: str, size: int = 0, **more: object) -> None:
         to.append({"type": type, "name": str(name), "why": why, "size": size, **more})
@@ -272,11 +294,11 @@ def settle_workers(run: Run, how: str) -> list[str]:
 # --------------------------------------------------------------------------- #
 
 
-def _is_half_removed(item: Mapping, listed: Mapping[str, Mapping]) -> bool:
+def is_half_removed(item: Mapping, listed: Mapping[str, Mapping]) -> bool:
     return item["state"] == "removing" and item["name"] not in listed and os.path.lexists(item["name"])
 
 
-def _finish(run: Run, item: dict) -> kw.Removal:
+def finish(run: Run, item: dict) -> kw.Removal:
     """Delete the rest of a worktree that Git no longer knows, if all of it can be had again.
 
     That holds for a file whose content equals the recorded commit, for L20's rebuildable files, and for Kata's own files with
@@ -329,11 +351,9 @@ def _blobs(run: Run, commit: str) -> dict[str, tuple[str, str]]:
 
 
 def _is_saved(run: Run, item: Mapping, path: Path, name: str) -> bool:
-    """True for a cache of Kata, and for a file of Kata that lies unchanged in the record, where ``kw.remove`` copied it."""
+    """True for a cache of Kata, and for a file that lies unchanged in the record, where ``kw.remove`` copied it."""
     parts = PurePosixPath(name).parts
-    if parts[0] != kw._OWN_FOLDER and name != kw._OWN_GRAPH:
-        return False
-    if len(parts) > 2 and parts[1] in kw._NOT_SAVED:
+    if parts[0] == kw._OWN_FOLDER and len(parts) > 2 and parts[1] in kw._NOT_SAVED:
         return True
     try:
         return read_in(run.dir, f"diffs/worktree-{item['id']}/{name}") == read_in(path, name)
@@ -351,7 +371,7 @@ def _only_copies(run: Run, path: Path, tree: Mapping[str, tuple[str, str]], name
     lost = [name for name in names if name in tree and not _is_same(run, path, name, *tree[name])]
     # A folder counts as ignored when any new name in it would be. The folder itself need not exist in <main>.
     inside = {folder.as_posix(): f"{folder.as_posix()}/{path.name}-any" for name in others for folder in PurePosixPath(name).parents
-              if folder.name in krun_env.REBUILDABLE_IF_IGNORED}
+              if folder.name in krun_env.REBUILDABLE_IF_IGNORED or folder.name in krun_env.BUILD_FOLDERS}
     ignored = _ignored_names(run, [*others, *inside.values()])
     owner = kw._attempt_at(run, path)
     plan = kw._plan(run) if run.record["plan"]["commit"] else None
@@ -365,7 +385,7 @@ def _only_copies(run: Run, path: Path, tree: Mapping[str, tuple[str, str]], name
     for name in others:
         above = [folder for folder, probe in inside.items() if probe in ignored] if name in ignored else []
         mine = not known or any(kw._overlap(name, entry) for entry in owned)
-        if not krun_env.is_rebuildable(name, path, ignored=above, declared=outputs if mine else None, extra=extra):
+        if not krun_env.is_rebuildable(name, path, ignored=above, declared=outputs if mine else None, extra=extra, tree=tree):
             lost.append(name)
         elif (folder := kw._build_folder(name)) and not any(kw._overlap(folder, output) for output in everywhere):
             undeclared.append(folder)
@@ -424,6 +444,7 @@ def _object_id(data: bytes, like: str) -> str:
 
 def _sweep(run: Run, report: Report, *, incomplete: bool = False, closing: bool = False) -> None:
     """Everything that ``sweep`` does. ``close`` calls it first."""
+    report.dead_copies = project_copy.clear_dead(None) + _clear_registered(run)
     settle_planned(run)
     listed = worktrees(run.repo)
     integration = run.record["integration"]["path"]
@@ -432,11 +453,11 @@ def _sweep(run: Run, report: Report, *, incomplete: bool = False, closing: bool 
     for item in _live(run, "worktree"):
         if item["name"] == integration:
             continue
-        if _is_half_removed(item, listed) and not kw.is_throwaway(run, item):
-            outcome = _finish(run, item)
+        if is_half_removed(item, listed) and not kw.is_throwaway(run, item):
+            outcome = finish(run, item)
         else:
             outcome = kw.remove(run, item)
-        _note_worktree(run, report, item, outcome)
+        _note_worktree(run, report, item, outcome, shrink=not incomplete, closing=closing)
     if not closing:
         why = "the run can go on" if incomplete else "it stays until the run is closed"
         for item in _live(run, "worktree", "packages"):
@@ -446,14 +467,26 @@ def _sweep(run: Run, report: Report, *, incomplete: bool = False, closing: bool 
     _find_strangers(run, report, packages=closing)
 
 
-def _note_worktree(run: Run, report: Report, item: dict, outcome: kw.Removal) -> None:
+def _clear_registered(run: Run) -> int:
+    """Delete the mutation copies of dead processes in the folder that ``register-copy`` gave to Claude Code."""
+    try:
+        return project_copy.clear_dead(_outside(run, "checks") / _COPIES)
+    except Refusal:
+        return 0
+
+
+def _note_worktree(run: Run, report: Report, item: dict, outcome: kw.Removal, *, shrink: bool, closing: bool) -> None:
+    """``shrink`` deletes the build output of a worktree that stays: at the end of the run always, before it only when nobody works in it (bounded-disk B6)."""
     if outcome.removed:
-        report.add(report.removed, "worktree", item["name"], outcome.why, outcome.size, undeclared=list(outcome.undeclared))
+        report.add(report.removed, "worktree", item["name"], outcome.why, outcome.size, undeclared=list(outcome.undeclared), saved=list(outcome.saved))
         return
     if item["state"] == "created":
         set_item(run, item["id"], "kept", outcome.why)
     owned = item["name"] == run.record["integration"]["path"] or kw._attempt_at(run, Path(item["name"])) or kw.is_throwaway(run, item)
-    report.add(report.kept if owned else report.unexplained, "worktree", item["name"], outcome.why, outcome.size)
+    owner = kw._attempt_at(run, Path(item["name"]))
+    shrunk = kw.shrink(run, owner[1]) if shrink and owner and (closing or kw.is_at_rest(run, owner[1])) else krun_disk.Shrunk()
+    freed, more = shrunk.freed, {"freed": shrunk.freed, "deleted": list(shrunk.folders)} if shrunk.folders else {}
+    report.add(report.kept if owned else report.unexplained, "worktree", item["name"], outcome.why, outcome.size - freed, **more)
 
 
 def _sweep_copy(run: Run, report: Report, item: dict) -> None:
@@ -558,7 +591,7 @@ def op_sweep(run: Run, args: Namespace) -> OpResult:
 def _finished(run: Run, op: str, report: Report, more: dict) -> OpResult:
     data = {"removed": report.removed, "kept": report.kept, "unexplained": report.unexplained, "branches": _own_branches(run, refs(run.repo)), **more}
     _append(run, {"at": run.deps.now().isoformat(), "op": op, **data})
-    notes = []
+    notes = [report.balance()]
     if report.unexplained:
         notes.append(f"Nobody can explain these leftovers, so they were kept: {', '.join(entry['name'] for entry in report.unexplained)}")
     if more.get("references"):
@@ -667,6 +700,8 @@ def _close(run: Run, op: str, *, incomplete: bool, more: Mapping | None = None) 
     if not incomplete:
         run.save()
         krun_record.release_lock(run)
+        with suppress(OSError, Refusal, tarfile.TarError):  # the run is closed, and its files are complete with or without the archive
+            krun_archive.pack(run)
     return result
 
 
@@ -733,8 +768,8 @@ def _remove_integration(run: Run, report: Report) -> None:
     """The integration worktree goes last (L19). Its branch stays, and its own files go to the record."""
     item = _integration_item(run)
     if item is not None:
-        half = _is_half_removed(item, worktrees(run.repo))
-        _note_worktree(run, report, item, _finish(run, item) if half else kw.remove(run, item))
+        half = is_half_removed(item, worktrees(run.repo))
+        _note_worktree(run, report, item, finish(run, item) if half else kw.remove(run, item), shrink=True, closing=True)
 
 
 def _remove_empty_places(run: Run) -> None:

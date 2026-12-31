@@ -27,6 +27,8 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+import disk_space
+import krun_disk
 import krun_env
 import krun_plan
 import krun_process
@@ -35,7 +37,16 @@ import package_links
 from fs_atomic import WAITS
 from kata_trail import snapshot_board
 from krun_env import OpResult, Refusal, read_in, remove_in, write_in
-from krun_git import git, match_worktree, refs, scan_nested, submodule_files, worktrees
+from krun_git import (
+    commits_only_here,
+    git,
+    match_worktree,
+    moved_to,
+    refs,
+    scan_nested,
+    submodule_files,
+    worktrees,
+)
 from krun_plan import Plan
 from krun_record import BadMove, Run, move, plan_item, set_item
 
@@ -45,6 +56,8 @@ CODEX_SLOTS = 3
 STOP_REPEATS, STOP_PAUSE = 2, 2.0
 #: While one of these judges, nothing is merged (L14, L18).
 JUDGES = ("evaluator", "red-team")
+#: Ignored files that nobody knows are saved in the record up to this size in all. More of them keeps the worktree.
+SAVED_AT_MOST = 10_000_000
 
 #: A task that owns one of these runs alone (L8).
 _PACKAGE_FILES = frozenset({
@@ -67,12 +80,14 @@ class Removal:
     operator: with ``removed`` false every reason that was found, otherwise what allowed it. ``size`` is the
     folder's size in bytes before the call, 0 when it was gone. ``undeclared`` names the ``dist``, ``build``,
     ``coverage`` and ``.next`` folders that went with it although no plan declared them; closeout lists them (L20).
+    ``saved`` names the ignored files that nobody knew and that lie in ``<run>/diffs/worktree-<item id>/`` now.
     """
 
     removed: bool
     why: str
     size: int
     undeclared: tuple[str, ...] = ()
+    saved: tuple[str, ...] = ()
 
 
 # --------------------------------------------------------------------------- #
@@ -167,15 +182,7 @@ def _files_below(top: Path, rel: str, skip: Iterable[str] = ()) -> Iterator[str]
             yield name
 
 
-def _size(path: Path) -> int:
-    """Bytes in a folder, without following a link. What cannot be read counts as nothing."""
-    try:
-        info = os.lstat(path)
-        if not _is_real_folder(path):
-            return info.st_size
-        return sum(_size(Path(entry.path)) for entry in os.scandir(path))
-    except OSError:
-        return 0
+_size = krun_disk.size
 
 
 # --------------------------------------------------------------------------- #
@@ -307,6 +314,7 @@ def create_integration(run: Run, *, worktree_root: str | os.PathLike[str] | None
     before, items = dict(known), len(run.record["items"])
     known.update(path=str(path), commit=commit, check="none", checkResult=None)
     try:
+        make_room(run, root, commit, copies=0)
         _make_worktree(run, path, commit, "integration", known["branch"])
     except Exception:
         run.record["integration"] = before
@@ -337,10 +345,11 @@ def leftover_throwaway(run: Run) -> dict | None:
 
 
 @contextmanager
-def throwaway(run: Run, name: str, commit: str) -> Iterator[Path]:
+def throwaway(run: Run, name: str, commit: str, *, copies: int = 0) -> Iterator[Path]:
     """A new worktree of ``commit`` outside the project, on no branch, with package links. For one check.
 
-    ``name`` says in the record what it is for. Refused with ``throwaway-exists`` while another one of this run is
+    ``name`` says in the record what it is for, and ``copies`` how many mutation copies will be made in it. Refused with ``disk-low`` when the
+    drive has no room (``make_room``), and with ``throwaway-exists`` while another one of this run is
     recorded, in whatever state; ``sweep`` and ``resume`` remove a leftover. One that could only not be deleted yet is
     deleted here first.
 
@@ -357,6 +366,7 @@ def throwaway(run: Run, name: str, commit: str) -> Iterator[Path]:
     folder = krun_env.outside_folder(run.repo, run.dir.name, "checks", run.deps)
     used = [int(Path(item["name"]).name) for item in run.record["items"] if is_throwaway(run, item)]
     path = folder / str(max(used, default=0) + 1)
+    make_room(run, folder, commit, copies=copies)
     _make_worktree(run, path, commit, f"throwaway: {name}")
     item = next(item for item in reversed(run.record["items"]) if item["type"] == "worktree" and item["name"] == str(path))
     try:
@@ -405,6 +415,7 @@ def _delete_worktree(run: Run, item: Mapping) -> Removal:
         if done.exit != 0:
             return _still_there(run, item, _reason(done), size)
     why = "a throwaway worktree holds nobody's work"
+    note_size(run, size)
     set_item(run, item["id"], "removed")
     return Removal(True, why, size)
 
@@ -425,6 +436,10 @@ def _delete_all(root: Path, rel: str, os_name: str = os.name) -> list[str]:
 
     On Windows a program that looks at a file keeps it for a moment, so there it is tried again for about two seconds (AM-98).
     """
+    if os_name == os.name and _is_real_folder(root / rel):
+        krun_disk.delete_quickly(root / rel)  # each file by itself takes four times as long; that is for what stays
+        if not os.path.lexists(root / rel):
+            return []
     left = _delete_once(root, rel, os_name)
     for wait in WAITS if os_name == "nt" else ():
         if not left:
@@ -457,14 +472,14 @@ def _delete_once(root: Path, rel: str, os_name: str) -> list[str]:
 # --------------------------------------------------------------------------- #
 
 
-def remove(run: Run, item: Mapping) -> Removal:
+def remove(run: Run, item: Mapping, *, measure_kept: bool = True) -> Removal:
     """Remove one worktree of the run if every condition of L19 holds. Otherwise keep it and say why.
 
     ``item`` is its entry in ``record["items"]``, of type ``worktree`` (a throwaway one goes to
     ``remove_throwaway``). A task's worktree goes only when its attempt was merged, its branch is where the record
     says, the integration branch contains it, an integration check passed after the merge, nothing in it is
-    changed, untracked, hidden, in a submodule folder or unknown among the ignored files, and no program uses it.
-    The integration worktree goes when it is at its recorded commit and the same holds for its files.
+    changed, untracked, hidden or in a submodule folder, little is unknown among the ignored files, and no program
+    uses it. The integration worktree goes when it is at its recorded commit and the same holds for its files.
 
     A kept worktree is untouched and its item keeps its state, so the caller decides whether to mark it ``kept``.
     Kata's own files go to ``<run>/diffs/worktree-<item id>/`` first. When the deletion fails partway the item
@@ -481,8 +496,11 @@ def remove(run: Run, item: Mapping) -> Removal:
     item, path = known, Path(known["name"])
     if item["state"] == "removed":
         return Removal(True, "it was removed before", 0)
-    size = _size(path) if os.path.lexists(path) else 0
+    size = 0
     try:
+        krun_disk.take_back(path)
+        if measure_kept:
+            size = _size(path)
         if item["state"] == "planned":
             return Removal(False, "the record does not say that it was made. Use resume", size)
         known = str(path) in worktrees(run.repo)
@@ -491,25 +509,33 @@ def remove(run: Run, item: Mapping) -> Removal:
             return Removal(True, "it was already gone", 0)
         if not known and item["state"] == "removing":
             return Removal(False, "still in use: an earlier removal deleted only a part of it", size)
-        reasons, undeclared = _reasons_to_keep(run, item, path)
+        reasons, undeclared, unknown = _reasons_to_keep(run, item, path)
         if reasons:
             return Removal(False, "; ".join(reasons), size)
+        saved: tuple[str, ...] = ()
+        size = size or _size(path)
         if os.path.lexists(path):
             _save_own_files(run, item, path)
+            saved = _save_unknown(run, item, path, unknown)
     except (Refusal, OSError) as error:  # what cannot be looked at is kept
         return Removal(False, error.message if isinstance(error, Refusal) else str(error), size)
+    if held := krun_disk.why_held(path, run.deps.os_name):
+        return Removal(False, held, size)
     set_item(run, item["id"], "removing")
     _unlink_packages(run, path)
     if left := _remove_own_files(run, item, path):
         return _still_there(run, item, f"still in use: {left}", size)
+    owner = _attempt_at(run, path)
+    if changed := _written_since(run, item, owner[0] if owner else None, path, saved):
+        return _still_there(run, item, f"still in use: {changed}", size)
     done = git(run.repo, "worktree", "remove", str(path), check=False)
     if os.path.lexists(path) or str(path) in worktrees(run.repo):
         return _still_there(run, item, f"still in use. {_reason(done)}", size)
     _finish(run, item)
-    owner = _attempt_at(run, path)
     why = "it is clean and at its recorded commit" if owner is None else (
         "its work is merged and checked" if owner[1]["mergedAs"] else "it held no work, and a later attempt is merged and checked")
-    return Removal(True, why, size, undeclared)
+    note_size(run, size)
+    return Removal(True, why, size, undeclared, saved)
 
 
 def _finish(run: Run, item: Mapping) -> None:
@@ -531,8 +557,8 @@ def _head(run: Run, path: Path) -> str:
     return owner[1]["tip"] or owner[1]["base"] if owner else run.record["integration"]["commit"]
 
 
-def _reasons_to_keep(run: Run, item: Mapping, path: Path) -> tuple[list[str], tuple[str, ...]]:
-    """Every reason that speaks against removing a worktree, and the build output that no plan declared."""
+def _reasons_to_keep(run: Run, item: Mapping, path: Path) -> tuple[list[str], tuple[str, ...], list[str]]:
+    """Every reason that speaks against removing a worktree, the build output that no plan declared, and the ignored files nobody knows."""
     owner = _attempt_at(run, path)
     if owner:
         task, attempt = owner
@@ -542,9 +568,12 @@ def _reasons_to_keep(run: Run, item: Mapping, path: Path) -> tuple[list[str], tu
         tip = _tip(run.repo, branch)
         reasons = [] if tip == run.record["integration"]["commit"] else [f"{branch} is not at its recorded commit"]
     else:
-        return ["the record names no task for it"], ()
+        return ["the record names no task for it"], (), []
+    entry = next((run.common / "worktrees" / name for name, place in krun_env.worktree_entries(run.common).items() if place == path), None)
+    if entry and not os.path.lexists(path) and (moved := moved_to(path, entry)):
+        reasons.append(f"its folder seems to have another name now: {moved}. To use it there: git worktree repair")
     if reasons or not os.path.lexists(path):
-        return reasons, ()
+        return reasons, (), []
     tree = _tree(run.repo, _head(run, path))
     if item["state"] == "removing":
         _complete(run, path)
@@ -558,14 +587,16 @@ def _reasons_to_keep(run: Run, item: Mapping, path: Path) -> tuple[list[str], tu
         reasons.append(f"Git was told not to look at: {_listed(hidden)}")
     if inside := submodule_files(path, _submodules(tree)):
         reasons.append(f"files in a submodule folder: {_listed(inside)}")
+    if entry and (lost := commits_only_here(run.repo, entry)):
+        reasons.append(f"commits that no branch has, only its own history (git reflog): {_listed(lost)}")
     unknown, undeclared = _ignored(run, task, path)
-    if unknown:
-        reasons.append(f"ignored files that may be the only copy: {_listed(unknown)}")
+    if unknown and (too_much := _too_much(run, path, unknown)):
+        reasons.append(f"ignored files that may be the only copy, {too_much}: {_listed(unknown)}")
     if not reasons and krun_process.can_inspect():
         since = run.record["sessions"][0]["from"] if run.record["sessions"] else None
         users = krun_process.find_users(path, krun_process.read_launched(path), since=since)
         reasons += [f"in use by {user.command or 'a program'} ({user.pid}): {user.why}" for user in users]
-    return reasons, undeclared
+    return reasons, undeclared, unknown
 
 
 def _listed(names: list[str]) -> str:
@@ -663,7 +694,8 @@ def _ignored(run: Run, task: str | None, path: Path) -> tuple[list[str], tuple[s
         # Without its plan entry nobody knows what a task owned, so everything counts as owned and undeclared.
         inside = not known_task or any(_overlap(name, entry) for entry in owned)
         if not krun_env.is_rebuildable(name, path, ignored=ignored, declared=outputs if inside else None, extra=extra):
-            unknown.append(name)
+            made = krun_env.made_in(path, name.rstrip("/")) if name.endswith("/") else None
+            unknown += [f"{name}{other}" for other in made[1]] if made else [name]  # what a person put into a build folder keeps only itself
         elif (folder := _build_folder(name)) and not any(_overlap(folder, output) for output in everywhere):
             undeclared.append(folder)
     return unknown, tuple(dict.fromkeys(undeclared))
@@ -678,6 +710,49 @@ def _build_folder(name: str) -> str | None:
         if part in krun_env.REBUILDABLE_IF_IGNORED:
             return "/".join(parts[:count])
     return None
+
+
+def _unknown_files(path: Path, unknown: Iterable[str]) -> list[str]:
+    """Every file of the ignored entries that nobody knows. A link or a nested folder that cannot be read is refused by the caller's reads."""
+    return [name for entry in unknown for name in (_files_below(path, entry.rstrip("/")) if _is_real_folder(path / entry.rstrip("/")) else [entry])]
+
+
+def _too_much(run: Run, path: Path, unknown: list[str]) -> str:
+    """Why these files are not simply saved in the record, or ""."""
+    files = _unknown_files(path, unknown)
+    if links := [name for name in files if not stat.S_ISREG(os.lstat(path / name).st_mode)]:
+        return f"among them {_listed(links)}, which is no plain file"
+    total = sum(os.lstat(path / name).st_size for name in files if not _is_in_main(run, path, name))
+    return f"more than {disk_space.shown(SAVED_AT_MOST)}" if total > SAVED_AT_MOST else ""
+
+
+def _is_in_main(run: Run, path: Path, name: str) -> bool:
+    """True when ``<main>`` has the same file, so nothing is lost with this one."""
+    try:
+        return os.lstat(path / name).st_size == os.lstat(run.repo / name).st_size and read_in(path, name) == read_in(run.repo, name)
+    except (OSError, Refusal):
+        return False
+
+
+def _save_unknown(run: Run, item: Mapping, path: Path, unknown: list[str]) -> tuple[str, ...]:
+    """Copy ignored files that nobody knows to the record, so that one stray log does not keep a whole worktree (bounded-disk B2)."""
+    saved = [name for name in _unknown_files(path, unknown) if not _is_in_main(run, path, name)]
+    for name in saved:
+        write_in(run.dir, f"diffs/worktree-{item['id']}/{name}", read_in(path, name))
+    return tuple(saved)
+
+
+def _written_since(run: Run, item: Mapping, task: str | None, path: Path, saved: tuple[str, ...]) -> str:
+    """Why an ignored file is not as it was saved, or "". Git does not refuse a removal because of one."""
+    if not os.path.lexists(path):
+        return ""
+    try:
+        for name in _unknown_files(path, _ignored(run, task, path)[0]):
+            if not _is_in_main(run, path, name) and (name not in saved or read_in(run.dir, f"diffs/worktree-{item['id']}/{name}") != read_in(path, name)):
+                return f"{name} was written while the worktree was being removed"
+    except (Refusal, OSError) as error:
+        return error.message if isinstance(error, Refusal) else str(error)
+    return ""
 
 
 def _save_own_files(run: Run, item: Mapping, path: Path) -> None:
@@ -717,20 +792,131 @@ def _remove_own_files(run: Run, item: Mapping, path: Path) -> str:
     return ""
 
 
-def _remove_finished(run: Run) -> dict:
-    """Remove the worktree of each attempt that is merged and checked, or replaced by one (``--also-remove-finished``)."""
+def remove_finished(run: Run) -> dict:
+    """Remove the worktree of each attempt that is merged and checked, or empty and replaced by a merged one (bounded-disk B2).
+
+    Every request that can finish a task or needs room calls it. ``removed`` and ``kept`` are lists of ``{path, why}``; a removed
+    one also has ``size``, ``undeclared`` and ``saved``. Nothing is raised, because the request has done its own work by then.
+    """
+    import krun_sweep  # here, because it needs this module
+
     removed, kept = [], []
     for item in list(run.record["items"]):
         owner = _attempt_at(run, Path(item["name"])) if item["type"] == "worktree" else None
-        if owner is None or item["state"] in ("planned", "removed") or not (_checked(run, owner[1]) or _replaced(run, owner[1])):
+        if owner is None or item["state"] in ("planned", "removed"):
             continue
-        outcome = remove(run, item)
-        facts = {"path": item["name"], "why": outcome.why, "size": outcome.size}
+        try:
+            if not (_checked(run, owner[1]) or _replaced(run, owner[1])):
+                continue
+            outcome = krun_sweep.finish(run, item) if krun_sweep.is_half_removed(item, worktrees(run.repo)) else remove(run, item, measure_kept=False)
+        except (Refusal, OSError) as error:
+            outcome = Removal(False, error.message if isinstance(error, Refusal) else str(error), 0)
+        facts = {"path": item["name"], "why": outcome.why}
         if outcome.removed:
-            removed.append({**facts, "undeclared": list(outcome.undeclared)})
+            removed.append({**facts, "size": outcome.size, "undeclared": list(outcome.undeclared), "saved": list(outcome.saved)})
         else:
             kept.append(facts)
     return {"removed": removed, "kept": kept}
+
+
+# --------------------------------------------------------------------------- #
+# Room on the drive (bounded-disk B5, B6)
+# --------------------------------------------------------------------------- #
+
+_EXPECTED = "expected-size.json"
+
+
+#: With this much free space a request does not measure anything first.
+_PLENTY = 250 * disk_space.GB
+
+
+def note_size(run: Run, size: int) -> None:
+    """Remember the largest worktree of this run. The next one can become as large."""
+    if size > _noted(run):
+        with suppress(OSError):
+            write_in(run.dir, _EXPECTED, json.dumps({"bytes": size}).encode())
+
+
+def _noted(run: Run) -> int:
+    try:
+        size = json.loads(read_in(run.dir, _EXPECTED))["bytes"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return 0
+    return size if type(size) is int else 0
+
+
+def expected_size(run: Run, commit: str) -> int:
+    """How large a worktree of this run becomes: as the largest removed so far, or as the source and the build output in ``<main>``.
+
+    Only a measured size is remembered, so the estimate follows what the operator deletes.
+    """
+    if known := _noted(run):
+        return known
+    listing = _names(git(run.repo, "ls-tree", "-r", "-l", "-z", "--full-tree", commit).out)
+    source = sum(int(size) for size in (line.partition("\t")[0].split()[3] for line in listing) if size.isdigit())
+    built = sum(_size(run.repo / name) for name in krun_disk.build_output(run.repo, run.repo))
+    return source + built
+
+
+def make_room(run: Run, place: Path, commit: str, *, copies: int = 1) -> dict:
+    """Refuse with ``disk-low`` when the drive has no room for one more worktree with ``copies`` mutation copies.
+
+    What the running tasks will still build counts too, because they are admitted before anything is built. Before it refuses, Kata removes finished
+    worktrees and shrinks those of stopped workers. Returns what ``remove_finished`` returned.
+    """
+    done: dict = {"removed": [], "kept": []}
+    named = krun_record.config(run).get("min_free_gb")
+    if named == 0 or disk_space.usage(place)[0] > max(_PLENTY, 10 * _noted(run)):  # measuring takes time, so only when it can matter
+        return done
+    running = [Path(entry["attempts"][-1]["path"]) for entry in run.record["tasks"].values() if entry["state"] == "running" and entry["attempts"]]
+    sizes = {path: _size(path) for path in running}
+    size = max(expected_size(run, commit), *sizes.values(), 0)
+    coming = sum(max(0, 2 * size - now) for path, now in sizes.items() if disk_space.same_drive(path, place))
+
+    def short() -> int:
+        return disk_space.missing(place, (1 + copies) * size + coming, named, size)
+
+    if not short():
+        return done
+    done = remove_finished(run)
+    freed = _shrink_stopped(run)
+    missing = short()
+    if not missing:
+        return done
+    free, _ = disk_space.usage(place)
+    waits = f"It can go on when one of the running tasks ends ({len(running)} now)." if running else "No task is running that could make room."
+    raise Refusal("disk-low", f"the drive of {place} has {disk_space.shown(free)} free, and {disk_space.shown(missing)} more are needed for the next worktree, what the running "
+                  f"tasks will still build, and a reserve. Kata has already removed {len(done['removed'])} finished worktrees and {disk_space.shown(freed)} of old build output. {waits} "
+                  "krun reclaim shows what old worktrees of this repository take. min_free_gb in kata.config changes the reserve (0 turns this check off); in an open run it "
+                  "counts after krun choice --kind accept-inputs", (disk_space.shown(free), disk_space.shown(missing)))
+
+
+def shrink(run: Run, attempt: Mapping) -> krun_disk.Shrunk:
+    """Delete the build output of an attempt that stays. Refused quietly on a wrong branch, for a nested repository or an unreadable folder."""
+    path = Path(attempt["path"])
+    try:
+        match_worktree(run.repo, path, attempt["branch"])
+        links = _right_links(run, path)
+        changed = [name for code, name in _status(run.repo, path) if name not in links and not (code == "??" and _is_own(name))]
+        if changed := changed + _hidden(run.repo, path) + submodule_files(path, _submodules(_tree(run.repo, _head(run, path)))):
+            return krun_disk.Shrunk(why=f"it has uncommitted or untracked files: {_listed(changed)}")  # nothing in it is touched
+    except (Refusal, OSError) as error:
+        return krun_disk.Shrunk(why=getattr(error, "message", "") or str(error))
+    since = run.record["sessions"][0]["from"] if run.record["sessions"] else None
+    return krun_disk.shrink(run.repo, path, token=run.deps.token, since=since)
+
+
+def is_at_rest(run: Run, attempt: Mapping) -> bool:
+    """True when nobody works in the worktree of an attempt any more: it is merged, or its worker's stop is settled."""
+    state = next((entry["state"] for entry in run.record["tasks"].values() if entry["attempts"] and entry["attempts"][-1] is attempt), None)
+    return state != "running" and bool(attempt["mergedAs"] or attempt["stop"] in krun_record.SETTLED)
+
+
+def _shrink_stopped(run: Run) -> int:
+    """Delete the build output of every attempt at rest. Returns the freed bytes."""
+    live = {item["name"] for item in run.record["items"] if item["type"] == "worktree" and item["state"] in ("created", "kept")}
+    return sum(shrink(run, attempt).freed for entry in run.record["tasks"].values() for attempt in entry["attempts"]
+               if attempt["path"] in live and is_at_rest(run, attempt) and os.path.lexists(attempt["path"]))
 
 
 # --------------------------------------------------------------------------- #
@@ -746,7 +932,7 @@ _FROM = {
 
 
 def op_task_start(run: Run, args: Namespace) -> OpResult:
-    """``--task [--retry | --continue | --repair REASON] [--worker] [--also-remove-finished]``.
+    """``--task [--retry | --continue | --repair REASON] [--worker]``.
 
     ``data`` holds the brief: ``task``, ``attempt``, ``mode``, ``state``, ``worker``, the absolute ``path``,
     ``branch``, ``base``, ``repair``, ``ownedFiles``, ``verify``, ``buildOutputs``, ``fixesTests``, ``buildsAgainst``,
@@ -774,6 +960,10 @@ def op_task_start(run: Run, args: Namespace) -> OpResult:
     _refuse_together(run, plan, task, commit)
     if worker.startswith("codex-"):
         _refuse_no_slot(run, task)
+    finished = remove_finished(run)
+    if mode != "continue":
+        more = make_room(run, folder.parent, commit)
+        finished = {"removed": finished["removed"] + more["removed"], "kept": more["kept"] or finished["kept"]}
     if mode == "continue":
         if not os.path.lexists(last["path"]):
             raise Refusal("worktree-missing", f"the worktree of {task} is gone: {last['path']}", (last["path"],))
@@ -786,7 +976,6 @@ def op_task_start(run: Run, args: Namespace) -> OpResult:
     if notes:
         run.save()
     attempt = _entry(run, task)["attempts"][-1]
-    finished = _remove_finished(run) if args.also_remove_finished else {"removed": [], "kept": []}
     own = next(one for one in _plans(run) if task in one.tasks)  # the plan of the task's own sprint
     return OpResult({**_brief(own, task, attempt), "mode": mode, "state": "running", "commit": None, "files": [], **finished}, notes=tuple(notes))
 
@@ -1014,7 +1203,7 @@ def _programs(found: Iterable[krun_process.Process]) -> list[dict]:
 
 
 def op_integrate(run: Run, args: Namespace) -> OpResult:
-    """``--task [--also-remove-finished]``. Merges a ``committed`` task into the integration branch.
+    """``--task``. Merges a ``committed`` task into the integration branch.
 
     ``data``: ``task``, ``attempt``, ``state``, ``commit`` (the merge), ``files`` (what it changed), ``snapshot`` (what
     ``kata_trail.snapshot_board`` returned), ``removed`` and ``kept`` as for ``task-start``.
@@ -1052,7 +1241,7 @@ def op_integrate(run: Run, args: Namespace) -> OpResult:
     snapshot = snapshot_board(str(run.repo))
     if "committed" not in snapshot and snapshot.get("skipped") != "no-board":
         notes.append(f"No snapshot of the board: {snapshot['skipped']}")
-    finished = _remove_finished(run) if args.also_remove_finished else {"removed": [], "kept": []}
+    finished = remove_finished(run)
     files = _names(git(run.repo, "diff", "--name-only", "-z", old, new).out)
     return OpResult({"task": task, "attempt": attempt["n"], "state": krun_record.task_state(run, task), "commit": new, "files": files,
                      "snapshot": snapshot, **finished}, notes=tuple(notes))

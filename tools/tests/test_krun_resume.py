@@ -573,8 +573,7 @@ def test_l9_a_running_task_is_unverified_in_the_new_session_and_its_work_stays(t
     step = result.data["tasks"]["T1"]["next"]
     assert str(kit.path()) in step and "--retry" in step and (kit.path() / "a.txt").read_text() == "half\n"
     old = kit.path()
-    data = kit.do(kw.op_task_start, Namespace(**{"task": "T1", "retry": True, "continue": False, "repair": None, "worker": None,
-                                                "also_remove_finished": False}), session="session-2").data
+    data = kit.do(kw.op_task_start, Namespace(**{"task": "T1", "retry": True, "continue": False, "repair": None, "worker": None}), session="session-2").data
     assert data["path"] != str(old) and (old / "a.txt").exists()
 
 
@@ -589,7 +588,7 @@ def test_b_b11_a_task_parked_while_it_ran_is_unverified_after_its_answer(tmp_pat
     assert "Which one?" in result.data["tasks"]["T1"]["next"]
     kit.do(krun_record.op_answer, Namespace(id=1, answer="the first"), session="session-2")
     assert kit.state() == "unverified" and "--retry" in status(kit, "session-2").data["tasks"]["T1"]["next"]
-    args = {"task": "T1", "retry": True, "continue": False, "repair": None, "worker": None, "also_remove_finished": False}
+    args = {"task": "T1", "retry": True, "continue": False, "repair": None, "worker": None}
     assert kit.do(kw.op_task_start, Namespace(**args), session="session-2").data["attempt"] == 2
 
 

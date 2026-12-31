@@ -11,9 +11,11 @@ import subprocess
 import sys
 from argparse import Namespace
 from collections.abc import Callable, Mapping
+from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
+from unittest import mock
 
 import pytest
 from krun_runkit import PLAN_PATH, RUN_ID, SESSION, make_run, plan_text
@@ -117,9 +119,14 @@ class Kit:
 
     # the operations
 
-    def start(self, task: str = "T1", *, deps=None, **given) -> dict:
-        known = {"task": task, "retry": False, "continue": False, "repair": None, "worker": None, "also_remove_finished": False}
-        return self.do(kw.op_task_start, Namespace(**{**known, **given}), deps=deps).data
+    def tidying(self, tidy: bool):
+        """Most tests look at a finished worktree themselves. Without ``tidy`` the operations leave it for them."""
+        return nullcontext() if tidy else mock.patch.object(kw, "remove_finished", lambda run: {"removed": [], "kept": []})
+
+    def start(self, task: str = "T1", *, deps=None, tidy: bool = False, **given) -> dict:
+        known = {"task": task, "retry": False, "continue": False, "repair": None, "worker": None}
+        with self.tidying(tidy):
+            return self.do(kw.op_task_start, Namespace(**{**known, **given}), deps=deps).data
 
     def stopped(self, task: str = "T1", host_confirmed: bool = False) -> dict:
         return self.do(kw.op_task_stopped, Namespace(task=task, host_confirmed=host_confirmed)).data
@@ -127,8 +134,9 @@ class Kit:
     def stop_check(self, task: str = "T1", worker_replied: str | None = "yes", deps=None) -> krun_env.OpResult:
         return self.do(kw.op_stop_check, Namespace(task=task, worker_replied=worker_replied), deps=deps)
 
-    def integrate(self, task: str = "T1", also_remove_finished: bool = False, deps=None) -> krun_env.OpResult:
-        return self.do(kw.op_integrate, Namespace(task=task, also_remove_finished=also_remove_finished), deps=deps)
+    def integrate(self, task: str = "T1", tidy: bool = False, deps=None) -> krun_env.OpResult:
+        with self.tidying(tidy):
+            return self.do(kw.op_integrate, Namespace(task=task), deps=deps)
 
     def restore(self, fingerprint: int | None = None) -> krun_env.OpResult:
         return self.do(kw.op_restore_integration, Namespace(fingerprint=fingerprint))
@@ -1243,9 +1251,9 @@ def test_l19_an_empty_worktree_of_a_replaced_attempt_is_removed(tmp_path):
     assert everything(kit.dir / "diffs" / f"worktree-{kit.item(path)['id']}") == {".kata/reports/T1.json": "{}\n"}
 
 
-def test_l19_a_replaced_attempt_goes_with_also_remove_finished(tmp_path):
+def test_l19_a_replaced_attempt_goes_with_the_next_request(tmp_path):
     kit, path = replaced(tmp_path)
-    data = kit.start("T2", also_remove_finished=True)
+    data = kit.start("T2", tidy=True)
     assert not path.exists() and str(path) in [each["path"] for each in data["removed"]]
 
 
@@ -1340,7 +1348,8 @@ def linked_empty_kata(path: Path) -> None:
     pytest.param(linked_empty_kata, [".kata"], marks=posix),
     pytest.param(lambda path: (write(path / ".kata" / "x", ""), os.symlink("/etc/hosts", path / ".kata" / "y")), [".kata/y"], marks=posix),
 ], ids=["changed", "deleted", "staged", "untracked", "hidden", "env", "log", "nested", "pointer", "launcher", "linked-kata", "linked-empty-kata", "link-in-kata"])
-def test_a12_2_each_unsafe_worktree_is_kept_with_its_reason(tmp_path, spoil, words):
+def test_a12_2_each_unsafe_worktree_is_kept_with_its_reason(tmp_path, monkeypatch, spoil, words):
+    monkeypatch.setattr(kw, "SAVED_AT_MOST", 0)  # with more than Kata saves in the record
     kit = Kit(tmp_path, landed=("T1",))
     write(kit.repo / ".git" / "info" / "exclude", ".env.local\n*.log\n.kata\n")
     spoil(kit.path())
@@ -1369,7 +1378,8 @@ def test_l20_build_output_inside_installed_packages_is_not_listed(tmp_path):
     assert kit.remove(kit.path()).undeclared == ()
 
 
-def test_a12_2_every_reason_is_named_but_never_a_content(tmp_path):
+def test_a12_2_every_reason_is_named_but_never_a_content(tmp_path, monkeypatch):
+    monkeypatch.setattr(kw, "SAVED_AT_MOST", 0)  # with more than Kata saves in the record
     kit = Kit(tmp_path, landed=("T1",))
     write(kit.repo / ".git" / "info" / "exclude", ".env.local\n")
     write(kit.path() / ".env.local", "SECRET=1\n")
@@ -1399,7 +1409,8 @@ def test_l13_a_worktree_with_an_empty_submodule_folder_goes_and_one_with_content
     assert kit.remove(kit.path("T2")).removed
 
 
-def test_a12_3_declared_undeclared_and_unowned_build_output(tmp_path):
+def test_a12_3_declared_undeclared_and_unowned_build_output(tmp_path, monkeypatch):
+    monkeypatch.setattr(kw, "SAVED_AT_MOST", 0)  # with more than Kata saves in the record
     tasks = {
         "T1": {"ownership": ["web/"], "build_outputs": ["web/dist/"]}, "T2": ["api/"], "T3": ["c.txt"], "T4": ["lib/dist/hand.js"],
     }
@@ -1426,7 +1437,8 @@ def test_l20_a_folder_that_holds_only_rebuildable_files_does_not_keep_the_worktr
     assert removal.removed and removal.undeclared == ("dist",)
 
 
-def test_l20_a_task_that_left_the_plan_counts_as_owner_of_everything(tmp_path):
+def test_l20_a_task_that_left_the_plan_counts_as_owner_of_everything(tmp_path, monkeypatch):
+    monkeypatch.setattr(kw, "SAVED_AT_MOST", 0)  # with more than Kata saves in the record
     kit = Kit(tmp_path, landed=("T1",))
     write(kit.repo / ".git" / "info" / "exclude", "dist/\n")
     write(kit.path() / "dist" / "x", "x")
@@ -1590,13 +1602,13 @@ def test_l19_finished_worktrees_go_with_the_next_request(tmp_path):
     write(kit.repo / ".git" / "info" / "exclude", "dist/\n")
     write(kit.path("T1") / "dist" / "x", "x")
     changed_file(kit.path("T2"))
-    data = kit.start("T3", also_remove_finished=True)
+    data = kit.start("T3", tidy=True)
     assert [(one["path"], one["undeclared"]) for one in data["removed"]] == [(str(kit.path("T1")), ["dist"])]
     assert [one["path"] for one in data["kept"]] == [str(kit.path("T2"))] and "README.md" in data["kept"][0]["why"]
     assert not kit.path("T1").exists() and kit.path("T2").exists() and kit.path("T3").exists()
     plain_git(kit.path("T2"), "restore", "README.md")
     kit.commit("T3")
-    data = kit.integrate("T3", also_remove_finished=True).data
+    data = kit.integrate("T3", tidy=True).data
     assert [one["path"] for one in data["removed"]] == [str(kit.path("T2"))] and data["kept"] == []
     assert kit.path("T3").exists()  # merged just now, and not yet checked
 
@@ -1604,7 +1616,7 @@ def test_l19_finished_worktrees_go_with_the_next_request(tmp_path):
 def test_l7_the_merged_attempt_before_a_repair_is_removed_and_the_repair_is_not(tmp_path):
     kit = Kit(tmp_path, landed=("T1",))
     kit.start("T1", repair="a finding")
-    data = kit.start("T2", also_remove_finished=True)
+    data = kit.start("T2", tidy=True)
     assert [one["path"] for one in data["removed"]] == [str(kit.path("T1", 0))]
     assert kit.path("T1", 1).exists()
 
@@ -1707,6 +1719,7 @@ def test_am_98_on_windows_a_deletion_is_tried_again_and_a_read_only_file_goes(tm
                 raise PermissionError(13, "in use")
         real(root, rel)
     monkeypatch.setattr(kw, "remove_in", busy)
+    monkeypatch.setattr(kw.krun_disk, "delete_quickly", lambda folder: None)  # it met the same file, so the slow way has to do it
     monkeypatch.setattr(kw.time, "sleep", lambda seconds: None)
     assert kw._delete_all(tmp_path, "top", "posix") == ["top/sub/a.txt"] and len(seen) == 1
     assert kw._delete_all(tmp_path, "top", "nt") == [] and seen[-1] and not (tmp_path / "top").exists()
@@ -1783,6 +1796,7 @@ def test_l19_a_throwaway_worktree_that_cannot_be_deleted_stays_recorded(tmp_path
             raise PermissionError("in use")
         remove_in(root, rel)
     monkeypatch.setattr(kw, "remove_in", stuck)
+    monkeypatch.setattr(kw.krun_disk, "delete_quickly", lambda folder: None)
     use_throwaway(kit)  # nothing is raised
     left = kit.do(kw.leftover_throwaway)
     assert left["state"] == "removing" and "README.md" in left["why"]

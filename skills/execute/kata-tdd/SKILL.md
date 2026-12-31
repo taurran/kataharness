@@ -6,7 +6,7 @@ description: >-
   acceptance criteria — red→green→refactor, behavior over implementation, escalate unknowns instead of
   improvising.
 license: Apache-2.0
-version: 0.5.0
+version: 0.5.1
 category: execute
 status: beta
 agnostic: true
@@ -45,7 +45,7 @@ Then, for each behavior in the acceptance criteria:
 ```
 RED:    write ONE test for the next behavior → it fails
 GREEN:  minimal code to pass → it passes
-PROVE:  non-vacuity — run tools/mutation_run.py prove_non_vacuous(...) to automate
+PROVE:  non-vacuity — run tools/mutation_run.py prove_many([...]) once, for all behaviors, to automate
         the PROVE step: it copies the project tree to a temp SANDBOX, runs the test
         there (baseline), removes the asserted line IN THE SANDBOX COPY, runs again
         (mutated) — the LIVE tree is never written (the D1 phantom-corruption fix).
@@ -68,13 +68,13 @@ OUTPUTS), and a **designed, documented fail-safe fallback is exempt** — do not
 
 ### Running the PROVE step with mutation_run
 
-Use `tools/mutation_run.prove_non_vacuous(source_path, asserted_line, test_cmd)` as the **runnable**
+Use `tools/mutation_run.prove_many(specs)` with **all lines of the task in one call** as the **runnable**
 mechanism for the PROVE step — not a manual hand-edit.  It automates the full loop, **SANDBOXED**
 (the D1 phantom-corruption fix — the live tree is never written): (1) copies the project root
 (marker-derived from `pyproject.toml`/`.git`, or explicit `project_root=`) to a temp tree and
-path-redirects `test_cmd` into it; (2) runs the redirected command on the pristine copy →
+path-redirects `test_cmd` into it, once for all proofs, and restores it between them; (2) runs the redirected command on the pristine copy →
 `baseline_passed`; (3) removes the line, or puts `pass` or `if False:` in its place where a Python file
-would not parse without it (`replacedBy`), and writes the result to the SANDBOX copy; (4) runs again → `mutated_passed`; (5) removes the sandbox in `finally`;
+would not parse without it (`replacedBy`), and writes the result to the SANDBOX copy; (4) runs again → `mutated_passed`; (5) removes the sandbox at the end;
 (6) returns `{testWentRed, nonVacuous}` with the facts of the proof: `file`, `line`, `lineNumber`, `testCmd`, `commit`, `uncommitted`, `mutantParses`.
 
 `mutantParses: false` means that the file had a syntax error without the line. Every test fails then, so it is no proof: name another line. For TypeScript and JavaScript `true` is
@@ -90,7 +90,7 @@ nothing. On Codex, use the form in *On Codex* below instead of the example here.
 
 Example (Python, called from within the task's verify/report step):
 ```python
-from mutation_run import prove_non_vacuous, prove_many
+from mutation_run import prove_many
 from gate_emit import emit_gate_artifacts
 
 # Proof commands name the project's environment Python (survives sandbox redirection;
@@ -98,16 +98,7 @@ from gate_emit import emit_gate_artifacts
 PROJECT_PYTHON = "<absolute path of the project's environment Python>"
 CMD = f'"{PROJECT_PYTHON}" -m pytest tests/test_my_task.py -q'
 
-# Option A — one behavior at a time:
-records = []
-verdict = prove_non_vacuous(
-    source_path="tools/my_task.py",
-    asserted_line="    return computed_value",
-    test_cmd=CMD,
-)
-records.append(verdict)
-
-# Option B — collect all behaviors at once:
+# One call for all lines: each call copies the project once.
 specs = [
     {"source_path": "tools/my_task.py", "asserted_line": "    return computed_value",
      "test_cmd": CMD},

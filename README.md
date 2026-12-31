@@ -34,9 +34,9 @@ trail, so a long walk-away comes back as reviewable evidence, not a mystery diff
 Whether this is your first agent harness or your fifth: if you have ever wanted to *delegate* real
 work to an AI — not babysit it — this is the loop built for the trust half of that transaction.
 
-> **v0.3.0 · beta.** New: **adaptive tiering**, the evidence-driven model routing described
-> above — full story under *What's in the box* → 🎯, full history in the [CHANGELOG](./CHANGELOG.md),
-> honest maturity notes under *Docs / status* at the bottom of this page. New here? Start with
+> **v0.5.0 · beta.** New: **Codex can conduct a whole Kata run**, a run keeps a record that another session can go on
+> with, and finished worktrees, test copies and build output no longer pile up on the drive. Full history in the
+> [CHANGELOG](./CHANGELOG.md), honest maturity notes under *Docs / status* at the bottom of this page. New here? Start with
 > [`AGENTS.md`](./AGENTS.md).
 
 ---
@@ -318,16 +318,16 @@ is the machine source of truth for what exists and at what version.
 | `kata-plan-standard` | 0.3.1 | 3 | plan | beta | adapted-from mattpocock/skills {to-issues vertical-slicing} + GSD plan-phase + BMAD {trade-offs-over-verdicts} + CPP plan format | Dispatched as role `plan-author` (KH-T13) once DESIGN.md is frozen, gated by `protocol/authored-artifact-gate.md` before entering the main tree |
 | `kata-research` | 0.1.1 | 3 | plan | beta | new (KataHarness original, loop-cognition RS-GB1/2/3, D62) — fresh-context no-write evaluator pattern (L4/L5) applied to in-loop research; escalation-routed like kata-orchestrate's no-re-plan escape valve (D52) | Research a must-deliver gap with no in-plan solution; ground every claim; return findings for the grounding gate, never re-plan |
 | `kata-board` | 0.1.1 | 2 | coordinate | beta | adapted-from Claude Agent Teams protocol (agnostic file reimplementation); CryptoPortfolioPlanner LESSONS-LEARNED L3 | Append-only mailbox/message board for lateral peer comms |
-| `kata-bootstrap` | 0.8.0 | 2 | coordinate | beta | adapted-from GSD discuss-phase Q&A model + docs/MODES-DESIGN.md D24c composition ladder (KataHarness design) | Compose a run (run-shape + ladder), preview cost, write kata.config, launch |
-| `kata-gitops` | 0.2.0 | 1 | coordinate | beta | owner ruling 2026-12-03 (no direct writes to master; align with industry practice); GitHub Flow; Conventional Commits 1.0; SemVer 2.0 | — |
+| `kata-bootstrap` | 0.8.1 | 2 | coordinate | beta | adapted-from GSD discuss-phase Q&A model + docs/MODES-DESIGN.md D24c composition ladder (KataHarness design) | Compose a run (run-shape + ladder), preview cost, write kata.config, launch |
+| `kata-gitops` | 0.2.1 | 1 | coordinate | beta | owner ruling 2026-12-03 (no direct writes to master; align with industry practice); GitHub Flow; Conventional Commits 1.0; SemVer 2.0 | — |
 | `kata-initiate` | 0.9.0 | 3 | coordinate | beta | new (KataHarness original, Phase 1 Kata Loop — D88/D91); composes kata-readiness, kata-grill, kata-bootstrap, kata-context | — |
 | `kata-loop` | 0.2.1 | 2 | coordinate | beta | new (KataHarness original — Phase 3 Kata Loop conductor, D87/DESIGN §1) | — |
 | `kata-onboard` | 0.2.0 | 3 | coordinate | beta | new (KataHarness original, Debug-Mode P3 / LD13 — DESIGN R6/LD13); a NEW composition of the BUILT install-portability surfaces (tools/kata_settings.py, tools/project_find.py, tools/kata_install.py, tools/intent_scaffold.py) + the initiate/bootstrap/closeout/loop spine skills. "convert-to-loop" and the ".planning/ scaffold" are NEW here (see "What is NEW", below), not a reused convert flow. | — |
-| `kata-orchestrate` | 0.20.0 | 5 | coordinate | beta | adapted-from cpp-orchestrator (CryptoPortfolioPlanner harness) + Anthropic effective-harnesses-for-long-running-agents + managed-agents | Plan-guardian lead: assign, partition files, gate, no-drift |
+| `kata-orchestrate` | 0.20.1 | 5 | coordinate | beta | adapted-from cpp-orchestrator (CryptoPortfolioPlanner harness) + Anthropic effective-harnesses-for-long-running-agents + managed-agents | Plan-guardian lead: assign, partition files, gate, no-drift |
 | `kata-preflight` | 0.4.1 | 2 | coordinate | beta | new (KataHarness original, PRE-FLIGHT spine phase D29/N2); drives tools/kata_preflight.py (N1 engine); argv-builder pattern from the _COMMAND_BUILDERS registry in tools/kata_dispatch.py; injectable-runner from _subprocess_runner in tools/kata_dispatch.py | — |
 | `kata-readiness` | 0.3.0 | 1 | coordinate | beta | new (KataHarness original); pattern echoes environment "doctor" checks (e.g. brew/flutter doctor) — abstract, no external code adapted | Pre-run harness+target readiness check (bootstrap-invoked or standalone doctor) |
 | `kata-sprint` | 0.2.0 | 2 | coordinate | beta | new (KataHarness original — sprint-cadence D80; the thin boundary coordinator, GB4-C) | Own the sprint boundary (G1–G4 change-control); incremental delivery only |
-| `kata-worktree` | 0.3.0 | 1 | coordinate | beta | adapted-from CryptoPortfolioPlanner worktree proof (LESSONS-LEARNED L2/L3) | Per-owner git-worktree isolation for concurrent code |
+| `kata-worktree` | 0.3.1 | 1 | coordinate | beta | adapted-from CryptoPortfolioPlanner worktree proof (LESSONS-LEARNED L2/L3) | Per-owner git-worktree isolation for concurrent code |
 | `kata-characterize` | 0.1.0 | 3 | execute | beta | new (KataHarness original, Debug Mode P2b — characterization-suite generation, DESIGN LD6+§5) | — |
 | `kata-deviate` | 0.1.0 | 4 | execute | beta | new (KataHarness original, Debug Mode P2a — deviation-discovery pipeline, DESIGN LD4–LD5) | — |
 | `kata-diagnose-full` | 0.1.1 | 3 | execute | beta | adapted-from mattpocock/skills engineering/diagnose | — |
@@ -335,18 +335,18 @@ is the machine source of truth for what exists and at what version.
 | `kata-iac-cloudformation` | 0.2.0 | 3 | execute | beta | new (KataHarness original — IaC-safety specialist N3, DESIGN §2; shared safety contract protocol/iac-safety.md; Snyk IaC scanner wiring IAC-4) | — |
 | `kata-iac-terraform` | 0.2.0 | 3 | execute | beta | new (KataHarness original — IaC-safety specialist N3, DESIGN §2; shared safety contract protocol/iac-safety.md; Snyk IaC scanner wiring IAC-4) | — |
 | `kata-lang-profile` | 0.1.2 | 2 | execute | beta | new (KataHarness original — Debug Mode LD10 in-mode language prompt-profiles, DESIGN §3 LD10 / PLAN-p3 Slice D). Selection + overlay mechanism mirrors the IaC specialist-injection precedent (skills/coordinate/kata-orchestrate "IaC activation" block + iac_detect.classify_task); STYLE templates are the sibling specialists kata-iac-terraform / kata-iac-cloudformation. | — |
-| `kata-tdd` | 0.5.0 | 3 | execute | beta | adapted-from mattpocock/skills engineering/tdd | Red-green-refactor on a vertical slice |
+| `kata-tdd` | 0.5.1 | 3 | execute | beta | adapted-from mattpocock/skills engineering/tdd | Red-green-refactor on a vertical slice |
 | `kata-benchmark-report` | 0.1.0 | 1 | evaluate | beta | new (KataHarness original — kata-loop-benchmark report; mirrors the kata-report/kata-debrief two-tier {{TOKEN}} render contract; engine tools/benchmark.py) | — |
 | `kata-debrief` | 0.1.1 | 1 | evaluate | beta | new (KataHarness original, Debug Mode P3 — LD12 closeout confidence report + LD3 recommendations / offered version-up; mirrors the kata-report two-tier + {{TOKEN}} render contract) | — |
 | `kata-evaluate` | 0.5.0 | 2 | evaluate | beta | adapted-from cpp-evaluation (CryptoPortfolioPlanner) + Anthropic fresh-context evaluator pattern | Fresh-context, no-write, default-FAIL PASS/NEEDS_WORK |
 | `kata-inline-eval` | 0.1.2 | 1 | evaluate | beta | — | — |
-| `kata-report` | 0.2.0 | 1 | evaluate | beta | new (KataHarness original — the D32 report, minimal v1; sprint-cadence D85/D2) | One-page report of a gated unit of work (reports the gate, never gates) |
+| `kata-report` | 0.2.1 | 1 | evaluate | beta | new (KataHarness original — the D32 report, minimal v1; sprint-cadence D85/D2) | One-page report of a gated unit of work (reports the gate, never gates) |
 | `kata-review-advanced` | 0.1.2 | 3 | evaluate | beta | adapted-from CryptoPortfolioPlanner cpp-adversarial-validation (primary) + mattpocock/skills review (its Standards axis lives in kata-evaluate) | — |
 | `kata-review-essential` | 0.1.2 | 1 | evaluate | beta | adapted-from CryptoPortfolioPlanner cpp-adversarial-validation (primary) + mattpocock/skills review (its Standards axis lives in kata-evaluate) | — |
 | `kata-review-standard` | 0.1.2 | 2 | evaluate | beta | adapted-from CryptoPortfolioPlanner cpp-adversarial-validation (primary) + mattpocock/skills review (its Standards axis lives in kata-evaluate) | — |
 | `kata-slop-check` | 0.1.1 | 2 | evaluate | beta | General heuristics original to KataHarness; adopted-check concepts from ai-slop-detector by flamehaven01 (Flamehaven Labs), https://github.com/flamehaven01/ai-slop-detector, MIT License (Copyright (c) 2026 Flamehaven Labs) — concepts re-implemented as in-context heuristics, no source code copied. | — |
 | `kata-validate` | 0.1.1 | 3 | evaluate | beta | new (KataHarness original — validation mini-loop). Adapted patterns: Guardrails-AI on_fail propose-vs-apply seam; OASIS SARIF severity taxonomy (error/warning/note); Reflexion bounded self-critique loop. | — |
-| `kata-closeout` | 0.3.0 | 2 | handoff | beta | new (KataHarness original — Phase 2 Kata Loop back-half, D89/DESIGN §3) | — |
+| `kata-closeout` | 0.3.1 | 2 | handoff | beta | new (KataHarness original — Phase 2 Kata Loop back-half, D89/DESIGN §3) | — |
 | `kata-defer` | 0.1.1 | 1 | handoff | beta | new (KataHarness original, D42/D43 GB9) — the structural complement to the no-drift spine; assumption-log role added by D71 (Priming-and-Grill autonomous floor) | Park off-plan items + log grill-skip assumptions at the boundary, never drift the frozen plan |
 | `kata-handoff` | 0.2.1 | 1 | handoff | beta | adapted-from mattpocock/skills {handoff} + Anthropic reset-with-handoff / compaction guidance | Two-way durable handoff (session/agent/tool) |
 | `kata-orient` | 0.5.0 | 2 | handoff | beta | new (KataHarness original, loop-cognition AO-GB1/2/3 + D76) — receiving half of the two-way handoff (spine #5); three-tier assembly echoes Hermes prompt_builder (stable/context/volatile); nested-AGENTS.md rollup standard | Assemble a subagent's launch orientation: three-tier, task-type-tailored, derived pointers+callouts, routed questions — the read half of handoff |

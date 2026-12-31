@@ -7,7 +7,7 @@ description: >-
   build-new / undo by leaving the run's branch unmerged), and hands the decision to the conductor's loop-back — never gates
   correctness.
 license: Apache-2.0
-version: 0.3.0
+version: 0.3.1
 category: handoff
 status: beta
 agnostic: true
@@ -86,8 +86,8 @@ Write nothing in the integration worktree while a fingerprint of the evaluator o
 
 | Field | What to tell the operator |
 |---|---|
-| `removed` | Each with `type`, `name`, `why` and `size` in bytes. `undeclared` names `dist`, `build`, `coverage` or `.next` folders that went with it although no plan declares them: name each one |
-| `kept` | The same fields. Name each one with its reason and size. Kept with a reason is a clean end |
+| `removed` | Each with `type`, `name`, `why` and `size` in bytes. `undeclared` names `dist`, `build`, `coverage` or `.next` folders that went with it although no plan declares them: name each one. `saved` names small ignored files that nobody knew: copies are in the archive of the run |
+| `kept` | The same fields. Name each one with its reason and size. Kept with a reason is a clean end. Has `freed` and `deleted` when its build output went |
 | `unexplained` | The same fields. Name each one. Only these make exit 5 |
 | `branches` | `name`, `commit` and `merged`: whether the integration branch contains it. Kata deletes none |
 | `references` | `name`, `before`, `after` and `why`: each branch, tag or remote-tracking reference that changed since the start without a logged command. It can be the operator's own work. Ask; do not judge |

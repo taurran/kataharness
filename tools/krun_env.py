@@ -26,6 +26,7 @@ from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, M
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from fnmatch import fnmatchcase
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 
 from fs_atomic import patiently
@@ -301,22 +302,23 @@ def _parts(rel: str | os.PathLike[str], os_name: str = os.name) -> tuple[str, ..
     return pure.parts
 
 
-def lies_in(path: str | os.PathLike[str], folders: Iterable[str | os.PathLike[str]]) -> bool:
+class Places:
+    """Folders with their links resolved once, for many questions to ``lies_in``. A repository can have hundreds of worktrees."""
+
+    def __init__(self, folders: Iterable[str | os.PathLike[str]]) -> None:
+        self.names = {os.path.realpath(folder) for folder in folders}
+        self.identities = {_identity(real) for real in self.names} - {None}
+
+
+def lies_in(path: str | os.PathLike[str], folders: Iterable[str | os.PathLike[str]] | Places) -> bool:
     """True when ``path``, with links resolved, is one of ``folders`` or below one.
 
     Folders are also compared by identity, because a file system may accept another spelling of the
     same name (letter case, Unicode form).
     """
-    names, identities = set(), set()
-    for folder in folders:
-        real = os.path.realpath(folder)
-        names.add(real)
-        identities.add(_identity(real))
+    places = folders if isinstance(folders, Places) else Places(folders)
     real_path = Path(os.path.realpath(path))
-    identities.discard(None)
-    return any(
-        str(level) in names or _identity(level) in identities for level in (real_path, *real_path.parents)
-    )
+    return any(str(level) in places.names or _identity(level) in places.identities for level in (real_path, *real_path.parents))
 
 
 def _identity(path: str | os.PathLike[str]) -> tuple[int, int] | None:
@@ -518,6 +520,41 @@ REBUILDABLE_DIRS = ("node_modules", "__pycache__", ".pytest_cache", ".ruff_cache
 REBUILDABLE_IF_IGNORED = ("dist", "build", "coverage", ".next")
 
 
+@dataclass(frozen=True)
+class _Made:
+    """What a build tool puts into its own folder. ``beside`` are its project files, one of which lies next to the folder.
+
+    ``files`` and ``folders`` are the names that the tool gives to what lies directly in it. ``inside`` names a folder that shows the same for a
+    folder with another name. Anything else was put there by somebody.
+    """
+
+    beside: tuple[str, ...]
+    files: tuple[str, ...] = ()
+    folders: tuple[str, ...] = ("*",)
+    inside: str = ""
+
+
+_NET = ("*.csproj", "*.fsproj", "*.vbproj")
+_NET_FOLDERS = ("Debug", "Release", "x64", "x86", "ARM64")
+_GRADLE = ("settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts")
+#: In these folders everything that the tool made is rebuildable when Git ignores the folder (bounded-disk B1). No plan has to declare it.
+BUILD_FOLDERS = {
+    "target": (
+        _Made(("Cargo.toml",), ("CACHEDIR.TAG", ".rustc_info.json", ".rustdoc_fingerprint.json", ".future-incompat-report.json"), ("debug", "release", "doc", "tmp", "package"), ".fingerprint"),
+        _Made(("pom.xml",), ("*.jar", "*.jar.original", "*.war"), (
+            "classes", "test-classes", "generated-sources", "generated-test-sources", "maven-archiver", "maven-status", "surefire-reports", "failsafe-reports")),
+    ),
+    "build": (_Made(_GRADLE, folders=(
+        "classes", "distributions", "docs", "generated", "install", "intermediates", "kotlin", "libs", "outputs", "reports", "resources", "scripts", "test-results", "tmp")),),
+    ".gradle": (_Made(_GRADLE, ("*.lock", "*.probe")),),
+    ".godot": (_Made(("project.godot",), (".gdignore", "*.cfg", "*.cache", "*.bin")),),
+    "bin": (_Made(_NET, folders=_NET_FOLDERS),),
+    "obj": (_Made(_NET, ("project.assets.json", "project.nuget.cache", "*.nuget.g.props", "*.nuget.g.targets", "*.nuget.dgspec.json"), _NET_FOLDERS),),
+}
+#: What the operating system puts into folders by itself.
+_SYSTEM_FILES = (".DS_Store", "Thumbs.db", "desktop.ini")
+
+
 def is_rebuildable(
     rel: str | os.PathLike[str],
     root: str | os.PathLike[str],
@@ -525,13 +562,15 @@ def is_rebuildable(
     ignored: Collection[str],
     declared: Iterable[str] | None = None,
     extra: Collection[str] = (),
+    tree: Collection[str] = (),
 ) -> bool:
     """True when ``rel`` is, or lies in, a folder that can be made again.
 
     ``ignored`` holds the paths that Git lists as ignored, whole folders as one entry
     (``git ls-files --others --ignored --exclude-standard --directory``). ``declared`` is the task's
     ``build_outputs`` when ``rel`` lies in its owned set, otherwise None. ``extra`` holds the folder
-    names of ``rebuildable`` in the run's copy of ``kata.config``. A link never counts as a folder.
+    names of ``rebuildable`` in the run's copy of ``kata.config``. ``tree`` names files of the commit, for a checkout
+    that has lost some. A link never counts as a folder.
     """
     if isinstance(ignored, str) or isinstance(extra, str) or isinstance(declared, str):
         raise TypeError("ignored, declared and extra are collections of names, not one name")
@@ -549,11 +588,45 @@ def is_rebuildable(
             return False
         if name in REBUILDABLE_DIRS or name in extra or os.path.isfile(folder / "pyvenv.cfg"):
             return True
+        above = {"/".join(parts[:n]) for n in range(1, count + 1)}
+        if above & hidden and (made := made_in(root, "/".join(parts[:count]), tree)) is not None:
+            return parts[count] in made[0] if len(parts) > count else not made[1]
         if name in REBUILDABLE_IF_IGNORED:
-            above = {"/".join(parts[:n]) for n in range(1, count + 1)}
             if above & hidden and (outputs is None or above & outputs):
                 return True
     return False
+
+
+def made_in(root: str | os.PathLike[str], rel: str, tree: Collection[str] = ()) -> tuple[list[str], list[str]] | None:
+    """What lies directly in the output folder of a build tool: the names that the tool made, and the others. None for any other folder.
+
+    The tool makes the first ones from the source alone, without a network (bounded-disk B1). The caller makes sure that Git ignores the folder.
+    """
+    folder, above = Path(root, rel), PurePosixPath(rel).parent.as_posix()
+    for made in BUILD_FOLDERS.get(folder.name, ()):
+        if _lies_beside(folder, "" if above == "." else above, made.beside, tree):
+            with os.scandir(folder) as entries:
+                known = {entry.name: _is_made(entry, made) for entry in entries}
+            return sorted(name for name, is_made in known.items() if is_made), sorted(name for name, is_made in known.items() if not is_made)
+    return None
+
+
+def _is_made(entry: os.DirEntry, made: _Made) -> bool:
+    if not entry.is_dir(follow_symlinks=False):
+        return entry.is_file(follow_symlinks=False) and any(fnmatchcase(entry.name, name) for name in (*made.files, *_SYSTEM_FILES))
+    if any(fnmatchcase(entry.name, name) for name in made.folders):
+        return True
+    # Cargo's folder for another profile, or for another platform with the profiles in it
+    return bool(made.inside) and any(os.path.isdir(os.path.join(entry.path, *between, made.inside)) for between in ((), ("debug",), ("release",)))
+
+
+def _lies_beside(folder: Path, above: str, patterns: tuple[str, ...], tree: Collection[str]) -> bool:
+    """True when a file that fits one of ``patterns`` lies in the same folder as ``folder``, on the disk or in the commit."""
+    with os.scandir(folder.parent) as entries:
+        if any(fnmatchcase(entry.name, pattern) and entry.is_file(follow_symlinks=False) for entry in entries for pattern in patterns):
+            return True
+    start = f"{above}/" if above else ""
+    return any(name.startswith(start) and "/" not in name[len(start):] and fnmatchcase(name[len(start):], pattern) for name in tree for pattern in patterns)
 
 
 # --------------------------------------------------------------------------- #
@@ -652,7 +725,7 @@ def program_path(record: Mapping, *, environ: Mapping[str, str] | None = None) -
     entry that leads into the project. The operator named the first ones, so they win (AM-91).
     """
     inherited = (os.environ if environ is None else environ).get("PATH", "")
-    folders = project_folders(record["main"]["path"], record)
+    folders = Places(project_folders(record["main"]["path"], record))
     entries = [*(record.get("programDirs") or ()), *inherited.split(os.pathsep)]
     kept = [entry for entry in dict.fromkeys(entries) if os.path.isabs(entry) and not lies_in(entry, folders)]
     if not kept:  # an empty PATH would mean the current folder
@@ -667,7 +740,7 @@ def find_program(
     if name in ("", ".", "..") or set(name) & set('/\\:'):
         raise ValueError(f"not a plain program name: {name!r}")
     environ = os.environ if environ is None else environ
-    folders = project_folders(record["main"]["path"], record)
+    folders = Places(project_folders(record["main"]["path"], record))
     endings = [""]
     if os_name == "nt" and not PureWindowsPath(name).suffix:
         endings = [end for end in environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";") if end]
