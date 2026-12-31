@@ -70,7 +70,7 @@ Good to know:
 - **Hooks:** no Kata hook was seen to run on any surface; they were not installed for the runs above. A project hook without granted trust did not run in `codex exec`, and nothing said so.
 - **An evaluator is not prevented from writing.** A read-only setting for a worker was not enforced in `codex exec`. Kata detects changes afterwards.
 - **Not tested on any surface:** a lost connection, a long run, a large repository, and hooks in a real session.
-- **Windows and Linux:** no complete run was seen. On Windows one run stopped before its first task, because of a fault that is fixed since (AM-107); on Linux none was tried. On Windows Kata cannot confirm that a stopped worker is gone, so a replacement needs a new session.
+- **Windows and Linux:** on Windows 11 one complete run was seen, with `codex exec`: five tasks, two repairs, 185 tests. The app and the interactive CLI were not tried there, nor a killed run. On Linux no run was tried. On Windows Kata cannot confirm that a stopped worker is gone, so a replacement needs a new session.
 - At most 3 workers at a time, all Codex, all on the session's model.
 - Kata cannot see what Codex approves for workers in automatic mode, and it cannot verify who typed an answer.
 - A run starts only from the main checkout. Submodules cannot be edited during a run.

@@ -9,19 +9,19 @@
 ## Status and limits of the Codex adapter
 
 The adapter lets a Codex session conduct a Kata run. Skills are installed to `~/.agents/skills` ([`docs/SETUP.md`](../SETUP.md)). A surface counts as
-verified only after a complete Kata run on it. The trials were small, on one Mac, mostly once each.
+verified only after a complete Kata run on it. The trials were small, on one Mac and one Windows computer, mostly once each.
 
 | Surface | Status |
 |---|---|
 | Codex CLI, interactive | verified on macOS in small trials |
-| Codex CLI, `codex exec` | verified on macOS in small trials |
+| Codex CLI, `codex exec` | verified on macOS in small trials, on Windows in one |
 | Codex app | verified on macOS in small trials |
 
 What was seen on each surface is in [`adapters/codex/README.md`](../../adapters/codex/README.md).
 
 **Not verified yet:**
 
-- **Windows and Linux.** On Windows Kata cannot confirm that a stopped Codex worker is gone, so a retry needs a new session, and a Codex that is
+- **Linux, and on Windows the app and the interactive CLI.** On Windows Kata cannot confirm that a stopped Codex worker is gone, so a retry needs a new session, and a Codex that is
   installed as `codex.cmd` is refused as a worker of Claude Code.
 - **Jest.** Its report was checked against samples only, not in a real Jest project.
 - **`ruff`** was not run on the machine where the adapter was built. It runs in CI.

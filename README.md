@@ -280,7 +280,7 @@ for the cheap parts — so a gated or renamed model never breaks the loop, and n
 One shared core, delivered per platform at three honest levels. **Claude Code** is the proven,
 dogfooded home — KataHarness builds itself on it (hooks, statusline bridge, slash-commands). **Codex**
 has an adapter that lets a Codex session conduct a run (`--platform codex`): verified on macOS in small trials, in the CLI,
-`codex exec` and the app; not on Windows or Linux, and not with Jest ([limits](./docs/platforms/codex-cli.md)).
+`codex exec` and the app, and with one complete `codex exec` run on Windows; not on Linux, and not with Jest ([limits](./docs/platforms/codex-cli.md)).
 **Kiro** is installer-supported (`--platform kiro`). **Gemini CLI, GitHub Copilot, and Cursor** ship
 **recommended-config guides** (`docs/platforms/`) that map each host onto the harness contract — the
 fixed-rotation fallback is built exactly for hosts with no gauge. A platform earns "supported" by live

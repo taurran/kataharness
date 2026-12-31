@@ -247,9 +247,9 @@ def test_context_heading_gives_the_status():
     assert STATUS in heading.lower() and "NOT BUILT" not in heading
 
 
-@pytest.mark.parametrize("surface", ["Codex CLI, interactive", "Codex CLI, `codex exec`", "Codex app"])
-def test_each_surface_has_its_own_status(surface):
-    assert _row("docs/platforms/codex-cli.md", surface).split("|")[2].strip().lower() == STATUS
+@pytest.mark.parametrize(("surface", "more"), [("Codex CLI, interactive", ""), ("Codex CLI, `codex exec`", ", on windows in one"), ("Codex app", "")])
+def test_each_surface_has_its_own_status(surface, more):
+    assert _row("docs/platforms/codex-cli.md", surface).split("|")[2].strip().lower() == STATUS + more
 
 
 def test_the_unverified_parts_are_named():

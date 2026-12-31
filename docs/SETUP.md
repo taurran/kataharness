@@ -69,7 +69,7 @@ involved at all.
 | Platform | Status | What it does |
 |----------|--------|--------------|
 | **Claude Code** | ✅ Built + verified | Flat-links every skill into `~/.claude/skills/<name>` so Claude discovers them; writes `.claude-plugin/plugin.json` (so the suite is also plugin-distributable). |
-| **Codex** | ⚠️ Verified on macOS in small trials | Links every skill from Kata's installed copy into `~/.agents/skills`, where Codex looks for skills. Install with `install.sh --platform codex` (Windows: `install.ps1`); it needs `uv`. Status and limits: [`docs/platforms/codex-cli.md`](./platforms/codex-cli.md). |
+| **Codex** | ⚠️ Verified on macOS in small trials, on Windows in one | Links every skill from Kata's installed copy into `~/.agents/skills`, where Codex looks for skills. Install with `install.sh --platform codex` (Windows: `install.ps1`); it needs `uv`. Status and limits: [`docs/platforms/codex-cli.md`](./platforms/codex-cli.md). |
 | **Kiro** | ⚠️ Best-effort | Flat-links into the host skills dir you pass; the Kiro target is `.kiro/skills/`. **Verify in-host.** A native VS Code surface is a later adapter. |
 | **Quick / ACP** | Brings its own | The work/ACP host ships its own installer; KataHarness defines only the contract. |
 | _other_ | Manual | The installer prints where to copy `skills/*/<name>/` + `modules/*/<name>/`. |
