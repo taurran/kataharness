@@ -73,16 +73,17 @@ def test_the_folder_of_the_app_is_recorded_only_when_codex_is_not_found_without_
     assert codex_app.program_dirs("codex", [], lambda: None) is None
 
 
-def test_a_folder_that_is_gone_or_of_an_older_app_is_replaced(tmp_path):
+def test_only_a_folder_of_the_app_is_replaced(tmp_path):
     store = tmp_path / "WindowsApps"
     old, new, gone = program(store / "1"), program(store / "2"), str(tmp_path / "gone")
     for platform in ("codex", "claude"):
-        assert codex_app.program_dirs(platform, [gone], lambda: new) == [new]
+        assert codex_app.program_dirs(platform, [str(tmp_path / MAC)], lambda: new) == [new]
+        assert codex_app.program_dirs(platform, [gone, str(store / "0")], lambda: new, path=program(tmp_path / platform)) == [gone, new]
         assert codex_app.program_dirs(platform, [old], lambda: new) == [new]
         assert codex_app.program_dirs(platform, [new], lambda: new) is None
-        assert codex_app.program_dirs(platform, [gone], lambda: None) == []
-        assert codex_app.program_dirs(platform, [old], lambda: None) is None  # the only one that is known
-    assert codex_app.program_dirs("codex", [gone], lambda: new, path=program(tmp_path / "older")) == [new]
+        for place in (gone, old, str(store / "0")):  # krun refuses with the name of a folder that is gone
+            assert codex_app.program_dirs(platform, [place], lambda: None) is None
+    assert codex_app.program_dirs("claude", [gone], lambda: new) is None
     assert codex_app.program_dirs("codex", [], lambda: new, path=old) == [new]  # a placeholder on PATH is no program
 
 
@@ -131,11 +132,11 @@ def test_all_installs_each_host_and_says_what_came_of_it(user, monkeypatch, caps
     assert main(["--platform", "all", "--git-sha", "a"]) == 5
     assert calls == [["--platform", "all", "--git-sha", "a", "--platform", name, "--json"] for name in ("codex", "claude")]
     out, err = capsys.readouterr()
-    assert "Codex: NOT COMPLETE" in out and "Claude Code: installed" in out and "altered: p" in err and "{" not in out
+    assert "Codex: NOT INSTALLED" in out and "Claude Code: installed" in out and "altered: p" in err and "{" not in out
     results["codex"] = (0, {"ok": True})
     assert main(["--platform", "all"]) == 0
     results["claude"] = (0, {"ok": True, "set": None})  # the skills without krun
-    assert main(["--platform", "all"]) == 1
+    assert main(["--platform", "all"]) == 0 and "skills installed, but not the command krun" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("option", ["--confirm", "--uninstall", "--install-hooks", "--uninstall-hooks", "--json", "--dry-run", "--host-dir=x", "--target-dir=x"])

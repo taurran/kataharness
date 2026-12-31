@@ -25,7 +25,7 @@ URL = "https://github.com/taurran/kataharness.git"
 ENGINE = """\
 import json, os, sys
 from pathlib import Path
-# _hosts_here
+# _hosts_here --set-source
 with open(os.environ["LOG"], "a", encoding="utf-8") as log:
     log.write(json.dumps([Path("VERSION").read_text(encoding="utf-8").strip(), *sys.argv[1:]]) + "\\n")
 """
@@ -65,16 +65,17 @@ def world(tmp_path) -> SimpleNamespace:
         "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": f"url.{github.as_uri()}.insteadOf", "GIT_CONFIG_VALUE_0": URL,
     }
 
-    def run(*args: str, piped: bool = False, **more: str) -> subprocess.CompletedProcess:
+    def run(*args: str, piped: bool = False, script: str = "install", **more: str) -> subprocess.CompletedProcess:
+        path = SCRIPT.with_stem(script)
         given = {"env": {**env, **more}, "cwd": top, "capture_output": True, "text": True, "encoding": "utf-8", "errors": "replace", "check": False}
         if WINDOWS:
             start = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass"]
             if piped:
                 return subprocess.run([*start, "-Command", f"[IO.File]::ReadAllText('{SCRIPT}') | iex"], **given)
-            return subprocess.run([*start, "-File", str(SCRIPT), *args], **given)
+            return subprocess.run([*start, "-File", str(path), *args], **given)
         if piped:
             return subprocess.run(["/bin/sh", "-s", "--", *args], input=SCRIPT.read_text(encoding="utf-8"), **given)
-        return subprocess.run(["/bin/sh", str(SCRIPT), *args], **given)
+        return subprocess.run(["/bin/sh", str(path), *args], **given)
 
     def publish(version: str) -> str:
         """A new version on master that came with a merge, as pull requests do."""
@@ -158,17 +159,51 @@ def test_changed_files_are_neither_dropped_nor_installed_over(world):
     installed(world)
     world.publish("2")
     (world.home / "VERSION").write_text("mine\n", encoding="utf-8")
-    refused(world, "changed by hand", "VERSION", "--discard-local")
+    refused(world, "changed by hand", "VERSION", f"{world.home}")
     assert (world.home / "VERSION").read_text(encoding="utf-8") == "mine\n"
+    plain_git(world.home, "-c", "user.name=T", "-c", "user.email=t@example.invalid", "stash")  # as the message says
+    assert installed(world)[0] == "2" and "+mine" in plain_git(world.home, "stash", "show", "-p")
 
 
-def test_an_own_commit_stops_the_install_and_stays(world):
-    installed(world)
-    world.publish("2")
+@pytest.mark.parametrize("start", ["branch", "tag", "pinned and back"])
+def test_an_own_commit_stops_the_install_and_stays(world, start):
+    if start != "branch":
+        plain_git(world.github, "tag", "v1")
+        installed(world, KATA_REF="v1")
+    if start != "tag":
+        installed(world)
     (world.home / "own.txt").write_text("mine\n", encoding="utf-8")
     plain_git(world.home, "add", "-A")
     plain_git(world.home, "-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-qm", "mine")
-    refused(world, "could not be moved", "commits of its own")
+    own, newest = world.head(), world.publish("2")
+    refused(world, "holds commits that master does not have", "switch -c my-kata")
+    plain_git(world.home, "switch", "-q", "-c", "my-kata")  # as the message says
+    assert installed(world)[0] == "2" and world.head() == newest and plain_git(world.home, "rev-parse", "my-kata") == own
+
+
+def test_a_file_of_the_user_in_the_way_stays(world):
+    installed(world)
+    (world.github / "new.txt").write_text("Kata\n", encoding="utf-8")
+    (world.github / ".kata-settings.json").write_text("Kata\n", encoding="utf-8")
+    plain_git(world.github, "add", "-f", "new.txt", ".kata-settings.json")
+    world.publish("2")
+    for name in ("new.txt", ".kata-settings.json"):  # not known to Git, and ignored
+        (world.home / name).write_text("mine\n", encoding="utf-8")
+        refused(world, "could not be moved")
+        assert (world.home / name).read_text(encoding="utf-8") == "mine\n"
+        (world.home / name).unlink()
+    assert installed(world)[0] == "2"
+
+
+def test_the_updater_works_after_a_home_that_was_cloned_from_a_tag(world):
+    plain_git(world.github, "tag", "v1")
+    installed(world, KATA_REF="v1")
+    installed(world)
+    newest = world.publish("2")
+    done = world.run(script="update")
+    assert done.returncode == 0, done.stdout + done.stderr
+    (call,) = world.calls()
+    assert world.head() == newest and call[0] == "2" and call[call.index("--platform") + 1] == "all"
 
 
 def test_another_branch_of_the_home_keeps_its_commits(world):
@@ -211,7 +246,9 @@ def test_a_folder_that_the_user_names_is_used_as_it_is(world, name):
     installed(world)
     world.publish("2")
     before = world.head()
-    assert installed(world, **{name: str(world.home)})[0] == "1" and world.head() == before
+    done = world.run(**{name: str(world.home)})
+    assert done.returncode == 0 and world.calls()[0][0] == "1" and world.head() == before
+    assert ("KATA_HOME is set" in done.stdout + done.stderr) == (name == "KATA_HOME")
     assert name != "KATA_SRC" or world.synced == []
 
 
@@ -225,11 +262,19 @@ def test_a_platform_that_is_given_is_kept(world, args):
     assert installed(world, *args) == ["1", *args]
 
 
-def test_an_older_engine_is_not_asked_for_all(world):
+def test_an_older_engine_gets_only_what_it_knows(world):
+    installed(world)
     engine = world.github / "tools" / "kata_install.py"
-    engine.write_text(ENGINE.replace("# _hosts_here\n", ""), encoding="utf-8")
+    engine.write_text(ENGINE.replace("# _hosts_here --set-source\n", ""), encoding="utf-8")
     plain_git(world.github, "commit", "-qam", "older")
-    assert installed(world) == ["1", "--platform", "claude"]
+    done = world.run()
+    assert done.returncode == 0 and world.calls() == [["1", "--platform", "claude"]]
+
+
+def test_with_json_only_the_engine_writes_to_stdout(world):
+    for _ in ("new", "again"):
+        done = world.run("--json")
+        assert done.returncode == 0 and done.stdout == "" and "kata-install" in done.stderr
 
 
 def test_a_failed_uv_sync_is_said_and_the_engine_decides(world):
@@ -246,8 +291,9 @@ def test_the_python_that_is_asked_for_has_builds_of_every_locked_package():
 
 
 def test_the_shell_and_the_powershell_script_leave_the_same_calls_alone():
-    sh, ps1 = ((REPO_ROOT / name).read_text(encoding="utf-8") for name in ("install.sh", "install.ps1"))
-    lists = re.findall(r"(--dry-run\|.*?)\) return 1", sh)
-    assert len(lists) == 2 and lists[0] == lists[1]
-    listed = re.findall(r"@\(('--dry-run'.*?)\) -contains", ps1)
-    assert [re.findall(r"'([^']+)'", one) for one in listed] == [lists[0].split("|")] * 2
+    for script in ("install", "update"):
+        sh, ps1 = ((REPO_ROOT / f"{script}{end}").read_text(encoding="utf-8") for end in (".sh", ".ps1"))
+        lists = re.findall(r"(--dry-run\|.*?)\) return 1", sh)
+        assert len(lists) == 2 and lists[0] == lists[1]
+        listed = re.findall(r"@\(('--dry-run'.*?)\) -contains", ps1)
+        assert [re.findall(r"'([^']+)'", one) for one in listed] == [lists[0].split("|")] * 2

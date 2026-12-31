@@ -68,6 +68,21 @@ wants_newest() {
     done
 }
 
+# choose_platform <engine args>: sets _default to the platform for a call that names none: every
+# host that is here, when the call can mean that and the engine in _kata_home knows the word.
+choose_platform() {
+    _default=all
+    if ! wants_newest "$@" || ! grep -q '_hosts_here' "${_kata_home}/tools/kata_install.py"; then
+        _default=claude
+    fi
+    for _arg in "$@"; do
+        case "${_arg}" in
+            --platform|--platform=*) _default="" ;;
+            --json|--host-dir|--host-dir=*|--target-dir|--target-dir=*) [ -z "${_default}" ] || _default=claude ;;
+        esac
+    done
+}
+
 # stop_refresh <reason> <what to do>
 stop_refresh() {
     printf 'kata-install: error: %s\n' "$1" >&2
@@ -76,38 +91,65 @@ stop_refresh() {
     exit 1
 }
 
+home_git() {
+    git -C "${_kata_home}" "$@"
+}
+
 refresh_home() {
     printf 'kata-install: bringing %s up to date (ref=%s) ...\n' "${_kata_home}" "${KATA_REF}" >&2
-    if [ ! -d "${_kata_home}/.git" ] || ! git -C "${_kata_home}" remote get-url origin > /dev/null; then
+    if [ ! -d "${_kata_home}/.git" ] || ! home_git remote get-url origin > /dev/null; then
         stop_refresh "${_kata_home} is not a git clone with an origin, so it cannot be brought up to date." \
             "Rename that folder and run this again to get a new clone."
     fi
     # FETCH_HEAD is what origin just answered, so a stale remote-tracking ref (D157) has no say here.
     # stdin is closed, because in `curl | sh` it is this script.
-    if ! git -C "${_kata_home}" fetch --quiet origin "${KATA_REF}" < /dev/null \
-        || ! _new=$(git -C "${_kata_home}" rev-parse --verify --quiet 'FETCH_HEAD^{commit}') \
-        || ! _old=$(git -C "${_kata_home}" rev-parse --verify --quiet HEAD); then
+    if ! home_git fetch --quiet origin "${KATA_REF}" < /dev/null \
+        || ! _new=$(home_git rev-parse --verify --quiet 'FETCH_HEAD^{commit}') \
+        || ! _old=$(home_git rev-parse --verify --quiet HEAD); then
         stop_refresh "${KATA_REF} could not be fetched from the origin of ${_kata_home}." "Look at the message of git above."
     fi
+    # A home cloned from a tag fetches only that tag. update.sh needs the branch.
+    if grep -q -F "branch '${KATA_REF}' of" "${_kata_home}/.git/FETCH_HEAD" \
+        && ! home_git rev-parse --verify --quiet "refs/remotes/origin/${KATA_REF}" > /dev/null; then
+        home_git remote set-branches --add origin "${KATA_REF}"
+    fi
+    if ! _dirty=$(home_git status --porcelain --untracked-files=no); then
+        stop_refresh "git cannot say whether files in ${_kata_home} were changed." "Look at the message of git above."
+    fi
     if [ "${_old}" = "${_new}" ]; then
-        printf 'kata-install: already up to date at %.12s\n' "${_new}" >&2
+        home_git update-ref refs/kata/installed "${_new}"
+        printf 'kata-install: already up to date at %.12s%s\n' "${_new}" "${_dirty:+, with changed files of your own}" >&2
         return 0
     fi
-    if ! _dirty=$(git -C "${_kata_home}" status --porcelain --untracked-files=no) || [ -n "${_dirty}" ]; then
+    if [ -n "${_dirty}" ]; then
         printf '%s\n' "${_dirty}" >&2
         stop_refresh "files in ${_kata_home} were changed by hand (see above)." \
-            "Commit them, or drop them with: sh \"${_kata_home}/update.sh\" --discard-local"
+            "Set them aside with: git -C \"${_kata_home}\" stash    Then run this again."
     fi
-    # On the branch that is asked for, it moves forward. Otherwise the commit is checked out and every branch stays.
-    if [ "$(git -C "${_kata_home}" symbolic-ref --quiet --short HEAD || :)" = "${KATA_REF}" ]; then
-        git -C "${_kata_home}" merge --quiet --ff-only "${_new}" >&2 || :
+    _own=0
+    _branch=$(home_git symbolic-ref --quiet --short HEAD || :)
+    if [ "${_branch}" = "${KATA_REF}" ]; then
+        # The branch that is asked for moves forward, or not at all.
+        home_git merge-base --is-ancestor HEAD "${_new}" || _own=1
+    elif [ -z "${_branch}" ] && ! home_git merge-base --is-ancestor HEAD "${_new}" \
+        && [ -z "$(home_git for-each-ref --contains HEAD --count=1)" ]; then
+        _own=1  # no branch would keep them
+    fi
+    if [ "${_own}" = "1" ]; then
+        stop_refresh "${_kata_home} holds commits that ${KATA_REF} does not have." \
+            "Keep them on a branch of their own with: git -C \"${_kata_home}\" switch -c my-kata    Then run this again."
+    fi
+    # Otherwise the commit is checked out and every branch stays.
+    if [ "${_branch}" = "${KATA_REF}" ]; then
+        home_git merge --quiet --ff-only --no-overwrite-ignore "${_new}" >&2 || :
     else
-        git -C "${_kata_home}" -c advice.detachedHead=false checkout --detach "${_new}" >&2 || :
+        home_git -c advice.detachedHead=false checkout --quiet --no-overwrite-ignore --detach "${_new}" >&2 || :
     fi
-    if [ "$(git -C "${_kata_home}" rev-parse HEAD)" != "${_new}" ]; then
+    if [ "$(home_git rev-parse HEAD)" != "${_new}" ]; then
         stop_refresh "${_kata_home} could not be moved from $(printf '%.12s' "${_old}") to $(printf '%.12s' "${_new}")." \
-            "Look at the message of git above. The folder may hold commits of its own."
+            "Look at the message of git above."
     fi
+    home_git update-ref refs/kata/installed "${_new}"  # so that a later pin knows this commit as Kata's
     printf 'kata-install: updated from %.12s to %.12s. Whatever links to this folder, such as skills of Claude Code, is new now too.\n' \
         "${_old}" "${_new}" >&2
 }
@@ -121,6 +163,7 @@ if [ -n "${KATA_SRC:-}" ]; then
 elif [ -n "${KATA_HOME:-}" ] && [ -f "${KATA_HOME}/tools/kata_install.py" ]; then
     # KATA_HOME already contains a valid harness — idempotent, no re-clone.
     _kata_home="${KATA_HOME}"
+    printf 'kata-install: KATA_HOME is set, so %s is used as it is and not brought up to date.\n' "${_kata_home}" >&2
 elif [ -f "${_KATA_DEFAULT_HOME}/tools/kata_install.py" ]; then
     # Default home present — no second clone, but it may hold an older version.
     _kata_home="${_KATA_DEFAULT_HOME}"
@@ -131,20 +174,24 @@ else
     # Clone to the default home.  The .git inside is legitimate repo metadata
     # (enables future `git pull` updates); it is not cruft.
     _kata_home="${_KATA_DEFAULT_HOME}"
-    printf 'kata-install: cloning KataHarness (ref=%s) to %s ...\n' "${KATA_REF}" "${_kata_home}"
+    printf 'kata-install: cloning KataHarness (ref=%s) to %s ...\n' "${KATA_REF}" "${_kata_home}" >&2
     git clone --branch "${KATA_REF}" --depth 1 "${_KATA_REPO_URL}" "${_kata_home}"
-    printf 'kata-install: clone complete.\n'
+    printf 'kata-install: clone complete.\n' >&2
 fi
 
 # The home that this script keeps gets its Python environment here, so that one command is enough.
 # When that fails, the engine says what cannot be installed without it.
 # uv would take the newest Python; tree-sitter has builds for 3.12 to 3.14 (tools/uv.lock).
 if [ -z "${KATA_SRC:-}" ] && [ "${_kata_home}" = "${_KATA_DEFAULT_HOME}" ] && wants_newest "$@" \
-    && [ -f "${_kata_home}/tools/uv.lock" ] && command -v uv > /dev/null 2>&1; then
+    && [ -f "${_kata_home}/tools/uv.lock" ]; then
+  if command -v uv > /dev/null 2>&1; then
     printf 'kata-install: preparing the Python environment of Kata (uv sync) ...\n' >&2
     UV_PYTHON="${UV_PYTHON:->=3.12,<3.15}" \
         uv sync --frozen --no-dev --inexact --quiet --project "${_kata_home}/tools" < /dev/null >&2 \
         || printf 'kata-install: warning: uv sync failed\n' >&2
+  else
+    printf 'kata-install: warning: uv is not installed. Codex and the command krun need it: https://docs.astral.sh/uv/\n' >&2
+  fi
 fi
 
 # --------------------------------------------------------------------------
@@ -158,17 +205,7 @@ fi
 # --------------------------------------------------------------------------
 # Step 3 — without --platform: every host that is here, when the call can mean that
 # --------------------------------------------------------------------------
-_default=all
-# An older engine (KATA_REF, KATA_HOME, KATA_SRC) does not know the word.
-if ! wants_newest "$@" || ! grep -q '_hosts_here' "${_kata_home}/tools/kata_install.py"; then
-    _default=claude
-fi
-for _arg in "$@"; do
-    case "${_arg}" in
-        --platform|--platform=*) _default="" ;;
-        --json|--host-dir|--host-dir=*|--target-dir|--target-dir=*) [ -z "${_default}" ] || _default=claude ;;
-    esac
-done
+choose_platform "$@"
 if [ -n "${_default}" ]; then
     set -- --platform "${_default}" "$@"
 fi
@@ -258,7 +295,8 @@ run_engine() {
 # All install logic lives in the engine; this script adds none of its own.
 # --------------------------------------------------------------------------
 cd "${_kata_home}"
-if find_install_root "$@"; then
+# An older version (KATA_REF) has no installed copy and does not know --set-source.
+if grep -q -e '--set-source' tools/kata_install.py && find_install_root "$@"; then
     _git_sha="unknown"
     # A .git of its own: a copy that lies inside another repository must not take that one's commit.
     if [ -e .git ] && _git_sha=$(git rev-parse --verify --quiet HEAD); then

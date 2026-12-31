@@ -49,20 +49,24 @@ def folder(platform: str = sys.platform, applications: Iterable[Path] | None = N
 def program_dirs(platform: str, recorded: list[str], find: Callable[[], str | None] | None = None, path: str | None = None) -> list[str] | None:
     """The folders to record for an install of ``platform`` without ``--program-dir``, or None when they stay as they are.
 
-    A folder that is gone goes, and so does the one of an older app. The app's folder takes its place, unless another
-    recorded folder holds ``codex``; one on ``PATH`` does not count then, because it can be an older one (AM-91, AM-95).
-    Where no folder went, the app's folder is added for Codex when there is no ``codex`` at all.
+    A recorded folder of the app that is gone, or belongs to an older app, gives way to the app's folder of today; what is
+    on ``PATH`` does not count then, because it can be an older ``codex`` (AM-91, AM-95). Every other folder stays, also one
+    that is gone: ``krun`` refuses then and names it. Codex gets the app's folder too when there is no ``codex`` at all.
     """
-    there = [place for place in recorded if os.path.isdir(place)]
-    if platform != "codex" and there == recorded and not any(map(_of_the_store, recorded)):
+    old = [place for place in recorded if _of_the_store(place) or (_of_the_app(place) and not os.path.isdir(place))]
+    if platform != "codex" and not old:
         return None
     app = (find or folder)()
-    kept = [place for place in there if not app or place == app or not _of_the_store(place)]
-    lost = len(kept) < len(recorded)
-    if app and app not in kept and (platform == "codex" or lost) and not any(shutil.which("codex", path=place) for place in kept) \
-            and (lost or not _on_path(path)):
-        kept.append(app)
-    return None if kept == recorded else kept
+    if not app:
+        return None
+    places = list(dict.fromkeys(app if place in old else place for place in recorded))
+    if platform == "codex" and app not in places and not any(shutil.which("codex", path=place) for place in places) and not _on_path(path):
+        places.append(app)
+    return None if places == recorded else places
+
+
+def _of_the_app(place: str) -> bool:
+    return Path(place).as_posix().endswith(_MAC)
 
 
 def _of_the_store(place: str) -> bool:

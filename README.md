@@ -365,8 +365,8 @@ is the machine source of truth for what exists and at what version.
 
 **Prerequisites:** `git`, and either [`uv`](https://docs.astral.sh/uv/) **or** Python 3.12+. The installer clones
 KataHarness to `~/.kata-home` (`%USERPROFILE%\.kata-home` on Windows) and installs it for **Claude Code and Codex**, whichever
-this computer has. Codex and worktrees need `uv`. **The same command updates:** it always brings the newest version, and stops
-with a message if `~/.kata-home` holds changes of your own. Run it once on each computer, then start new sessions.
+this computer has. Codex and worktrees need `uv`. **The same command updates:** it first brings `~/.kata-home` to the newest version, and stops with
+a message if that would touch changes of your own. Run it once on each computer, then start new sessions.
 
 **Windows (PowerShell):**
 ```powershell
@@ -396,7 +396,7 @@ Every command below is copy-paste ready. Windows uses the scripts in `%USERPROFI
 uses the mirrors in `~/.kata-home/`.
 
 ### ↻ Update — pull the latest engine + skills
-Fast-forwards your clone and re-links the skills. Add `--check` to preview without changing anything; set
+Fast-forwards your clone and installs again for Claude Code and Codex, whichever is there. Add `--check` to preview without changing anything; set
 `KATA_REF` to pin a branch/tag/SHA (default `master`).
 
 ```powershell

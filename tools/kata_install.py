@@ -551,6 +551,8 @@ def _build_set(platform: str, home: Path, root: Path, commit: str | None, source
 
         recorded = (install_set.read_current(root).get(platform) or {}).get("programDirs") or []
         program_dirs = codex_app.program_dirs(platform, list(recorded))
+        if program_dirs is not None:
+            print(f"note: krun looks for programs in {', '.join(program_dirs)} (before: {', '.join(recorded) or 'only on PATH'})", file=sys.stderr)
     return install_set.build(_safe_abs(source), commit, platform, python, root, program_dirs=program_dirs)
 
 
@@ -1788,10 +1790,11 @@ def _install_all(argv: list[str]) -> int:
             result = json.loads(out.getvalue())
         except ValueError:
             result = {}
-        if code == 0 and platform == "claude" and "set" in result and result["set"] is None:
-            code = 1  # the skills alone cannot run Kata; the note above says what is missing
         codes.append(code)
-        lines.append(f"  {names[platform]}: {'installed' if code == 0 else 'NOT COMPLETE, see above'}")
+        came = "installed" if code == 0 else "NOT INSTALLED, see above"
+        if code == 0 and "set" in result and result["set"] is None:
+            came = "skills installed, but not the command krun that a run needs, see above"
+        lines.append(f"  {names[platform]}: {came}")
         for item in result.get("findings", ()):
             print(f"  {item['kind']}: {item['path']}", file=sys.stderr)
     print("\nKataHarness", *lines, "Start a new session in each of them; open ones keep the old skills.", sep="\n")

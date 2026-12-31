@@ -59,11 +59,6 @@ foreach ($a in $args) {
     else { $_engineArgs += $a }
 }
 
-# Default --platform to 'claude' when not supplied (mirror install.ps1).
-if ($_engineArgs -notcontains '--platform') {
-    $_engineArgs = @('--platform', 'claude') + $_engineArgs
-}
-
 # Pass the git ref through so the engine stamps the ACTUAL ref (not hardcoded
 # "master") into .kata-version - stamp-ref honesty (DESIGN B2 --ref).
 $_engineArgs += @('--ref', $_KataRef)
@@ -313,6 +308,32 @@ function Remove-KataSource {
     if ($Folder) { Remove-Item -LiteralPath $Folder -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
+# False for calls that install nothing (the list of Get-KataInstallRoot).
+function Test-KataWantsNewest {
+    param([string[]]$EngineArgs)
+    foreach ($_a in $EngineArgs) {
+        if (@('--dry-run', '--confirm', '--uninstall', '--install-hooks', '--uninstall-hooks', '-h', '--help') -contains $_a) { return $false }
+    }
+    return $true
+}
+
+# The arguments, with a platform in front when they name none: every host that is here,
+# when the call can mean that and the engine in $KataHome knows the word.
+function Add-KataPlatform {
+    param([string]$KataHome, [string[]]$EngineArgs)
+    if ($null -eq $EngineArgs) { $EngineArgs = @() }  # $args under `irm | iex`
+    $_default = 'all'
+    if (-not (Test-KataWantsNewest $EngineArgs) -or
+        -not (Select-String -Quiet -SimpleMatch '_hosts_here' -LiteralPath (Join-Path $KataHome 'tools\kata_install.py'))) {
+        $_default = 'claude'
+    }
+    foreach ($_a in $EngineArgs) {
+        if ($_a -eq '--platform' -or $_a -like '--platform=*') { return $EngineArgs }
+        if (@('--json', '--host-dir', '--target-dir') -contains $_a -or $_a -like '--host-dir=*' -or $_a -like '--target-dir=*') { $_default = 'claude' }
+    }
+    return @('--platform', $_default) + $EngineArgs
+}
+
 function Invoke-Engine {
     param([string[]]$EngineArgs)
     # The engine + uv write informational stderr on SUCCESS (the engine's
@@ -403,6 +424,7 @@ if ($_factoryReset) {
             Assert-GitOk 'rev-parse HEAD'
         }
     }
+    $_engineArgs = @(Add-KataPlatform $_home $_engineArgs)
     Invoke-EngineWithCommit $_gitSha (@('--git-sha', $_gitSha) + $_engineArgs)
     # The engine call throws on failure and sets $global:LASTEXITCODE on success;
     # return here so the update path below does not execute after a factory reset.
@@ -484,6 +506,7 @@ if ($_newSha -ne $_remoteCommit) {
 $_nShort = $_newSha.Substring(0, [Math]::Min(12, $_newSha.Length))
 Write-Host "kata-update: advanced to $_nShort (ref: $_KataRef)"
 
+$_engineArgs = @(Add-KataPlatform $_home $_engineArgs)
 Invoke-EngineWithCommit $_newSha (@('--update', '--git-sha', $_newSha) + $_engineArgs)
 
 } finally {

@@ -30,9 +30,10 @@ arguments via `sh -s -- --platform <p> --parent-dir <dir>` or as direct argument
 `--target-dir`, and for calls that install nothing, the default platform is **claude**.
 
 **The same one-liner updates.** If `~/.kata-home` is there already, it is brought to the newest version (`KATA_REF`, default `master`)
-first. It stops, and installs nothing, when that folder is no Git clone, cannot reach its origin, or holds changed files or commits of
-your own; none of them is dropped. A folder that you name with `KATA_HOME` or `KATA_SRC` is used as it is. Skills that Claude Code
-reads through links to `~/.kata-home` are new as soon as the folder is, also after `--platform codex`.
+first. It stops, and installs nothing, when that folder is no Git clone or cannot reach its origin, and when the move would touch changed
+files of your own or leave your commits without a branch; the message says how to keep them. With nothing new to bring, it installs again
+and says if there are changed files. A folder that you name with `KATA_HOME` or `KATA_SRC` is used as it is. Skills that Claude Code reads
+through links to `~/.kata-home` are new as soon as the folder is, also after `--platform codex`.
 
 **Honest security caveat — read before piping:** `curl … | sh` and `irm … | iex` execute bytes as
 they stream — there is nothing to hash until after execution.  A checksum protects the
@@ -101,8 +102,8 @@ alone. Without that environment the install is not complete:
 - **Claude Code:** the skills are installed and the install succeeds, but its last note says that worktrees cannot be created yet.
 - **Codex:** nothing is installed, and the install fails with the first command below.
 
-**The program `codex`.** Kata finds the one of the Codex app by itself and records its folder. On Windows an update of the app moves that
-folder, and Kata then asks for a new install: run the one-liner again. `--program-dir <folder>` names another one.
+**The program `codex`.** Without a `codex` on `PATH`, Kata finds the one of the Codex app by itself and records its folder. On Windows an
+update of the app moves that folder, and Kata then asks for a new install: run the one-liner again. `--program-dir <folder>` names another one.
 
 Two commands complete an install by hand. For Claude Code write `claude` instead of `codex`:
 
@@ -199,7 +200,7 @@ irm https://raw.githubusercontent.com/taurran/kataharness/master/update.ps1 | ie
 ```
 
 Both scripts fast-forward the home to the latest ref (`master` by default; set `KATA_REF` to pin a
-tag/branch/SHA), then invoke the engine (`kata_install.py --update --git-sha <sha>`) to re-link or
+tag/branch/SHA), then, for Claude Code and Codex, whichever is there (`--platform` names one), invoke the engine (`kata_install.py --update --git-sha <sha>`) to re-link or
 re-copy skills and write a version stamp. The engine's exit code propagates.
 
 **Check for an update without applying it:**

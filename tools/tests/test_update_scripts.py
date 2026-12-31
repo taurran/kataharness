@@ -310,8 +310,8 @@ def _function(text: str, name: str) -> str:
 
 
 @pytest.mark.parametrize(("one", "other", "names"), [
-    ("install.sh", "update.sh", ("find_install_root", "export_commit", "remove_source", "run_engine")),
-    ("install.ps1", "update.ps1", ("Get-KataInstallRoot", "Export-KataCommit", "Remove-KataSource")),
+    ("install.sh", "update.sh", ("find_install_root", "export_commit", "remove_source", "run_engine", "wants_newest", "choose_platform")),
+    ("install.ps1", "update.ps1", ("Get-KataInstallRoot", "Export-KataCommit", "Remove-KataSource", "Test-KataWantsNewest", "Add-KataPlatform")),
 ])
 def test_l30_install_and_update_share_the_same_functions(one, other, names):
     for name in names:
