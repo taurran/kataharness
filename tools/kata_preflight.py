@@ -68,8 +68,10 @@ Reuse citations (verify-before-reuse — ``protocol/reuse-claims.md``)
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
+import os
 import re
 import shlex
 from collections.abc import Callable
@@ -396,7 +398,20 @@ def _load_approved_hash(approved_hash_path: Path) -> str | None:
 # Default subprocess runner (no shell=True) — mirrors kata_dispatch._subprocess_runner
 # ---------------------------------------------------------------------------
 
-def _default_runner(argv: list[str]) -> tuple[int, str, str]:
+def _program_in(root: Path, name: str, os_name: str = os.name) -> str:
+    """``name`` with the project's root in front when it names a file there. Windows would look from the caller's folder, not from ``cwd``.
+
+    A name without a folder is looked up on ``PATH`` as usual.
+    """
+    if not os.path.dirname(name):
+        return name
+    for ending in ("", ".exe") if os_name == "nt" else ("",):
+        if (root / f"{name}{ending}").is_file():
+            return str(root / f"{name}{ending}")
+    return name
+
+
+def _default_runner(argv: list[str], cwd: Path | None = None) -> tuple[int, str, str]:
     """Default real runner: ``subprocess.run(argv)`` with ``shell=False``.
 
     Mirrors ``kata_dispatch._subprocess_runner`` (name-based ref — line numbers drift).
@@ -407,10 +422,14 @@ def _default_runner(argv: list[str]) -> tuple[int, str, str]:
     ``kata_dispatch``'s choke-point placement exists to preserve (DEF-1).
     ``shell=True`` is **never** used — this is the structural guard that kills
     the ``curl|bash`` / untrusted-index injection class (LD2/LD3).
+    ``run_preflight`` passes the project's root as ``cwd``, so that a relative gate command
+    or program (``.venv/bin/python``) means the same from whatever folder it is called.
     """
     import subprocess  # noqa: PLC0415  (lazy to keep import light for pure-unit tests)
 
-    result = subprocess.run(argv, capture_output=True, text=True)  # noqa: S603
+    if cwd is not None:
+        argv = [_program_in(cwd, argv[0]), *argv[1:]]
+    result = subprocess.run(argv, capture_output=True, text=True, cwd=cwd)  # noqa: S603
     return result.returncode, result.stdout, result.stderr
 
 
@@ -938,7 +957,7 @@ def run_preflight(
         runner:
             Injectable ``(argv: list[str]) -> (exit_code: int, stdout: str, stderr: str)``.
             Used for both ``verify`` and ``install`` calls.  Default: real
-            ``subprocess.run(argv, shell=False)`` (no ``shell=True`` — LD2).
+            ``subprocess.run(argv, shell=False)`` in ``repo_root`` (no ``shell=True`` — LD2).
             Return stderr **uncapped**: this function tail-caps it at each consumer
             call site via ``_stderr_tail``, so an injected runner cannot bypass the
             cap (DEF-1; mirrors ``kata_dispatch.dispatch``'s choke-point placement).
@@ -989,7 +1008,7 @@ def run_preflight(
         real_approved_hash_p = repo_root_p / _DEFAULT_FREEZE_APPROVAL_FILENAME
 
     # --- Wire injectable defaults ---
-    real_runner: RunnerType = runner or _default_runner
+    real_runner: RunnerType = runner or functools.partial(_default_runner, cwd=repo_root_p)
     # MINOR 3: track whether a real scanner was explicitly wired.
     # When scan_required:True and no snyk_check provided, the dep loop blocks
     # with a clear "SCA scanner not wired" reason (fail-closed).
@@ -1060,8 +1079,8 @@ def run_preflight(
             "targetEnv": None,
             "warnings": [],
             "blockers": [
-                "missing freeze approval artifact — run kata-freeze to record the "
-                "approved manifest hash before kata-preflight can auto-install (LD8/H2)"
+                "missing freeze approval artifact — at the freeze, after the operator's approval, the conductor records the "
+                "approved manifest hash; before that kata-preflight cannot auto-install (LD8/H2)"
             ],
             "sandbox": "isolated",
             "cleanup": [],

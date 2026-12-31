@@ -79,7 +79,10 @@ Then ask **"what would have prevented this?"** — if the answer is architectura
 > ceiling), Phase 6's post-mortem question is the root of a **returnable verdict**. This is a NEW capability
 > formalized from the existing Phase-6 seam — `kata-diagnose` did not previously return this verdict.
 
-After the Phase-6 post-mortem, return **one** of:
+**In this dispatch you only diagnose.** Run the phases of your tier up to Phase 4, answer the post-mortem question and return the verdict with its
+evidence. Leave the project as it was: no fix, no commit, no leftover file. This goes before what the tier file says about fixing. The conductor makes the repair as a new attempt.
+
+Return **one** of:
 
 | Verdict | Meaning | Orchestrator action |
 |---|---|---|

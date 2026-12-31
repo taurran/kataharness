@@ -69,7 +69,7 @@ involved at all.
 | Platform | Status | What it does |
 |----------|--------|--------------|
 | **Claude Code** | ✅ Built + verified | Flat-links every skill into `~/.claude/skills/<name>` so Claude discovers them; writes `.claude-plugin/plugin.json` (so the suite is also plugin-distributable). |
-| **Codex** | ⚠️ Best-effort | Flat-links into the host skills dir you pass. The correct Codex target is `.agents/skills/` (or `~/.codex/skills/` on older versions) — **verify discovery in-host**; the default link dir is not yet Codex-specific. |
+| **Codex** | ⚠️ Verified on macOS in small trials, on Windows in one | Links every skill from Kata's installed copy into `~/.agents/skills`, where Codex looks for skills. Install with `install.sh --platform codex` (Windows: `install.ps1`); it needs `uv`. Status and limits: [`docs/platforms/codex-cli.md`](./platforms/codex-cli.md). |
 | **Kiro** | ⚠️ Best-effort | Flat-links into the host skills dir you pass; the Kiro target is `.kiro/skills/`. **Verify in-host.** A native VS Code surface is a later adapter. |
 | **Quick / ACP** | Brings its own | The work/ACP host ships its own installer; KataHarness defines only the contract. |
 | _other_ | Manual | The installer prints where to copy `skills/*/<name>/` + `modules/*/<name>/`. |
@@ -80,6 +80,45 @@ On Windows without **Developer Mode** (or admin), symlinks aren't permitted, so 
 copy** — which works fine, but means you should **re-run the installer after you update KataHarness**
 to refresh the copied skills. Enable Developer Mode (Settings → Privacy & security → For developers)
 to get auto-updating symlinks instead.
+
+### Kata's installed copy and `krun`
+For Claude Code and Codex, `install.sh` and `install.ps1` also copy the installed commit to `~/.kata-install/sets/<platform>-<commit>/`,
+with its own Python environment. `--install-root <dir>` changes the parent folder. Uncommitted edits in the harness home are not part of the
+copy. It holds the Kata command, `krun`: the program that does a run's local Git work (worktrees, checks, commits, merges and cleanup). It has
+no push. `krun` is not on your `PATH`; the conductor starts it from the copy. On Claude Code the skills stay linked to the harness home. On
+Codex they come from the copy.
+
+**Install.** The copy needs `uv` and the harness home's own Python environment, `tools/.venv`. A new clone does not have that
+environment yet, so the first install is not complete:
+
+- **Claude Code:** the skills are installed and the install succeeds, but its last note says that worktrees cannot be created yet.
+- **Codex:** nothing is installed, and the install fails with the first command below.
+
+Two commands complete it. For Claude Code write `claude` instead of `codex`:
+
+```sh
+uv sync --frozen --project "$HOME/.kata-home/tools"
+KATA_SRC="$HOME/.kata-home" sh "$HOME/.kata-home/install.sh" --platform codex
+```
+
+```powershell
+uv sync --frozen --project "$env:USERPROFILE\.kata-home\tools"
+$env:KATA_SRC = "$env:USERPROFILE\.kata-home"; & "$env:USERPROFILE\.kata-home\install.ps1" --platform codex
+```
+
+Starting `tools/kata_install.py` yourself, as in the manual path above, makes no copy: Claude Code then has no `krun`, and Codex is not installed.
+
+**Reinstall.** Run the same install command again, or `sh ~/.kata-home/update.sh --platform codex`. Pulling or editing the harness home does not
+change the copy. Every `krun` call compares the copy with the hashes recorded at install and stops if a file differs; then reinstall. If a
+Codex skill in `~/.agents/skills` was changed by hand, the install stops too: `--replace-altered` overwrites it.
+
+**Uninstall.** `sh ~/.kata-home/uninstall.sh --platform codex` removes the skills from `~/.agents/skills` and the copy. If you installed Kata's Codex
+hooks, remove them first, because they start files of the copy:
+`"$HOME/.kata-home/tools/.venv/bin/python" "$HOME/.kata-home/tools/kata_install.py" --uninstall-hooks --platform codex`. With `--platform claude`
+the uninstaller removes the copy for Claude Code.
+
+**Packages of your project.** Kata installs them with npm and `uv` only, and asks first. With pnpm, Yarn, Bun, or Python without a `uv.lock`, you
+install them yourself; Kata checks and links what is there.
 
 ### `$KATA_HOME`
 By default the harness finds its own install location. To pin it explicitly (CI, multiple installs),
@@ -314,7 +353,8 @@ uv run python tools/kata_install.py --uninstall --platform claude \
 ```
 
 The uninstaller removes:
-- Flat-linked skills from the host skills directory (e.g. `~/.claude/skills/kata-*`)
+- Flat-linked skills from the host skills directory (e.g. `~/.claude/skills/kata-*`; for Codex `~/.agents/skills/kata-*`)
+- Kata's installed copy for that platform (§1, *Kata's installed copy and `krun`*)
 - `.kata-settings.json`
 - The `<!-- kata:begin … kata:end -->` router stanza from `<target-dir>/AGENTS.md`
 

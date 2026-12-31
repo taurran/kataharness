@@ -687,8 +687,7 @@ def test_mutation_proof_threshold_comparison():
 
     Asserted line (exact, 8-space indent):
         '        if count >= threshold:'
-    If this line is removed, Python raises IndentationError (orphaned body)
-    → module import fails → recurrences tests go red → nonVacuous=True.
+    The file would not parse without this line, so `if False:` takes its place (AM-110) → recurrences tests go red → nonVacuous=True.
     """
     import mutation_run
 
@@ -712,8 +711,7 @@ def test_mutation_proof_dotdot_guard():
 
     Asserted line (exact, 4-space indent):
         '    if any(part == ".." for part in p.parts):'
-    If this line is removed, Python raises IndentationError (orphaned raise)
-    → module import fails → dotdot test goes red → nonVacuous=True.
+    The file would not parse without this line, so `if False:` takes its place (AM-110) → dotdot test goes red → nonVacuous=True.
     """
     import mutation_run
 

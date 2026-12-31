@@ -660,7 +660,7 @@ def test_mutation_proof_run_id_ts_fallback():
 
     Asserted line (exact, 12-space indent):
         '            identity = m.get(fallback_key)'
-    Removed → orphaned `else:` body → IndentationError on import →
+    Removed → orphaned `else:` body → no valid file, so another line takes its place (AM-110) →
     test_legacy_three_distinct_ts_actionable goes red.
     """
     import mutation_run
@@ -673,20 +673,20 @@ def test_mutation_proof_run_id_ts_fallback():
 
 
 def test_mutation_proof_blank_run_id_guard():
-    """(a3) Removing the blank/whitespace run_id guard re-opens the silent-suppression.
+    """(a3) Without the guard line a run_id no longer decides what one run is.
 
     Asserted line (exact, 8-space indent):
         '        if isinstance(rid, str) and rid.strip():'
-    Removed → orphaned `identity = rid` body → IndentationError on import →
-    test_blank_run_id_distinct_ts_actionable goes red. (Proves the blank-guard
-    line is load-bearing: without it, a blank run_id is non-None and collapses a
-    cluster to one run, suppressing detection.)
+    The file would not parse without it, so `if False:` takes its place (AM-110) → every
+    run_id counts as blank and each ts as a run of its own → test_distinct_run_counts_shared_run_id_counts_one
+    goes red. That a blank run_id itself falls back to ts is tested directly, by
+    test_blank_run_id_distinct_ts_actionable.
     """
     import mutation_run
 
     asserted_line = "        if isinstance(rid, str) and rid.strip():"
     verdict = mutation_run.prove_non_vacuous(
-        _src(), asserted_line, _cmd("test_blank_run_id_distinct_ts_actionable")
+        _src(), asserted_line, _cmd("test_distinct_run_counts_shared_run_id_counts_one")
     )
     assert verdict["nonVacuous"] is True, f"blank run_id guard not load-bearing: {verdict}"
 
@@ -715,7 +715,7 @@ def test_mutation_proof_handled_skip():
 
     Asserted line (exact, 8-space indent):
         '        if key in handled_keys:'
-    Removed → orphaned `continue` → IndentationError on import →
+    Removed → orphaned `continue` → no valid file, so another line takes its place (AM-110) →
     test_handled_proposed_cluster_excluded goes red.
     """
     import mutation_run
@@ -732,7 +732,7 @@ def test_mutation_proof_threshold_comparison():
 
     Asserted line (exact, 8-space indent):
         '        if distinct_runs >= threshold:'
-    Removed → orphaned results.append block → IndentationError on import →
+    Removed → orphaned results.append block → no valid file, so another line takes its place (AM-110) →
     test_threshold_comparison_exact goes red.
     """
     import mutation_run
@@ -749,7 +749,7 @@ def test_mutation_proof_dotdot_guard():
 
     Asserted line (exact, 4-space indent):
         '    if any(part == ".." for part in p.parts):'
-    Removed → orphaned raise → IndentationError on import →
+    Removed → orphaned raise → no valid file, so another line takes its place (AM-110) →
     test_append_handled_raises_on_dotdot goes red.
     """
     import mutation_run

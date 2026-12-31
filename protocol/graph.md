@@ -14,6 +14,7 @@ Per-branch structural map produced by `kata-graph`, read by grill/plan. Machine 
 | `hash` | content hash | REQUIRED |
 | `rank` | float PageRank | REQUIRED — computed on every floor build |
 | `lang` | string | OPTIONAL |
+| `declaration` | `true` | OPTIONAL — only on a TypeScript declaration file (`.d.ts`, `.d.mts`, `.d.cts`) |
 | `community` | int | OPTIONAL — oracle-only |
 
 ### `symbol` node
@@ -24,7 +25,7 @@ Per-branch structural map produced by `kata-graph`, read by grill/plan. Machine 
 | `kind` | `"symbol"` | REQUIRED |
 | `path` | repo-relative | — |
 | `name` | string | — |
-| `symKind` | enum: `function\|class\|method\|interface\|type\|constant\|other` | REQUIRED |
+| `symKind` | enum: `function\|class\|method\|interface\|type\|enum\|constant\|other` | REQUIRED |
 | `span` | `[startLine, endLine]`, 1-indexed inclusive | REQUIRED |
 | `hash` | content hash | — |
 | `rank` | float PageRank | REQUIRED |
@@ -45,6 +46,14 @@ Targets: `def` file→symbol; `ref`/`call` symbol→symbol; `import` **file→fi
 ## `meta`
 
 `{ backend, repoHash, generatedAt }` — `backend ∈ tree-sitter|grep-reduced|graphify`. (Do NOT include `seedSymbols` — it is a use-time projection input, never cached.)
+
+Three OPTIONAL fields say what the graph does not cover. Each is written only when it has an entry, and sorted:
+
+| Field | Value | Meaning |
+|---|---|---|
+| `unresolvedImports` | `[{ path, import }]` | TypeScript imports that match an alias in a tsconfig but no file, or that a tsconfig which cannot be read may define |
+| `unparsedFiles` | `[path]` | TypeScript and tsconfig files that could not be read or parsed, and tsconfig files that another one extends or references but that are not there. A source file still has its `file` node, but no symbols and no edges of its own |
+| `unmappedFiles` | `{ "<.ext>": count }` | Source files in languages that the graph does not read, counted by extension |
 
 ## Backends
 

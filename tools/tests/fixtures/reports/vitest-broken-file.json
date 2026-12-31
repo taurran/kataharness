@@ -1,0 +1,44 @@
+{
+  "numFailedTestSuites": 2,
+  "numFailedTests": 1,
+  "numPassedTestSuites": 0,
+  "numPassedTests": 0,
+  "numPendingTestSuites": 0,
+  "numPendingTests": 0,
+  "numTodoTests": 0,
+  "numTotalTestSuites": 2,
+  "numTotalTests": 1,
+  "startTime": 1000,
+  "success": false,
+  "testResults": [
+    {
+      "assertionResults": [],
+      "endTime": 1002,
+      "message": "Cannot find module './missing'",
+      "name": "/project/web/a.test.ts",
+      "startTime": 1000,
+      "status": "failed"
+    },
+    {
+      "assertionResults": [
+        {
+          "ancestorTitles": [],
+          "duration": 1,
+          "failureMessages": [
+            "AssertionError: expected 1 to be 2"
+          ],
+          "fullName": "b ok",
+          "meta": {},
+          "status": "failed",
+          "tags": [],
+          "title": "b ok"
+        }
+      ],
+      "endTime": 1002,
+      "message": "",
+      "name": "/project/web/b.test.ts",
+      "startTime": 1000,
+      "status": "failed"
+    }
+  ]
+}

@@ -6,7 +6,7 @@ description: >-
   manifest-hash checked), records installs to the machine-global D-registry, probes the target environment,
   and emits .kata/preflight.json. Default-FAIL; never tiered (D29/D33).
 license: Apache-2.0
-version: 0.4.0
+version: 0.4.1
 category: coordinate
 status: beta
 agnostic: true
@@ -163,7 +163,8 @@ re-implement engine logic here — call the engine.
 **Public engine surfaces (verify-before-reuse — `protocol/reuse-claims.md`; cited by stable symbol name,
 not line number, per the cite-by-anchor discipline — line numbers drift, names don't):**
 
-- `run_preflight(repo_root, *, kata_config, runner, snyk_check, sandbox_check, home_dir, approved_hash_path, project_path, branch) -> dict`
+- `run_preflight(repo_root, *, kata_config, runner, snyk_check, sandbox_check, home_dir, approved_hash_path, project_path, branch) -> dict`. Pass `repo_root` as an absolute path.
+  The engine's own runner starts every program there; a `runner` of your own must do the same.
   — the deterministic PRE-FLIGHT engine. Returns the N3 `preflight.json` schema dict.
 - `preflight_required(repo_root) -> bool` — True iff `kata.dependencies.json` is present at `repo_root`.
   Used by `kata-orchestrate` Preconditions (N5) to determine whether the gate applies.
@@ -204,7 +205,8 @@ Call `preflight_required(repo_root)`.
 `run_preflight` reads the manifest bytes once, computes their SHA-256, and parses those same bytes (no
 re-read — TOCTOU-safe), comparing the hash to the approved hash at the default artifact path
 `kata.freeze-approval.json` at repo root
-(not under `.kata/`; overridable via `approved_hash_path`). **Mismatch ⇒ `blocked` + escalate; the
+(not under `.kata/`; overridable via `approved_hash_path`). The conductor wrote it at the freeze, after the operator's approval
+([[kata-design-doc]], item 8). If it is missing, never write it here to get past the gate. **Mismatch ⇒ `blocked` + escalate; the
 engine returns before any install.**
 
 This mechanism **detects post-freeze manifest drift** — the loop cannot silently change what it installs

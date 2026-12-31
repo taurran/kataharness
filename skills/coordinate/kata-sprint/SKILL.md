@@ -7,7 +7,7 @@ description: >-
   freeze the next sprint plan, and hand back to the orchestrator. Use only for delivery.shape == incremental;
   it composes existing skills and never reimplements them, and never touches the sprint-blind orchestrator.
 license: Apache-2.0
-version: 0.1.0
+version: 0.2.0
 category: coordinate
 status: beta
 agnostic: true
@@ -36,12 +36,29 @@ A **thin** coordinator for the boundary between sprints (sprint-cadence D80). Th
 > [[kata-evaluate]], [[kata-review]], [[kata-grill]] (delta-mode), blast-radius — and **never edits or bypasses
 > [[kata-orchestrate]]**, which stays *sprint-blind*. Delivery-awareness lives only in HANDOFF-phase routing.
 
+## One run for the whole series
+
+A sprint series is **one run**: one run id, one lock, one integration branch and one integration worktree, until the final
+sprint is closed. Each sprint is built and gated on that branch, and the next sprint starts from the last passing one.
+
+- **Between sprints** run `krun sweep`, not `krun close`. It clears what is finished and leaves the run open. `krun close` belongs to
+  the final sprint ([[kata-closeout]]). Until then a push block, if one was set, stays in place ([[kata-gitops]]).
+- **A new session at a boundary** takes the run over through the resume flow in [[kata-orient]]. It does not begin another run.
+- **The next sprint's plan** gets task ids that no earlier sprint of the run used. Write it in the integration worktree, not in the
+  main checkout. Then, in this order:
+  1. `krun start-checks --plan <plan>`. Repeat it after each answer until it exits 0. It does not run the project's tests again,
+     because the evaluation has just done that. It is refused with `already-frozen` unless the last sprint has passed, and says why.
+  2. The freeze commit with that plan, as [[kata-orchestrate]] § Run start describes it. From then on this is the plan of the run.
+     A plan that `start-checks` has not checked never becomes the plan of the run. Do not go around that.
+  3. The first `krun task-start`. There is no second `krun begin`.
+
 ## Two sides of a boundary
 
 ### Stop-side — close a green sprint
 1. **Verify the sprint gate is green** — read the [[kata-evaluate]] verdict (the default-FAIL gate, D22, never
    re-computed here). A **red** sprint is **not** a boundary — it routes through escalation (`protocol/escalation.md`
-   red-sprint routing, D51/D52). Only proceed when green.
+   red-sprint routing, D51/D52). Only proceed when green. Green means `PASS`. A sprint that ended `UNVERIFIED` is neither green nor
+   red: write its report and handoff with that word, then STOP and let the human decide. Never continue on your own.
 2. **Compose the report** — [[kata-report]] writes the one-page per-sprint report into the tier-2 durable trail.
 3. **Compose the boundary handoff** — [[kata-handoff]] writes the boundary-variant handoff (gate numbers + sprint
    index + any drift-labelling), per `protocol/handoff.md`. A boundary handoff **supersedes** a coincident
@@ -56,7 +73,7 @@ A **thin** coordinator for the boundary between sprints (sprint-cadence D80). Th
   approval** (`AskUserQuestion`). Approval is **never inferred** from state. The *only* exception:
   `delivery.boundary == "auto-continue-while-green"` **AND** every one of
   **{ gate green ∧ no open escalations ∧ no pending corrections ∧ no G3 tertiary drift }** holds (an AND-gate;
-  the moment any is false ⇒ stop and ask). A boundary CONSULT may **never** flip `stop → continue` while that
+  the moment any is false ⇒ stop and ask). The gate is green only when its verdict is `PASS`; `UNVERIFIED` always stops. A boundary CONSULT may **never** flip `stop → continue` while that
   set is not fully satisfied (sprint-cadence §9, subordinate to the GB6 AND-gate).
 - **G2 — drift labelling.** Classify each requested change by **reach**: *next-sprint-plan* /
   *roadmap-reshape* / *DESIGN-amendment*. A change that is **drift from a frozen artifact** must be flagged and

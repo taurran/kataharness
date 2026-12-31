@@ -16,8 +16,8 @@ design-doc was incomplete; go back, don't decide in the plan.
 Decompose by **vertical tracer-slices** — each task cuts through the layers it needs end-to-end (mattpocock
 to-issues; [[kata-tdd]] "vertical slices, never horizontal"). THEN take each slice's touched files as its
 ownership set. **File-ownership is the isolation mechanism, not the decomposition axis** — never carve
-horizontal layer-tasks just to make files disjoint. If two vertical slices genuinely share a file, sequence
-them in the DAG (one wave after another) rather than splitting into horizontal layers.
+horizontal layer-tasks just to make files disjoint. If two vertical slices genuinely share a file, one file has one owner:
+make them one task, or give the shared part a file and an owner of its own that the others wait for.
 
 ## The load-bearing property: DISJOINT file ownership
 
@@ -29,14 +29,60 @@ the file; never let ownership overlap.
 ## Structure (frontmatter the orchestrator reads)
 
 ```yaml
-ownership:      { T1: [files...], T2: [files...], ... }   # disjoint across all tasks
-waves:          { wave1: [T1], wave2: [T2, T3], ... }     # parallelizable sets
-depends_on:     { T2: [T1], T3: [T1], T4: [T1, T2] }      # the DAG
-builds_against: { D1: ["C1@<64-hex surfaceHash>"] }       # dependent -> contract pins (OPTIONAL)
+---
+status: FROZEN
+ownership:                                    # disjoint across all tasks
+  T1: ["web/src/cart.ts", "web/src/cart.test.ts"]
+  T2: ["tools/report.py", "tools/tests/test_report.py"]
+  T3: ["web/src/total.ts", "web/src/total.test.ts"]
+  T4: ["web/package.json", "web/package-lock.json"]
+waves: { wave1: [T4], wave2: [T1, T2], wave3: [T3] }   # parallelizable sets
+depends_on: { T1: [T4], T3: [T1] }            # the DAG
+verify:                                       # how each task is checked
+  T1: [ {runner: "web", args: ["web/src/cart.test.ts"]} ]
+  T2: [ {runner: "tools", args: ["tools/tests/test_report.py"]}, {command: "uv run --directory tools ruff check report.py"} ]
+  T3: [ {runner: "web", args: ["web/src/total.test.ts"]} ]
+  T4: [ {command: "npm --prefix web ls"} ]
+build_outputs: { T1: ["web/dist/"] }          # ignored files that a task makes (OPTIONAL)
+fixes_tests: { T3: ["web/src/total.test.ts::total > adds an item"] }   # tests that fail today (OPTIONAL)
+installs: [T4]                                # tasks that install packages (OPTIONAL)
+---
 ```
+
+`builds_against` is one more optional key, for contract pins; see *Contract edges* below. `status` starts with `FROZEN` only once the
+plan is frozen.
 
 Derive waves from the DAG: a wave is the set of tasks whose dependencies are all satisfied and whose file
 sets are disjoint. Sequential single-task waves are fine; parallel waves are the payoff.
+
+## Checks, build outputs and installs
+
+Four optional keys. `krun` reads them from the frozen plan and refuses the plan if one is wrong. Each may name only tasks that
+`ownership` has. A plan without them works on Claude Code as before.
+
+- **`verify`:** per task, a list of checks, **required for every task when Codex builds**. Each entry has either `runner`, with
+  optional `args`, or `command`, and nothing else. `runner` is the `id` of an entry in `testRunners` of `kata.config`; a runner
+  that is not declared there is refused. Prefer it for Vitest, Jest and pytest, because Kata then knows the result of each test. Write paths in `args`
+  from the top of the project, also when the runner has a `cwd`. A `command` runs at the top of the project, and only its exit
+  code counts.
+- **`build_outputs`:** per task, files or folders that the task makes and Git ignores, as paths without `*` or `..`. An ignored
+  file that is not named stops the commit until somebody decides about it.
+- **`fixes_tests`:** per task, the ids of tests that fail at the start and that this task repairs. An id belongs to one task only. For
+  Vitest and Jest an id is `<path>::<describe titles and test title joined with " > ">`; for pytest it is the node id. Name only
+  tests that you saw fail. The operator is asked about each; never recommend an answer that hides a failure.
+- **`installs`:** the tasks that add, change or remove packages. Such a task runs alone, and so does every task that owns a
+  `package.json` or a lockfile, so give it its own wave. Kata installs with npm and `uv` only, after the operator approved exactly what was
+  shown. With any other package manager the operator installs; say so in the task.
+
+**Files of Git hooks, when Codex builds.** A task may own the hook files themselves, but not other files in the hook folder that
+they call: the plan is refused otherwise. The run uses the hooks as they were at its start, so no task can rely on a hook that this run changes.
+
+## A frozen plan does not change
+
+After the freeze commit the run accepts no other plan, on both hosts: `krun` refuses it with `other-plan`. The one exception is the
+contract commit, in which the provider's changed contract gets its new hash. Any other change of the plan needs a new run: tell the operator what has
+to change, and let them decide about closing the open run. The plan of the next sprint of a series is a new plan, not a change: it comes after a sprint that has
+passed ([[kata-sprint]]), and uses no task id of an earlier sprint. Before the freeze commit you may correct the plan freely.
 
 ## Contract edges (`builds_against`) — Freeze/Float M1
 
@@ -53,6 +99,9 @@ builds_against: { D1: ["C1@<64-hex surfaceHash>"] }
   import namespace and the dangling-import scan's base-module candidates well-defined. It is
   **sentinel-EXEMPT**: it may be empty namespace glue, and requiring a body-less sentinel there would make
   retirement ambiguous.
+- **A TypeScript contract** has an `index.ts` at the top of that folder instead. Write the type of every exported value; without it
+  the hash is refused. The stub marker is `// KATA-CONTRACT-STUB`. Avoid `export type * from`, `in out` type parameters,
+  `export … from … with {…}` and `export import x = require()`: the parser rejects them. Otherwise the rules here apply to both languages.
 - **The PROVIDER owns the contract dir.** It appears in the provider task's `ownership:` (one writer). The
   dependent NEVER writes `contracts/<id>/` — it only imports it.
 - **Stub materialization is the plan-guardian's ([[kata-orchestrate]]) job, AT FREEZE, before any worker
@@ -91,7 +140,7 @@ edge list in `kata.graph.json` (built by [[kata-graph]]).
 - **owns** — its exact file set (a subset of the partition).
 - **read_first** — the DESIGN sections, closest code analogs, and conventions to load before editing.
 - **action** — what to build, specifically, tied to the LOCKED decisions (quote them; never paraphrase a
-  classification or magnitude — restate verbatim so a worker can't drift).
+  classification or magnitude — restate verbatim so a worker can't drift). Quote the decision's scope with it.
 - **verify** — the runnable, default-FAIL command(s) that prove the task done.
 - **acceptance_criteria** — falsifiable checks a fresh-context evaluator can confirm.
 - **estimate** *(OPTIONAL, minutes)* — a per-task time estimate feeding the M4 slack signal (A1-Q3, the
@@ -141,8 +190,9 @@ quantum, clamped by the 0.80 hard cap of the worker window.
 - The DAG is acyclic and every task is reachable.
 - Any "reuses / composes / already exists" claim in `read_first` or `action` obeys `protocol/reuse-claims.md` —
   the surface is cited with a concrete `file:line`, or the capability is labeled NEW.
-- The Dependency Manifest (`kata.dependencies.json`) is present at freeze per `protocol/dependencies.md` (D29);
-  the PRE-FLIGHT phase provisions the approved set before `kata-orchestrate` dispatches.
+- If the DESIGN names external dependencies, the Dependency Manifest (`kata.dependencies.json`) is present at freeze per
+  `protocol/dependencies.md` (D29); the PRE-FLIGHT phase provisions the approved set before `kata-orchestrate` dispatches. If the
+  DESIGN says that there are none, there is no manifest and PRE-FLIGHT is not required. If it says neither, the freeze fails.
 - Any per-task `estimate:` present is numeric (minutes); a present-but-non-numeric `estimate:` **fails the
   freeze** (A1-Q3 freeze-time validation — bootstrap does not validate plans, so the freeze is the gate).
 - Any per-task `class:` present is one of `code | research | debug`; an unknown value **fails the freeze**

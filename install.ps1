@@ -10,6 +10,8 @@
         irm https://raw.githubusercontent.com/taurran/kataharness/master/install.ps1 | iex
         # with args (download-then-run path — also checksum-verifiable):
         irm .../install.ps1 -OutFile install.ps1; .\install.ps1 --platform claude
+        # Codex skills go to ~/.agents/skills, where Codex looks for them:
+        .\install.ps1 --platform codex
 
     ENVIRONMENT VARIABLES
         KATA_HOME        reuse an existing harness home (skip the clone)
@@ -25,7 +27,7 @@
         verify its SHA, then execute); it does NOT protect the piped form.
         Mitigations shipped here:
           • stable URL (raw.githubusercontent.com/taurran/kataharness/master/…)
-          • short, readable script
+          • readable script
           • KATA_REF env var for version-pinning to a specific tag or commit
         Audit-friendly alternatives:
           • git clone https://github.com/taurran/kataharness.git  (inspect first)
@@ -35,6 +37,10 @@
 
     All positional/named arguments are forwarded to tools/kata_install.py.
     Defaults --platform to 'claude' when no --platform arg is supplied.
+    For claude and codex the script adds --git-sha <commit> --set-source <folder>:
+    the commit of the harness home, and its files, exported with git archive into the
+    install root (--install-root, default ~/.kata-install) and removed afterwards.
+    Uncommitted edits in the harness home are not part of what is copied there.
 .NOTES
     Requires PowerShell 5.1+ (ships with Windows 10/11).
     Requires git for the clone path; uv or Python 3.12+ to run the engine.
@@ -106,12 +112,97 @@ if ($args -notcontains '--platform') {
 }
 
 # --------------------------------------------------------------------------
-# Steps 4–5 — locate Python → invoke engine → propagate exit code
+# Kata's installed copy of one commit (codex-host-parity DESIGN L30; same as in
+# the .sh scripts)
+#
+# Claude Code gets the krun command from it, Codex also the skills. It is made
+# from the files of a commit, never from this working folder, so uncommitted
+# edits stay out. Git runs here; the engine never starts it.
+# --------------------------------------------------------------------------
+
+# The install root when this call installs for Claude Code or Codex. Nothing for
+# every other platform and verb.
+function Get-KataInstallRoot {
+    param([string[]]$EngineArgs)
+    $_root = Join-Path $env:USERPROFILE '.kata-install'
+    $_platform = ''
+    $_previous = ''
+    foreach ($_a in $EngineArgs) {
+        if ($_previous -eq '--platform') { $_platform = $_a }
+        elseif ($_previous -eq '--install-root') { $_root = $_a }
+        if ($_a -like '--platform=*') { $_platform = $_a.Substring('--platform='.Length) }
+        elseif ($_a -like '--install-root=*') { $_root = $_a.Substring('--install-root='.Length) }
+        elseif (@('--dry-run', '--confirm', '--uninstall', '--install-hooks', '--uninstall-hooks', '-h', '--help') -contains $_a) { return }
+        $_previous = $_a
+    }
+    if (@('claude', 'codex') -contains $_platform) { return $_root }
+}
+
+# Puts the files of a commit into a new folder .source-* in the install root and
+# returns it. Not in a temporary folder, because a sandboxed Codex worker can write
+# there (AM-48). Returns nothing when that fails; the engine then says what cannot
+# be installed.
+function Export-KataCommit {
+    param([string]$Commit, [string]$InstallRoot)
+    $_folder = $null
+    $_prevEAP = $ErrorActionPreference
+    try {
+        $null = New-Item -ItemType Directory -Force -Path $InstallRoot
+        $_new = Join-Path $InstallRoot ('.source-' + [guid]::NewGuid().ToString('N').Substring(0, 12))
+        $null = New-Item -ItemType Directory -Path $_new
+        $_folder = (Resolve-Path -LiteralPath $_new).ProviderPath
+        $_zip = Join-Path $_folder '.kata.zip'
+        # stderr must not end the script under Stop preference; the exit code decides.
+        $ErrorActionPreference = 'Continue'
+        & git archive --format=zip "--output=$_zip" $Commit 2>&1 | ForEach-Object { Write-Host "$_" }
+        $_code = $LASTEXITCODE
+        $ErrorActionPreference = 'Stop'
+        if ($_code -ne 0) { throw "git archive failed (exit $_code)" }
+        Expand-Archive -LiteralPath $_zip -DestinationPath $_folder
+        Remove-Item -LiteralPath $_zip -Force
+        return $_folder
+    } catch {
+        Write-Host "kata-install: warning: could not export commit $Commit to ${InstallRoot}: $_"
+        Remove-KataSource $_folder
+    } finally {
+        $ErrorActionPreference = $_prevEAP
+    }
+}
+
+function Remove-KataSource {
+    param([string]$Folder)
+    if ($Folder) { Remove-Item -LiteralPath $Folder -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
+# --------------------------------------------------------------------------
+# Steps 4–5 — export the commit → locate Python → invoke engine → propagate exit code
 # All install logic lives in the engine; this script adds none of its own.
 # --------------------------------------------------------------------------
 $_OrigLocation = Get-Location
+$_Source = $null
 Set-Location "$_KataHome"
 try {
+    $_InstallRoot = Get-KataInstallRoot $_PassArgs
+    if ($_InstallRoot) {
+        $_GitSha = $null
+        # A .git of its own: a copy that lies inside another repository must not take that one's commit.
+        if ((Test-Path '.git') -and (Get-Command git -ErrorAction SilentlyContinue)) {
+            $_prevEAP = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'  # as for the clone above: the exit code decides, not stderr
+            $_GitSha = (& git rev-parse --verify --quiet HEAD 2>$null)
+            if ($LASTEXITCODE -ne 0) { $_GitSha = $null }
+            $ErrorActionPreference = $_prevEAP
+        }
+        if ($_GitSha) {
+            $_Source = Export-KataCommit $_GitSha $_InstallRoot
+        } else {
+            $_GitSha = 'unknown'
+            Write-Host "kata-install: warning: $_KataHome is not a Git checkout with a commit, so no copy of a commit can be installed."
+        }
+        $_PassArgs = @('--git-sha', $_GitSha) + $_PassArgs
+        if ($_Source) { $_PassArgs = @('--set-source', $_Source) + $_PassArgs }
+    }
+
     # The engine + uv write informational stderr on SUCCESS (the engine's
     # vault-recommendation note prints to stderr by design on a fresh install;
     # uv prints sync progress) — the same merged-stream termination hazard as
@@ -134,6 +225,7 @@ try {
     }
     $_ExitCode = $LASTEXITCODE
 } finally {
+    Remove-KataSource $_Source
     Set-Location "$_OrigLocation"
 }
 

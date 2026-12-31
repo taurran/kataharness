@@ -9,9 +9,14 @@ installer-interface taxonomy:
   folder (``~/.claude/skills/<name>``), the mechanism Claude Code discovers
   reliably regardless of the repo's category nesting; also writes the
   ``.claude-plugin/plugin.json`` manifest so the suite is plugin-distributable later.
-- ``codex`` / ``kiro`` — BEST-EFFORT (documented). Same flat-link idea into that
-  host's skills location; not fully verifiable without the host, so they also
-  return manual steps. (Honest scope, DESIGN §IP-D testability caveat.)
+- ``codex`` — links skills into ``~/.agents/skills``, always from Kata's installed copy of one
+  commit (``install_set``), never from this checkout. The command line builds that copy from the
+  files that the bootstrap exported (``--git-sha``, ``--set-source``), checks what is installed
+  first, and records the hashes (codex-host-parity DESIGN L30, L37). Claude Code gets such a copy
+  too, for the ``krun`` command only; its skills stay links into the checkout.
+- ``kiro`` — BEST-EFFORT (documented). Same flat-link idea into that host's skills location; not
+  fully verifiable without the host, so it also returns manual steps. (Honest scope, DESIGN §IP-D
+  testability caveat.)
 - ``quick`` — NO-OP. The work/ACP host brings its own installer (core defines only
   the contract, AGENTS.md:42-46).
 - unknown — generic manual-steps fallback.
@@ -32,6 +37,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
 import sys
 from pathlib import Path
@@ -413,7 +419,7 @@ def _install_claude(home: Path, host_dir: Path) -> dict:
 
 
 def _install_besteffort(platform: str, home: Path, host_dir: Path | None) -> dict:
-    """Codex/Kiro: flat-link into .agents/skills/ (cross-tool shared location); documented best-effort.
+    """Kiro: flat-link into .agents/skills/ (cross-tool shared location); documented best-effort.
 
     ``.agents/skills/`` is the cross-tool standard skills location (June-2026 snapshot; the N5
     confirm probe is the standing guard against stale discovery paths between releases).
@@ -423,7 +429,7 @@ def _install_besteffort(platform: str, home: Path, host_dir: Path | None) -> dic
     result: dict = {"platform": platform, "ok": True, "bestEffort": True}
     if host_dir is not None:
         # Target .agents/skills/ — the shared cross-tool skills location (June-2026 snapshot).
-        # Claude uses <host>/skills/; codex/kiro use <host>/.agents/skills/ (cross-tool standard).
+        # Claude uses <host>/skills/; kiro uses <host>/.agents/skills/ (cross-tool standard).
         result.update(_flat_link_skills(home, host_dir, ".agents/skills"))
     result["notes"] = [
         f"{platform}: best-effort install — verify the skills folder location for {platform} "
@@ -442,6 +448,9 @@ def _install_quick(home: Path, host_dir: Path | None) -> dict:
 
 
 def _install_generic(platform: str, home: Path, host_dir: Path | None) -> dict:
+    if platform.strip().casefold() == "codex":
+        # ``install()`` has no commit to install from, and Codex skills never link into a checkout (L37).
+        return _refused("codex", f"Codex is installed from an exported commit. Run: {_reinstall_command('codex', home)}")
     return {
         "platform": platform,
         "ok": False,
@@ -453,7 +462,7 @@ def _install_generic(platform: str, home: Path, host_dir: Path | None) -> dict:
 
 
 _REAL = {"claude": _install_claude}
-_BEST_EFFORT = {"codex", "kiro"}
+_BEST_EFFORT = {"kiro"}
 
 
 def install(
@@ -478,6 +487,321 @@ def install(
     if p == "quick":
         return _install_quick(home, None)
     return _install_generic(platform, home, None)
+
+
+# ---------------------------------------------------------------------------
+# Codex, and Kata's installed copy for both hosts (codex-host-parity L30, L31, L37)
+# ---------------------------------------------------------------------------
+
+_COMMIT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+
+#: Where Codex looks for skills, below the host folder.
+_CODEX_SKILLS = ".agents/skills"
+
+#: What takes the place of each Claude Code command on Codex (L3). ``BINDINGS.md`` says the same.
+_CODEX_COMMANDS = {
+    "kata": "kata-loop skill",
+    "kata-start": "kata-loop skill",
+    "kata-loop": "kata-loop skill",
+    "kata-onboard": "kata-onboard skill",
+    "kata-validate": "kata-validate skill",
+    "kata-resume": "kata-orient skill, resume flow",
+    "kata-status": "krun status",
+}
+
+
+def _refused(platform: str, *notes: str, findings=()) -> dict:
+    """Nothing was installed. ``findings`` are entries that only the operator can decide about."""
+    return {"platform": platform, "ok": False, "findings": list(findings), "notes": list(notes)}
+
+
+def _install_root(raw: str | Path | None) -> Path:
+    """The folder of ``sets/``, ``current.json`` and ``host-codex.json`` (L30)."""
+    return _safe_abs(raw) if raw is not None else Path.home().resolve() / ".kata-install"
+
+
+def _reinstall_command(platform: str, home, host_dir=None, install_root=None, os_name: str = os.name) -> str:
+    """The exact command that installs again from the checkout ``home``."""
+    given = ["--platform", platform]
+    for option, value in (("--host-dir", host_dir), ("--install-root", install_root)):
+        if value is not None:
+            given += [option, str(value)]
+    if os_name == "nt":
+        def quoted(text: str) -> str:
+            return "'" + text.replace("'", "''") + "'"
+
+        script = quoted(str(home) + "\\install.ps1")
+        return f"$env:KATA_SRC = {quoted(str(home))}; & {script} {' '.join(map(quoted, given))}"
+    return f"KATA_SRC={shlex.quote(str(home))} " + shlex.join(["sh", f"{home}/install.sh", *given])
+
+
+def _build_set(platform: str, home: Path, root: Path, commit: str | None, source: str | None, program_dirs) -> Path:
+    """Build Kata's installed copy of ``commit``, or raise ``install_set.SetError`` that says what is missing."""
+    import install_set
+    import kata_host_settings
+
+    if source is None or not _COMMIT_ID.fullmatch(commit or ""):
+        raise install_set.SetError(
+            "no commit was supplied with its exported files (--git-sha, --set-source). "
+            "install.sh and install.ps1 supply them when Kata's home is a Git checkout"
+        )
+    python = home / kata_host_settings.venv_python_rel()
+    if not python.is_file():
+        raise install_set.SetError(
+            f'the tool environment is missing; create it with: uv sync --frozen --project "{home.as_posix()}/tools"'
+        )
+    return install_set.build(_safe_abs(source), commit, platform, python, root, program_dirs=program_dirs)
+
+
+def _incomplete(set_path: Path) -> str | None:
+    """What a Codex install cannot do without and this copy lacks (L37)."""
+    skills = iter_skill_dirs(set_path)
+    if not skills:
+        return "it holds no skill"
+    if not (set_path / "adapters" / "codex" / "BINDINGS.md").is_file():
+        return "adapters/codex/BINDINGS.md is missing"
+    missing = {
+        name for skill in skills
+        for name in _REL_REF.findall((skill / "SKILL.md").read_text(encoding="utf-8", errors="ignore"))
+        if name not in (".", "..") and not (skill.parent / name).is_dir()
+    }
+    if missing or not iter_shared_base_dirs(set_path):
+        return "shared folders of the skills are missing" + (f": {', '.join(sorted(missing))}" if missing else "")
+    return None
+
+
+def _conflicts(findings: list[dict]) -> dict:
+    """The refusal that lists what an install would overwrite."""
+    altered = [item["path"] for item in findings if item["kind"] == "altered"]
+    foreign = [item["path"] for item in findings if item["kind"] == "foreign"]
+    notes = ["Nothing was changed, because the install would overwrite what is not Kata's."]
+    if altered:
+        notes.append(f"Changed since Kata installed it: {', '.join(altered)}. "
+                     "Keep what you need, then install again with --replace-altered.")
+    if foreign:
+        notes.append(f"Not from Kata, but at the name of a Kata skill: {', '.join(foreign)}. Move it away yourself.")
+    return _refused("codex", *notes, findings=findings)
+
+
+def _edited_through_links(root: Path, commit: str | None) -> list[dict]:
+    """Skill files that were changed inside an installed copy.
+
+    An edit of a linked skill lands there, and a damaged copy is replaced as a whole. So this is looked
+    at before anything is built.
+    """
+    import install_set
+
+    copies = {(install_set.read_current(root).get("codex") or {}).get("path")}
+    if _COMMIT_ID.fullmatch(commit or ""):
+        copies.add(str(root / "sets" / f"codex-{commit}"))
+    found: list[dict] = []
+    for path in sorted(copy for copy in copies if copy and os.path.isdir(copy)):
+        for problem in install_set.verify(path):
+            if problem.code == "set-unreadable":
+                found.append({"path": path, "kind": "altered"})
+            elif problem.code in ("file-changed", "file-added"):
+                found += [{"path": str(Path(path) / rel), "kind": "altered"}
+                          for rel in problem.items if rel.startswith(("skills/", "modules/"))]
+    return found
+
+
+def _install_codex(set_path: Path, host_dir: Path, *, replace_altered: bool = False) -> dict:
+    """Link every skill and shared folder of ``set_path`` into ``<host_dir>/.agents/skills`` (L37).
+
+    What is installed is checked first. An altered copy or a foreign entry stops the install before
+    anything is changed; ``replace_altered`` is the operator's OK for the altered ones only. Kata's own
+    entries that this commit no longer has are removed. The caller records the hashes after the overlays.
+    """
+    import install_set
+
+    lacks = _incomplete(set_path)
+    if lacks:
+        return _refused("codex", f"The installed copy cannot be used: {lacks}.")
+    findings = [{"path": item.path, "kind": item.kind} for item in install_set.check_host_files("codex", host_dir, set_path)]
+    blocking = [item for item in findings
+                if item["kind"] == "foreign" or (item["kind"] == "altered" and not replace_altered)]
+    if blocking:
+        return _conflicts(blocking)
+
+    skills = host_dir / _CODEX_SKILLS
+    wanted = {folder.name for folder in (*iter_skill_dirs(set_path), *iter_shared_base_dirs(set_path))}
+    top = Path(os.path.realpath(host_dir)) / _CODEX_SKILLS
+    for name in {Path(item["path"]).relative_to(top).parts[0] for item in findings} - wanted:
+        if (skills / name).is_symlink():
+            (skills / name).unlink()
+        elif (skills / name / _MARKER).is_file():
+            shutil.rmtree(skills / name)
+    linked = _flat_link_skills(set_path, host_dir, _CODEX_SKILLS)
+    base = _flat_link_shared_base_dirs(set_path, host_dir, _CODEX_SKILLS)
+    return {
+        "platform": "codex", "ok": True, "set": str(set_path), **linked,
+        "baseDirsLinked": base["baseDirsLinked"], "commands": dict(_CODEX_COMMANDS), "findings": [],
+        "notes": [
+            f"{len(linked['linked'])} skills and {len(base['baseDirsLinked'])} shared folders linked into {linked['skillsDir']}",
+            f"they come from Kata's installed copy: {set_path}",
+            "instead of the Claude Code commands: "
+            + "; ".join(f"/{command}: {instead}" for command, instead in _CODEX_COMMANDS.items()),
+        ],
+    }
+
+
+def _carry_settings(home: Path, root: Path) -> None:
+    """Tell the installed copy where the projects and the vault are, if only the checkout knows it so far."""
+    import kata_settings
+
+    known, there = kata_settings.read_settings(root), kata_settings.settings_path(root)
+    found = {key: value for key, value in kata_settings.read_settings(home).items() if key in ("settingsVersion", "parentDir", "vaultDir", "telemetryLedger")}
+    if (known or not there.exists()) and any(value and not known.get(key) for key, value in found.items()):
+        new = {**found, **{key: value for key, value in known.items() if value is not None}}
+        there.write_text(json.dumps(new, indent=2) + "\n", encoding="utf-8")
+
+
+def _settings_home(args):
+    """The folder of the settings file: on Codex beside the installed copy, otherwise the checkout."""
+    if (args.platform or "").strip().casefold() != "codex":
+        return args.home
+    root = _install_root(args.install_root)
+    root.mkdir(parents=True, exist_ok=True)
+    return root
+
+
+def _install_codex_from_commit(args, home: Path, root: Path, *, overlays: bool) -> dict:
+    """Everything that an install, update or reset does for Codex, except the version stamp."""
+    import install_set
+    from fs_atomic import atomic_write_text
+
+    host_dir = _safe_abs(args.host_dir) if args.host_dir is not None else Path.home()
+    edited = [] if args.replace_altered else _edited_through_links(root, args.git_sha)
+    if edited:
+        return _conflicts(edited)
+    current = root / install_set.CURRENT
+    before = current.read_text(encoding="utf-8") if current.is_file() else None
+    try:
+        set_path = _build_set("codex", home, root, args.git_sha, args.set_source, args.program_dirs)
+    except install_set.SetError as error:
+        return _refused("codex", f"Kata was not installed for Codex: {error}")
+    result = _install_codex(set_path, host_dir, replace_altered=args.replace_altered)
+    if not result["ok"]:
+        # The skills are still those of the earlier copy, so that one stays the current one.
+        if before is None:
+            current.unlink()
+        else:
+            atomic_write_text(current, before)
+        return result
+
+    skills = host_dir / _CODEX_SKILLS
+    for entry in skills.iterdir():  # left by an earlier version, which linked Codex skills from the checkout
+        target = entry.resolve()
+        if entry.is_symlink() and target.is_relative_to(home) and not target.is_relative_to(set_path):
+            entry.unlink()
+    if overlays:
+        _materialize_pass(home, skills, result["method"][0], base_home=set_path)
+    _carry_settings(home, root)
+    install_set.record_host_files("codex", host_dir, set_path)
+    wrong = install_set.check_host_files("codex", host_dir, set_path)
+    if wrong:
+        result["ok"] = False
+        result["notes"].append(
+            "Not everything is installed as it should be: " + ", ".join(f"{item.path} ({item.kind})" for item in wrong))
+    return result
+
+
+def _install_for(args, *, overlays: bool = True) -> dict:
+    """``install()`` for the command line, with Kata's installed copy for Codex and Claude Code.
+
+    ``overlays`` False leaves them out (factory reset). For the other platforms the caller applies them.
+    """
+    platform = (args.platform or "").strip().casefold()
+    home = _safe_abs(args.home) if args.home is not None else _default_home()
+    if platform == "codex":
+        return _install_codex_from_commit(args, home, _install_root(args.install_root), overlays=overlays)
+    result = install(args.platform, harness_home=args.home, host_dir=args.host_dir)
+    if platform == "claude" and (args.git_sha is not None or args.set_source is not None):
+        try:
+            built = _build_set("claude", home, _install_root(args.install_root), args.git_sha, args.set_source, args.program_dirs)
+            result["set"] = str(built)
+            result["notes"].append(f"Kata's command krun runs from {built}")
+        except (ValueError, OSError) as error:
+            command = _reinstall_command("claude", home, args.host_dir, args.install_root)
+            result["set"] = None
+            result["notes"].append(
+                f"Kata's command krun was not installed: {error}. The skills are installed, "
+                f"but worktrees cannot be created until this was run: {command}")
+    return result
+
+
+def _remove_set(platform: str, root: Path, dry_run: bool) -> list[str]:
+    """Remove every installed copy of ``platform``, what a stopped install left, and its records."""
+    import install_set
+    from fs_atomic import atomic_write_text
+
+    names = [f"sets/{prefix}{platform}-*" for prefix in ("", ".building-", ".replaced-")] + [".source-*"]
+    found = sorted(path for name in names for path in root.glob(name))
+    record = root / f"host-{platform}.json"
+    found += [record] if record.is_file() else []
+    if dry_run:
+        return [str(path) for path in found]
+    # The entry goes first, so that current.json never names a copy that is only partly there.
+    current = install_set.read_current(root)
+    if current.pop(platform, None) is not None:
+        if current:
+            atomic_write_text(root / install_set.CURRENT, json.dumps(current, sort_keys=True, indent=2) + "\n")
+        else:
+            (root / install_set.CURRENT).unlink()
+    for path in found:
+        if path.is_symlink() or path.is_file():
+            path.unlink()
+        else:
+            shutil.rmtree(path)
+    for folder in (root / "sets", root):
+        if folder.is_dir() and not any(folder.iterdir()):
+            folder.rmdir()
+    return [str(path) for path in found]
+
+
+def _codex_hooks_place(host_dir: str | Path | None) -> Path | None:
+    """The folder of ``hooks.json`` for ``--host-dir``, which stands for the home folder on Codex."""
+    return _safe_abs(host_dir) / ".codex" if host_dir is not None else None
+
+
+def _uninstall_codex(home: Path, host_dir: str | Path | None, root: Path, dry_run: bool) -> dict:
+    """Remove Kata's links and copies from the Codex skills folder, then the installed copy."""
+    import install_set
+    import kata_host_settings
+
+    base = Path(os.path.realpath(host_dir if host_dir is not None else Path.home()))
+    skills = base / _CODEX_SKILLS
+    try:
+        used_by = json.loads((root / "host-codex.json").read_text(encoding="utf-8"))["hostDir"]
+    except (OSError, ValueError, KeyError, TypeError):
+        used_by = str(base)
+    stays = used_by != str(base) and os.path.isdir(used_by)
+
+    installed = (install_set.read_current(root).get("codex") or {}).get("path")
+    if not stays and installed and kata_host_settings.default_snippet_path(installed, "codex").is_file():
+        for place in dict.fromkeys((_codex_hooks_place(host_dir), None)):
+            hooks = kata_host_settings.apply_hooks_change(
+                installed, host_dir=place, uninstall=True, dry_run=True, platform="codex")
+            if hooks["changed"]:
+                option = f" --host-dir {host_dir}" if place else ""
+                return {**_refused(
+                    "codex", f"Nothing was removed: Kata's hooks in {hooks['path']} still start files of the installed "
+                    f"copy. Remove them first, with --uninstall-hooks --platform codex{option}."),
+                    "removed": [], "leftIntact": []}
+
+    removed, intact = _sweep_managed_slots(skills, root, dry_run=dry_run)
+    from_checkout, _ = _sweep_managed_slots(skills, home, dry_run=dry_run)
+    removed += [name for name in from_checkout if name not in removed]
+    intact = [path for path in intact if Path(path).name not in removed]
+    notes = [f"uninstalled {len(removed)} skills and shared folders"]
+    if stays:
+        notes.append(f"the installed copy in {root} stays, because the skills in {used_by} come from it; "
+                     f"uninstall those with --host-dir {used_by}")
+    else:
+        removed += _remove_set("codex", root, dry_run)
+    if intact:
+        notes.append(f"left intact (not kata-managed): {intact}")
+    return {"ok": True, "removed": removed, "leftIntact": intact, "notes": notes}
 
 
 def copy_project(src: str | Path, dest: str | Path, overwrite: bool = False) -> Path:
@@ -591,7 +915,8 @@ def _exit_code_for(result: dict, exc: BaseException | None = None) -> int:
     2  USAGE     — bad/missing args (argparse default; not mapped here)
     3  NOT_FOUND — ``ok:False`` (unknown platform); bad path; settings-write ``ValueError``
     4  PERMISSION — ``OSError`` from the link/copy fallback
-    5  CONFLICT  — non-kata dir collision (the ``":118-122"`` ``ValueError``)
+    5  CONFLICT  — non-kata dir collision (the ``":118-122"`` ``ValueError``), or ``findings``
+                   that only the operator can decide about (Codex, L37)
     """
     if exc is not None:
         if isinstance(exc, OSError):
@@ -601,7 +926,17 @@ def _exit_code_for(result: dict, exc: BaseException | None = None) -> int:
         if isinstance(exc, ValueError):
             return 3  # NOT_FOUND (bad path / settings write failure)
         return 1  # generic
+    if result.get("findings"):
+        return 5  # CONFLICT
     return 0 if result.get("ok") else 3  # NOT_FOUND for ok:False
+
+
+def _report(result: dict, as_json: bool) -> int:
+    """Print an install result and its notes. Returns the exit code."""
+    print(json.dumps(result) if as_json else json.dumps(result, indent=2))
+    for note in result.get("notes", []):
+        _emit(f"  - {note}", as_json=as_json)
+    return _exit_code_for(result)
 
 
 def _load_answers_json(path: str | Path) -> dict:
@@ -648,6 +983,7 @@ def uninstall(
     host_dir: str | Path | None = None,
     target_dir: str | Path | None = None,
     dry_run: bool = False,
+    install_root: str | Path | None = None,
 ) -> dict:
     """Reverse a KataHarness install: remove flat-linked skills, settings, and router stanza.
 
@@ -660,6 +996,10 @@ def uninstall(
     Also unlinks ``<harness_home>/.kata-settings.json`` and, when ``target_dir``
     is supplied, calls ``kata_router.remove_stanza(<target_dir>/AGENTS.md)``.
 
+    Kata's installed copy in ``install_root`` goes too. For ``codex`` nothing is removed while its hooks
+    are installed, and ``dry_run`` changes nothing at all. For ``claude`` with a ``host_dir`` but no
+    ``install_root`` the copy stays, because the default host folder may still use it.
+
     This function **never invokes git** (hard rule, mirrors ``install()``).
     """
     import kata_router
@@ -670,11 +1010,18 @@ def uninstall(
 
     removed: list[str] = []
     left_intact: list[str] = []
+    notes: list[str] = []
+
+    if p == "codex":
+        done = _uninstall_codex(home, host_dir, _install_root(install_root), dry_run)
+        if dry_run or not done["ok"]:
+            return done
+        removed, left_intact, notes = done["removed"], done["leftIntact"], done["notes"]
 
     # Determine skills host dir + subdir (mirrors install routing)
     skills_subdir = ".agents/skills" if p in _BEST_EFFORT else "skills"
 
-    if host_dir is not None or p == "claude":
+    if p != "codex" and (host_dir is not None or p == "claude"):
         hd = _safe_abs(host_dir) if host_dir is not None else (Path.home() / ".claude")
         skills_dst = hd / skills_subdir
         if skills_dst.is_dir():
@@ -757,9 +1104,14 @@ def uninstall(
         if manifest_path.exists():
             manifest_path.unlink()
 
-    # Unlink settings file (idempotent: absent -> no-op)
-    sp = kata_settings.settings_path(home)
-    if sp.exists():
+    # Unlink settings file (idempotent: absent -> no-op). That of an installed copy stays as long as the copy does.
+    if p == "codex":
+        root = _install_root(install_root)
+        if not any(root.glob("sets/codex-*")):
+            kata_settings.settings_path(root).unlink(missing_ok=True)
+            if root.is_dir() and not any(root.iterdir()):
+                root.rmdir()
+    elif (sp := kata_settings.settings_path(home)).exists():
         sp.unlink()
 
     # Remove router stanza from the supplied target dir's AGENTS.md
@@ -767,9 +1119,15 @@ def uninstall(
         agents_md = _safe_abs(target_dir) / "AGENTS.md"
         kata_router.remove_stanza(agents_md)
 
-    notes: list[str] = [f"uninstalled {len(removed)} skills"]
-    if left_intact:
-        notes.append(f"left intact (not kata-managed): {left_intact}")
+    if p != "codex":
+        notes = [f"uninstalled {len(removed)} skills"]
+        if left_intact:
+            notes.append(f"left intact (not kata-managed): {left_intact}")
+    if p == "claude":
+        if install_root is not None or host_dir is None:
+            removed += _remove_set("claude", _install_root(install_root), dry_run)
+        else:
+            notes.append("Kata's installed copy was not looked at; name its folder with --install-root to remove it too")
 
     return {
         "ok": True,
@@ -784,7 +1142,9 @@ def uninstall(
 # ---------------------------------------------------------------------------
 
 
-def _materialize_pass(home: Path, host_skills_dir: Path, link_mode: str) -> None:
+def _materialize_pass(
+    home: Path, host_skills_dir: Path, link_mode: str, *, base_home: Path | None = None
+) -> None:
     """Post-link materialize pass — applies fork shadows and overlay entries (Phase B/C2).
 
     Runs AFTER ``_flat_link_skills`` (which laid pristine symlinks/copies for every
@@ -830,6 +1190,10 @@ def _materialize_pass(home: Path, host_skills_dir: Path, link_mode: str) -> None
 
     Import-guarded: when ``kata_overlay`` is absent (Phase A fallback), exits as no-op.
     Never invokes git.  Never touches the 5 frozen engine fns.
+
+    ``base_home`` is where the skills themselves come from when that is not ``home``: for Codex
+    Kata's installed copy, so that an edit in the checkout never gets in.  The overlay store and
+    the settings stay those of ``home``.
     """
     try:
         import kata_overlay as _ko
@@ -856,13 +1220,13 @@ def _materialize_pass(home: Path, host_skills_dir: Path, link_mode: str) -> None
             shadows = _kss.resolve_shadows(_agentskills_dir)
             # Validate BEFORE any materialization — fail-closed on structural errors.
             # Raises ValueError("shadow validation failed: …") if any error found.
-            _base_names: set[str] = {d.name for d in iter_skill_dirs(home)}
+            _base_names: set[str] = {d.name for d in iter_skill_dirs(base_home or home)}
             _errors = _kss.validate_shadows(shadows, _base_names)
             if _errors:
                 raise ValueError("shadow validation failed: " + "; ".join(_errors))
 
     # Build a map of skill-name → base skill dir from the home tree.
-    base_skill_dirs: dict[str, Path] = {d.name: d for d in iter_skill_dirs(home)}
+    base_skill_dirs: dict[str, Path] = {d.name: d for d in iter_skill_dirs(base_home or home)}
 
     # Read overlay store; empty store → fast path when no shadows either.
     overlay_data = _ko.read_overlay(home)
@@ -1127,9 +1491,13 @@ def _sweep_managed_slots(
 def _hooks_verb(args, use_json: bool, auto_compact_window: int | None = None) -> int:
     """Dispatch ``--install-hooks`` / ``--uninstall-hooks`` into ``kata_host_settings``.
 
+    For ``--platform codex`` (L4) the hooks start files of Kata's installed copy and go to
+    ``$CODEX_HOME/hooks.json`` (default ``~/.codex``; ``<host-dir>/.codex`` when ``--host-dir`` is given).
+    The consent flow is the same.
+
     Consent flow (CG-L2, FROZEN): print the unified settings diff + the explicit
     disclosure that these are GLOBAL hooks affecting every Claude Code session on the
-    machine (containment = each hook's F-3 kata-scope gate), then require interactive
+    machine, and which of them act outside Kata projects (AM-87), then require interactive
     confirmation or ``--yes``.  ``--dry-run`` prints the diff and writes nothing.
     Headless ``--json``: machine JSON report to stdout, human notes to stderr.
 
@@ -1141,7 +1509,7 @@ def _hooks_verb(args, use_json: bool, auto_compact_window: int | None = None) ->
     possible kata origin and the timestamped backup as the restore path.
 
     Exit codes reuse the semantic table: 0 OK / 1 no-consent / 2 USAGE (flag conflict,
-    headless without --yes) / 3 NOT_FOUND (non-claude platform, bad path) /
+    headless without --yes) / 3 NOT_FOUND (other platform, no installed copy, bad path) /
     4 PERMISSION (OSError) / 5 CONFLICT-class (unparseable host settings — fail-closed,
     never guess, D136).
     """
@@ -1154,26 +1522,46 @@ def _hooks_verb(args, use_json: bool, auto_compact_window: int | None = None) ->
         )
         return 2  # USAGE
     p = (args.platform or "").strip().casefold()
-    if p != "claude":
+    if p not in ("claude", "codex"):
         print(
-            f"error: --install-hooks/--uninstall-hooks support only --platform claude "
-            f"(got {args.platform!r}) — host settings are Claude Code's",
+            f"error: --install-hooks/--uninstall-hooks support only --platform claude or codex "
+            f"(got {args.platform!r})",
             file=sys.stderr,
         )
         return 3  # NOT_FOUND
     uninstall: bool = args.uninstall_hooks
     verb = "uninstall-hooks" if uninstall else "install-hooks"
+    host = "Codex" if p == "codex" else "Claude Code"
     home = args.home if args.home is not None else _default_home()
+    host_dir = args.host_dir
+
+    if p == "codex":
+        import install_set
+
+        try:
+            home = (install_set.read_current(_install_root(args.install_root)).get("codex") or {}).get("path")
+            host_dir = _codex_hooks_place(args.host_dir)
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 3  # NOT_FOUND
+        if not home or not os.path.isdir(home):
+            print(
+                "error: the Codex hooks start files of Kata's installed copy, and there is none — "
+                "install Kata with --platform codex first",
+                file=sys.stderr,
+            )
+            return 3  # NOT_FOUND
 
     def _apply(dry: bool) -> tuple[dict | None, int]:
         try:
             return (
                 kata_host_settings.apply_hooks_change(
                     home,
-                    host_dir=args.host_dir,
+                    host_dir=host_dir,
                     uninstall=uninstall,
                     dry_run=dry,
                     auto_compact_window=auto_compact_window,
+                    platform=p,
                 ),
                 0,
             )
@@ -1235,10 +1623,12 @@ def _hooks_verb(args, use_json: bool, auto_compact_window: int | None = None) ->
             as_json=use_json,
         )
     _emit(
-        "DISCLOSURE: these are GLOBAL Claude Code hooks — once installed they run in "
-        "EVERY Claude Code session on this machine, not only kata runs. Containment: "
-        "each hook's kata-scope gate exits silently unless the session's cwd shows "
-        "kata-run evidence (a .kata/ dir or kata.config file).",
+        f"DISCLOSURE: these are GLOBAL {host} hooks — once installed they run in "
+        f"EVERY {host} session on this machine, not only kata runs. "
+        + ("One of them acts in EVERY repository: the Git guard refuses an agent's commits, merges and pushes "
+           "to the default branch. The others " if host != "Codex" else "They ")
+        + "do nothing in a project without Kata (no .kata folder, kata.config or .planning/HANDOFF.md). "
+        "To undo: the same command with --uninstall-hooks instead of --install-hooks.",
         as_json=use_json,
     )
 
@@ -1262,7 +1652,7 @@ def _hooks_verb(args, use_json: bool, auto_compact_window: int | None = None) ->
                 return 1
         else:
             print(
-                f"error: --{verb} edits your GLOBAL Claude Code settings and requires "
+                f"error: --{verb} edits your GLOBAL {host} settings and requires "
                 f"explicit consent: re-run with --yes (headless) or from an interactive "
                 f"terminal",
                 file=sys.stderr,
@@ -1311,7 +1701,16 @@ def _next_steps_banner(
             "        /kata-loop      full cycle: build -> closeout -> improve again",
             "        /kata-onboard   guided tour on an existing repo",
         ]
-    elif p in _BEST_EFFORT:  # codex / kiro
+    elif p == "codex":
+        skills_path = "~/.agents/skills (below --host-dir, if you gave one)"
+        restart = "Restart codex so it rescans its skills directory."
+        step2 = [
+            '  2) Start a run. Ask Codex: "Use the kata-loop skill on <your project>".',
+            "     It begins with the kata-initiate skill. Codex has no Kata slash commands;",
+            "     this is what replaces each Claude Code command:",
+            *(f"        {command + ' ':.<15} {instead}" for command, instead in _CODEX_COMMANDS.items()),
+        ]
+    elif p in _BEST_EFFORT:  # kiro
         skills_path = "<host>/.agents/skills"
         restart = f"Restart {platform} so it rescans its skills directory."
         step2 = [
@@ -1370,7 +1769,8 @@ def main(argv: list[str] | None = None) -> int:
     2  USAGE      — bad/missing args (argparse default; also malformed --answers-json)
     3  NOT_FOUND  — unknown platform, missing path, bad parentDir/vaultDir
     4  PERMISSION — host dir not writable / symlink + copy both denied (OSError)
-    5  CONFLICT   — non-kata dir occupies a skill slot (refuse to clobber)
+    5  CONFLICT   — non-kata dir occupies a skill slot (refuse to clobber); on Codex also an
+                    altered skill, until --replace-altered
     """
     import argparse
 
@@ -1388,7 +1788,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--platform", required=True, help="claude | codex | kiro | quick | other")
     parser.add_argument("--home", default=None, help="harness home (default: $KATA_HOME or self-locate)")
-    parser.add_argument("--host-dir", default=None, help="host config root (default: ~/.claude for claude)")
+    parser.add_argument("--host-dir", default=None,
+                        help="host config root (default: ~/.claude for claude, the home folder for codex)")
     parser.add_argument("--parent-dir", default=None, help="default parent project folder (also writes settings)")
     parser.add_argument("--vault-dir", default=None, help="vault / second-brain location (optional)")
     parser.add_argument("--confirm", action="store_true",
@@ -1485,6 +1886,41 @@ def main(argv: list[str] | None = None) -> int:
             "Default: 'master'."
         ),
     )
+    # Kata's installed copy (codex-host-parity L30, L31, L37). Claude Code and Codex only.
+    parser.add_argument(
+        "--set-source",
+        dest="set_source",
+        default=None,
+        metavar="DIR",
+        help=(
+            "folder with the exported files of the commit --git-sha; Kata's installed copy is made from it. "
+            "The bootstraps export it with git archive and remove it afterwards"
+        ),
+    )
+    parser.add_argument(
+        "--install-root",
+        dest="install_root",
+        default=None,
+        metavar="DIR",
+        help="folder of Kata's installed copies (default: ~/.kata-install)",
+    )
+    parser.add_argument(
+        "--program-dir",
+        dest="program_dirs",
+        action="append",
+        default=None,
+        metavar="DIR",
+        help=(
+            "a folder in which krun looks for programs such as codex and git, before PATH; may be given several times. "
+            "Recorded with the installed copy and kept until given again. A temporary folder is refused"
+        ),
+    )
+    parser.add_argument(
+        "--replace-altered",
+        dest="replace_altered",
+        action="store_true",
+        help="Codex: overwrite installed skills that were changed since Kata installed them",
+    )
     # NEW flags (CG-L2 — conductor-gauge chain deployment; engine in kata_host_settings)
     parser.add_argument(
         "--install-hooks",
@@ -1492,7 +1928,8 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help=(
             "merge kata's rendered Claude Code statusLine + hooks "
-            "(adapters/claude/settings.snippet.json) into your GLOBAL ~/.claude/settings.json. "
+            "(adapters/claude/settings.snippet.json) into your GLOBAL ~/.claude/settings.json, "
+            "or with --platform codex Kata's two Codex hooks into $CODEX_HOME/hooks.json. "
             "Consent-gated: prints the settings diff and requires confirmation or --yes; "
             "combine with --dry-run to preview without writing"
         ),
@@ -1504,6 +1941,7 @@ def main(argv: list[str] | None = None) -> int:
         help=(
             "remove exactly kata's hook entries from ~/.claude/settings.json and unwrap the "
             "statusLine chain back to your original command (consent-gated like --install-hooks). "
+            "With --platform codex: remove them from $CODEX_HOME/hooks.json. "
             "Never removes autoCompactWindow (a scalar carries no kata marker); the timestamped "
             "backup is the restore path"
         ),
@@ -1564,6 +2002,17 @@ def main(argv: list[str] | None = None) -> int:
             print(f"error: --auto-compact-window: {exc}", file=sys.stderr)
             return 2  # USAGE
 
+    # L31, AM-43: a folder that may not be recorded is refused before anything is installed.
+    if args.program_dirs:
+        import install_set
+        from krun_env import DEFAULT_DEPS
+
+        try:
+            install_set._checked_program_dirs(args.program_dirs, DEFAULT_DEPS)
+        except install_set.SetError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2  # USAGE
+
     # CG-L2 dispatch: consent-gated GLOBAL host-settings merge (engine: kata_host_settings)
     if args.install_hooks or args.uninstall_hooks:
         return _hooks_verb(args, use_json, auto_compact_window=auto_compact_window)
@@ -1573,7 +2022,7 @@ def main(argv: list[str] | None = None) -> int:
         import kata_settings
 
         try:
-            sp = kata_settings.write_settings(parent_dir, vault_dir, home=args.home)
+            sp = kata_settings.write_settings(parent_dir, vault_dir, home=_settings_home(args))
         except ValueError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 3  # NOT_FOUND (non-existent dir)
@@ -1590,7 +2039,8 @@ def main(argv: list[str] | None = None) -> int:
 
     # --uninstall verb (Slice C; extended A2: dry_run passthrough)
     if args.uninstall:
-        if args.dry_run:
+        _platform_un = (args.platform or "").strip().casefold()
+        if args.dry_run and _platform_un != "codex":
             # Dry-run: classify what the sweep would remove without mutating
             _home_dr = _safe_abs(args.home) if args.home is not None else _default_home()
             _p_dr = (args.platform or "").strip().casefold()
@@ -1605,6 +2055,8 @@ def main(argv: list[str] | None = None) -> int:
                 _would_rm, _would_keep = _sweep_managed_slots(
                     _hd_dr / _subdir_dr, _home_dr, dry_run=True
                 )
+                if _p_dr == "claude" and (args.install_root is not None or _hd_raw_dr is None):
+                    _would_rm += _remove_set("claude", _install_root(args.install_root), dry_run=True)
                 plan = {
                     "dryRun": True,
                     "wouldRemove": _would_rm,
@@ -1625,6 +2077,7 @@ def main(argv: list[str] | None = None) -> int:
                 host_dir=args.host_dir,
                 target_dir=args.target_dir,
                 dry_run=args.dry_run,
+                install_root=args.install_root,
             )
         except OSError as exc:
             print(f"error: {exc}", file=sys.stderr)
@@ -1632,6 +2085,11 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return _exit_code_for({}, exc=exc)
+        if args.dry_run:
+            result = {
+                "dryRun": True, "ok": result["ok"], "wouldRemove": result["removed"],
+                "wouldKeepIntact": result["leftIntact"], "notes": result["notes"],
+            }
         if use_json:
             print(json.dumps(result))
         else:
@@ -1664,13 +2122,15 @@ def main(argv: list[str] | None = None) -> int:
 
         # Re-link (composing the frozen engine fns unchanged)
         try:
-            result = install(args.platform, harness_home=args.home, host_dir=args.host_dir)
+            result = _install_for(args)
         except OSError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return _exit_code_for({}, exc=exc)
         except ValueError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return _exit_code_for({}, exc=exc)
+        if (args.platform or "").strip().casefold() == "codex" and not result["ok"]:
+            return _report(result, use_json)  # nothing was updated, so nothing is stamped
 
         # Derive link_mode from result
         _methods_upd = result.get("method", [])
@@ -1709,13 +2169,7 @@ def main(argv: list[str] | None = None) -> int:
         except Exception:  # noqa: BLE001 — stamp write failure non-fatal for update
             pass
 
-        if use_json:
-            print(json.dumps(result))
-        else:
-            print(json.dumps(result, indent=2))
-        for note in result.get("notes", []):
-            _emit(f"  - {note}", as_json=use_json)
-        return _exit_code_for(result)
+        return _report(result, use_json)
 
     # --factory-reset / --reinstall: re-link pristine + re-stamp (A2 NEW branch; NO git)
     # Phase A form: no overlay materializations yet; --hard is a no-op passthrough on overlay.
@@ -1735,13 +2189,15 @@ def main(argv: list[str] | None = None) -> int:
 
         # Re-link pristine (composing the frozen engine fns unchanged)
         try:
-            result = install(args.platform, harness_home=args.home, host_dir=args.host_dir)
+            result = _install_for(args, overlays=False)
         except OSError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return _exit_code_for({}, exc=exc)
         except ValueError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return _exit_code_for({}, exc=exc)
+        if (args.platform or "").strip().casefold() == "codex" and not result["ok"]:
+            return _report(result, use_json)  # nothing was reset, so no state is cleared
 
         # Derive link_mode
         _methods_fr = result.get("method", [])
@@ -1802,24 +2258,18 @@ def main(argv: list[str] | None = None) -> int:
         import kata_settings as _ks_fr
 
         try:
-            _ks_fr.delete_settings_key("firstRunCompletedAt", home=_home_fr)
-            _ks_fr.delete_settings_key("firstRunVersion", home=_home_fr)
+            _ks_fr.delete_settings_key("firstRunCompletedAt", home=_settings_home(args) or _home_fr)
+            _ks_fr.delete_settings_key("firstRunVersion", home=_settings_home(args) or _home_fr)
         except ValueError as _clear_exc:
             print(
                 f"error: factory-reset could not clear the first-run marker — "
-                f"corrupt settings file {_ks_fr.settings_path(_home_fr)}: {_clear_exc} "
+                f"corrupt settings file {_ks_fr.settings_path(_settings_home(args) or _home_fr)}: {_clear_exc} "
                 f"(reset otherwise completed; fix the file, then the next run forces one "
                 f"first-run pass — it will NOT loop)",
                 file=sys.stderr,
             )
 
-        if use_json:
-            print(json.dumps(result))
-        else:
-            print(json.dumps(result, indent=2))
-        for note in result.get("notes", []):
-            _emit(f"  - {note}", as_json=use_json)
-        return _exit_code_for(result)
+        return _report(result, use_json)
 
     # second-brain-target / S2 — PokeVault recommendation decision (plain-install path
     # only). Computed HERE, immediately before the plain-install install() call and AFTER
@@ -1845,7 +2295,7 @@ def main(argv: list[str] | None = None) -> int:
 
     # Install (existing path, now wrapped in try/except for semantic exit codes)
     try:
-        result = install(args.platform, harness_home=args.home, host_dir=args.host_dir)
+        result = _install_for(args)
     except OSError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return _exit_code_for({}, exc=exc)

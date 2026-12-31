@@ -6,7 +6,7 @@ description: >-
   human's active checkout. Covers creating/removing worktrees, per-task branches, clean disjoint merges,
   and the cross-repo rule (isolate the TARGET repo, not the harness repo).
 license: Apache-2.0
-version: 0.2.0
+version: 0.3.0
 category: coordinate
 status: beta
 agnostic: true
@@ -28,14 +28,15 @@ worktrees give each owner a private working tree on its own branch while sharing
 right isolation primitive ([[LESSONS-LEARNED]] L2).
 
 ## Rules
-- **One worktree per concurrent task-owner.** Sequential single-task waves may share one integration worktree.
+- **Every task gets its own worktree,** also a task that runs alone. Every new attempt gets a new one. Nobody builds in the integration worktree.
+- **Only `krun` makes, merges and removes worktrees.** Never do it by hand, and never use another tool for it. [[kata-orchestrate]] § The run command: krun says how to call it, what each exit code means, and what to do if it is missing.
 - **Branch from the remote default branch, land through a pull request.** Fork points come from
-  `origin/<default>`; integration and task branches never merge into the default branch locally. The
+  `origin/<default>`: give its commit to `krun begin` as the starting commit. Integration and task branches never merge into the default branch locally. The
   route to the default branch is [[kata-gitops]] (PR, CI, review, the human's go-ahead).
 - **Never disturb the human's checkout.** Do not `git checkout` in a working tree someone else is using.
   Create *new* worktrees instead; the human's active branch stays untouched.
 - **Isolate the TARGET repo, not the harness repo.** When the orchestrator's session repo differs from the
-  repo being built, create the worktree in the *target* repo by absolute path. (Generic "worktree the
+  repo being built, give the *target* repo to `krun` with `--repo`, by absolute path. (Generic "worktree the
   current repo" helpers will isolate the wrong repo.)
 - **Disjoint file ownership = conflict-free merge.** If the plan's partition is truly disjoint, task
   branches merge into the integration branch with no conflicts. A conflict means ownership was violated —
@@ -44,23 +45,29 @@ right isolation primitive ([[LESSONS-LEARNED]] L2).
   ([[LESSONS-LEARNED]] L1).
 
 ## Recipe
-```bash
-# integration branch off the agreed fork point (no checkout in the main tree):
-git -C <TARGET_REPO> branch <integration-branch> <fork-point>
-git -C <TARGET_REPO> worktree add <WT_ROOT>/integration <integration-branch>
 
-# one worktree + task branch per concurrent owner in a wave:
-git -C <TARGET_REPO> worktree add <WT_ROOT>/t2 -b <task/t2> <integration-branch>
-git -C <TARGET_REPO> worktree add <WT_ROOT>/t3 -b <task/t3> <integration-branch>
+These are the calls that concern worktrees, in the order of a run. [[kata-orchestrate]] says when each one is due and what comes between them: checks, commits and questions.
 
-# after a task is gated green, integrate (run from the integration worktree):
-git -C <WT_ROOT>/integration merge --no-ff <task/t2>
-git -C <WT_ROOT>/integration merge --no-ff <task/t3>   # disjoint files → clean
+1. `krun begin` makes the integration branch at the starting commit and its worktree. The operator's
+   checkout stays as it is. [[kata-orchestrate]] § Run start has the whole call for each host.
+2. `krun task-start --task <task>` makes the branch and the worktree of one task, from the present integration commit. It returns the absolute path.
+   Installed npm packages are linked into it. A Python `.venv` is not: on Claude Code start the tests in the worktree with `<main>/.venv/bin/python -m pytest`
+   (on Windows `<main>\.venv\Scripts\python.exe`), and put that into the worker's brief. If the project is installed there in editable form, make sure that the worktree's code is imported.
+3. `krun integrate --task <task>` merges the committed task into the integration branch. With disjoint files there is no conflict. If there is one, the merge is taken back and the call is refused.
+4. `krun task-start --task <task> --retry` makes a new worktree on a new branch for a replacement, once the stop of the old worker is settled. The old attempt stays where it is.
+5. `krun sweep` removes what is finished. `krun close` ends the run and removes the integration worktree last.
 
-# teardown when the run is done:
-git -C <TARGET_REPO> worktree remove <WT_ROOT>/t2
-git -C <TARGET_REPO> worktree prune
-```
+If the integration worktree was changed by something else, `krun restore-integration` brings it back to its recorded commit.
+
+## Removing worktrees
+
+`krun` removes a task worktree only when its work is merged, the integration check passed after that merge, nothing in it is uncommitted or untracked, and no program still uses it.
+It does so with `krun sweep`, with `krun close`, and on the next `krun task-start` or `krun integrate` that has `--also-remove-finished`.
+
+- A removal is never forced. What does not meet the rule is kept and listed with its size and the reason.
+- `krun` deletes no branch. A stopped or parked attempt keeps its worktree and branch until the operator deals with it.
+- Never delete a worktree or `.kata/` yourself. Unfinished work can exist there and nowhere else.
+- To undo a run, leave the integration branch unmerged. The operator's checkout never moved.
 
 ## Hand back to the orchestrator
 Report each worktree path + branch on the board ([[kata-board]]) so the orchestrator can route subagents to

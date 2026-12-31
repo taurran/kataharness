@@ -5,7 +5,7 @@ description: >-
   acceptance criteria, and a per-task risk note. Use when a missed ownership gap or unmitigated threat has
   very high downstream cost — e.g., security-critical features or architecturally load-bearing phases.
 license: Apache-2.0
-version: 0.3.0
+version: 0.3.1
 category: plan
 status: beta
 agnostic: true
@@ -32,11 +32,11 @@ sets ONLY the depth. When `delivery.shape == "incremental"`, run the **roadmap l
 ## Precondition — `DESIGN.md` is frozen
 
 **Dispatched as `plan-author` (DESIGN §4.2, dispatch-authoring spec, KH-T13).** Once `DESIGN.md` is frozen,
-the conductor session dispatches this skill as role `plan-author` (`kata_dispatch.build_brief`/`dispatch`,
-`tools/kata_dispatch.py:42`/`:199`) — `sandbox="write"`, in its own [[kata-worktree]] worktree — instead of
+the conductor session starts a fresh agent with this skill as role `plan-author`, instead of
 running it in the conductor's own context (`protocol/orchestration.md`: the conductor gates, it does not
-author under its own gate). The conductor applies `protocol/authored-artifact-gate.md`'s six-row rubric
-(KH-B42) to the returned `PLAN.md` before writing it into the main tree. If a genuinely unresolved
+author under its own gate). [[kata-design-doc]] (*Precondition*) says how to start it on each host and what its brief names:
+the agent tool of the host, no `tools/kata_dispatch.py`, no worktree, one draft file. The conductor applies `protocol/authored-artifact-gate.md`'s six-row rubric
+(KH-B42) to the returned `PLAN.md` before writing it into the main tree, beside the design in `.planning/specs/<name>/`. If a genuinely unresolved
 plan-level question surfaces (not a scoped advisor question — see the escalation section below), this skill
 has no `AskUserQuestion` channel and so does not decide it here: it raises the **existing** `human-required`
 escalation (`protocol/escalation.md`) and the task parks; the conductor routes it back to a human decision on
@@ -59,14 +59,14 @@ Run the **full Standard-depth method (see the RUBRIC)** **plus**:
   highest-residual risk if this task is implemented incorrectly and what the blast radius is.
 
 The Advanced tier is strictly a superset of Standard — it produces the same artifact types (plan frontmatter +
-per-task structure + SUMMARY) but with higher coverage, tighter slicing, and an explicit threat register.
+per-task structure + SUMMARY, placed as [[kata-plan-standard]] says) but with higher coverage, tighter slicing, and an explicit threat register.
 
 ## Output
 
 **Two-part output contract when dispatched as `plan-author`:** (1) write the `PLAN.md` file to the brief's
 one `owned_files` path; (2) emit, as your FINAL message, the completion JSON
-`{ "planPath": <path>, "verdict": "ready"|"needs-rework", "deviations": [<str>, ...] }` — the shape
-`tools/kata_dispatch.py`'s `normalize()` validates (DESIGN §4.3). `verdict` is your own self-assessment; it
+`{ "planPath": <path>, "verdict": "ready"|"needs-rework", "deviations": [<str>, ...] }` — the conductor
+checks this shape itself (DESIGN §4.3). `verdict` is your own self-assessment; it
 is never a substitute for the conductor actually reading the file (`protocol/authored-artifact-gate.md` row
 2). `deviations` names any place you extrapolated beyond, or found ambiguous in, the cited DESIGN — every
 entry is independently checked against the DESIGN by the conductor, never accepted at face value (row 5).

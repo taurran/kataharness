@@ -7,7 +7,7 @@ description: >-
   as a machine-parseable first line. It judges the chunk against the evidence; it never edits, re-plans,
   or sees other tasks.
 license: Apache-2.0
-version: 0.1.1
+version: 0.1.2
 category: evaluate
 status: beta
 agnostic: true
@@ -23,8 +23,9 @@ tags:
 
 # kata-inline-eval — the in-flight chunk evaluator
 
-Run as a separate subagent with **no Write/Edit** — **enforced structurally** by the `allowed-tools`
-frontmatter above ([[STANDARDS]] §1 / [[LESSONS-LEARNED]] L4) — and from a **fresh context**, which is a
+Run as a separate subagent with **no Write/Edit** — the `allowed-tools`
+frontmatter above states this rule ([[STANDARDS]] §1 / [[LESSONS-LEARNED]] L4), but a dispatched agent has the tools of its
+agent type, so change no file even if you could — and from a **fresh context**, which is a
 **dispatch convention: it is NOT verified and NOT recorded anywhere.** The same caveat as
 [[kata-evaluate]], and it matters more here, not less: this skill carries **kill authority** over a
 running task while being economy-tiered, so the freshness of its context is doing real work that nothing

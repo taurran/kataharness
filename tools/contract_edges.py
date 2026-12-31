@@ -25,6 +25,10 @@ from pathlib import Path
 import tree_sitter_python as tsp
 from tree_sitter import Language, Parser
 
+import ts_graph
+import ts_surface
+from graph_gen import _all_files, _extract_imports  # the sole import scanner
+
 _PY_LANG = Language(tsp.language())
 _PARSER = Parser(_PY_LANG)
 
@@ -100,6 +104,8 @@ def invalidation_set(builds_against: object, changed_contract_id: str) -> list[s
 # ---------------------------------------------------------------------------
 # Slice B — surface_hash (narrowed interface-surface extractor, fail-closed)
 # ---------------------------------------------------------------------------
+#
+# This section reads Python. The TypeScript surface is in ts_surface.py.
 #
 # M1-L1 (F4-narrowed): the pinned surface is function/method SIGNATURES including
 # return annotations + decorator lists + class headers — the robustly extractable
@@ -257,33 +263,38 @@ def surface_hash(contract_dir: str | Path) -> str:
     """Content-hash the INTERFACE SURFACE of a contract directory (M1-L1).
 
     Hashes function/method signatures (params + return annotations) + decorators +
-    class headers across every ``.py`` under *contract_dir*, each attributed to its
+    class headers across every ``.py`` under *contract_dir*, and the exports of every
+    TypeScript file (``ts_surface.surface_items``), each attributed to its
     relative path (so moving a symbol between files changes the hash). Bodies are
     excluded, so filling a stub body does not flip the pin (M1-L8). RAISES on a
-    missing directory, any unparseable contract file, or a directory containing
-    NO ``.py`` file at all (adval P0-F4: an empty hash would be a vacuous pin —
-    an absent input to a decision hash hard-fails per D136/M1-L9).
+    missing directory, any unparseable contract file, a directory with TypeScript but
+    no ``index.ts`` at its top, an exported TypeScript value without a written type, or
+    a directory containing neither language (adval P0-F4: an empty hash would be a
+    vacuous pin — an absent input to a decision hash hard-fails per D136/M1-L9).
 
-    Residual (documented, review-backstopped): only ``.py`` files contribute to
-    the pin — a ``.pyi``/non-Python interface file is NOT machine-pinned (it is
-    still sentinel-scanned by ``surviving_stubs``).
+    Residual (documented, review-backstopped): only Python and TypeScript files
+    contribute to the pin — a ``.pyi`` or JavaScript interface file is NOT
+    machine-pinned (it is still sentinel-scanned by ``surviving_stubs``).
     """
     root = Path(contract_dir)
     if not root.is_dir():
         raise ValueError(f"contract dir not found: {contract_dir!r}")
     items: list[str] = []
     py_files = sorted(root.rglob("*.py"))
-    if not py_files:
+    has_typescript = bool(ts_surface.typescript_files(root))
+    if not py_files and not has_typescript:
         raise ValueError(
-            f"contract dir {contract_dir!r} contains no .py file — refusing a "
-            f"vacuous surface pin (M1-L9/D136); a non-Python contract surface is "
-            f"not machine-pinnable yet"
+            f"contract dir {contract_dir!r} contains no .py and no TypeScript file — "
+            f"refusing a vacuous surface pin (M1-L9/D136); a contract surface in "
+            f"another language is not machine-pinnable yet"
         )
     for py in py_files:
         src = py.read_bytes()
         rel = py.relative_to(root).as_posix()
         for surface in _extract_surface(src):  # raises on parse error
             items.append(f"{rel}::{surface}")
+    if has_typescript:
+        items += ts_surface.surface_items(root)  # raises on parse error, missing index.ts, untyped export
     return _netstring_hash(items)
 
 
@@ -292,15 +303,16 @@ def surface_hash(contract_dir: str | Path) -> str:
 # ---------------------------------------------------------------------------
 
 STUB_SENTINEL = "# KATA-CONTRACT-STUB"
+TYPESCRIPT_STUB_SENTINEL = "// KATA-CONTRACT-STUB"
 
 
 def surviving_stubs(
     repo_root: str | Path,
-    sentinel: str = STUB_SENTINEL,
+    sentinel: str | tuple[str, ...] = (STUB_SENTINEL, TYPESCRIPT_STUB_SENTINEL),
     exclude_dirs: tuple[str, ...] = (),
 ) -> list[str]:
     """Return sorted repo-relative paths of `contracts/` files still bearing the
-    stub sentinel (M1-L4). A surviving sentinel ⇒ the provider never retired the
+    stub sentinel, by default the Python or the TypeScript one (M1-L4). A surviving sentinel ⇒ the provider never retired the
     stub ⇒ the final gate must fail. Language-agnostic (a content grep); empty ⇒ clean.
 
     Honest scope: this is the sentinel (content) half of M1-L4. The *dangling-import*
@@ -323,15 +335,13 @@ def surviving_stubs(
     ``.venv/.../contracts/``). Components AT-OR-UNDER `contracts/` are NEVER excluded:
     a contract id literally named ``vendor``, or a ``vendor/`` subdir inside a
     contract, stays scanned even with ``"vendor"`` excluded — exclusion must never
-    fail-open the sentinel invariant. Default ``()`` = the prior any-depth behavior
-    byte-for-byte (BC): every ``contracts/`` file at any depth is scanned.
+    fail-open the sentinel invariant. Default ``()``: every ``contracts/`` file at any
+    depth is scanned, except in a top-level ``.kata`` folder, which holds Kata's own
+    copies of the repository.
     """
     root = Path(repo_root)
-    needles = (
-        sentinel.encode("utf-8"),
-        sentinel.encode("utf-16-le"),
-        sentinel.encode("utf-16-be"),
-    )
+    sentinels = (sentinel,) if isinstance(sentinel, str) else sentinel
+    needles = [s.encode(code) for s in sentinels for code in ("utf-8", "utf-16-le", "utf-16-be")]
     excluded = set(exclude_dirs)
     found: list[str] = []
     for f in root.rglob("*"):
@@ -339,7 +349,7 @@ def surviving_stubs(
             continue
         rel = f.relative_to(root)
         parts = rel.parts
-        if "contracts" not in parts:
+        if "contracts" not in parts or parts[0] == ".kata":
             continue
         # An excluded component only skips a path when it appears BEFORE the first
         # `contracts` part; at-or-under contracts/ is never excluded (R4).
@@ -353,6 +363,35 @@ def surviving_stubs(
     return sorted(found)
 
 
+def script_imports(files: list[str], repo_root: str | Path) -> list[ts_surface.Import]:
+    """``ts_surface.script_imports`` for a gate: every meaning of an import, and no import with an unknown meaning.
+
+    When several tsconfig files may apply to a file and disagree, an import comes back once for each meaning.
+
+    RAISES ``ValueError`` when an import may be an alias of a tsconfig that cannot be read (a missing ``extends``
+    or ``references`` target), as for a malformed tsconfig: it could point to the provider or to a contract. A
+    package that a ``package.json`` declares, or that belongs to Node.js, is never the reason.
+    """
+    root = Path(repo_root)
+    found = ts_surface.script_imports(files, root)
+    if not found:
+        return []
+    resolver = ts_graph.Resolver(
+        (path.relative_to(root).as_posix() for path in _all_files(root)), ts_graph.load_tsconfigs(root, files)
+    )
+    unknown = sorted({(i.file, i.spec) for i in found if resolver.is_unexplained(i.spec, i.file)})
+    if unknown:
+        unread = sorted({name for file, _spec in unknown for name in resolver.unread(file)})
+        raise ValueError(
+            f"{', '.join(f'{file}: {spec!r}' for file, spec in unknown)}: unknown import name, because it may come from "
+            f"{', '.join(unread)}, which cannot be read. Make that file available, or declare the package in package.json."
+        )
+    return [
+        i._replace(resolved=meaning.resolved, targets=meaning.targets)
+        for i in found for meaning in resolver.meanings(i.spec, i.file)
+    ]
+
+
 def edge_honesty(
     dependent_files: list[str],
     provider_paths: list[str],
@@ -363,28 +402,34 @@ def edge_honesty(
     ``[{"file": <dependent file>, "imported": <provider path>}]``; empty ⇒ honest.
 
     Reuses ``graph_gen._extract_imports``/``_resolve_module`` for resolution
-    (static ``import``/``from`` forms, including relative and submodule imports). A
+    (static ``import``/``from`` forms, including relative and submodule imports).
+    TypeScript and JavaScript files go through ``script_imports``, which
+    follows relative names, folders, ``.js`` names and tsconfig aliases. A
     violation means the edge should be `depends_on`, not `builds_against` (dispatching
     it early is unsound). Residuals (DESIGN M1-L5, documented — review-backstopped):
     import-surface honesty ≠ semantic honesty — a dependent importing only the
     contract can still lean on provider internals the contract under-specifies; and
-    DYNAMIC imports (``importlib.import_module``/``__import__``) are a mechanical
-    bypass this scan cannot see (adval P0-F9). ``provider_paths`` must be exact
+    DYNAMIC imports (``importlib.import_module``/``__import__``, and what
+    ``ts_surface.script_imports`` lists) are a mechanical bypass this scan cannot see (adval
+    P0-F9). ``provider_paths`` must be exact
     repo-relative FILE paths — a directory entry matches nothing (adval P0-F10);
     the P2 caller expands ``ownership:`` dirs to files before calling.
 
     Fail-closed (M1-L9): an unreadable/absent dependent file RAISES (`OSError`) — a
     file the gate cannot read cannot be certified honest, so it is never silently
-    deemed a non-violation.
+    deemed a non-violation. A TypeScript file that does not parse RAISES ``ValueError``,
+    and so does an import that a tsconfig which cannot be read may define.
     """
-    from graph_gen import _extract_imports  # reuse the sole import scanner
-
     root = Path(repo_root)
     all_rel = {p.relative_to(root).as_posix() for p in root.rglob("*.py")}
     forbidden = {p.replace("\\", "/") for p in provider_paths}
-    violations: list[dict] = []
-    for f in dependent_files:
-        f_norm = f.replace("\\", "/")
+    dependents = [f.replace("\\", "/") for f in dependent_files]
+    scripts = [f for f in dependents if ts_surface.reads_imports(f)]
+    found = {(i.file, i.resolved) for i in script_imports(scripts, root) if i.resolved in forbidden}
+    violations = [{"file": file, "imported": imported} for file, imported in found]
+    for f_norm in dependents:
+        if ts_surface.reads_imports(f_norm):
+            continue
         src = (root / f_norm).read_bytes()  # raises → fail-closed
         for _src_rel, dst_rel in _extract_imports(src, f_norm, all_rel):
             if dst_rel in forbidden:

@@ -5,7 +5,7 @@ description: >-
   truth both planning and execution serve. Use after grilling, before task-planning, to turn resolved
   decisions into a specific, testable, freeze-ready DESIGN with explicit acceptance and locked decisions.
 license: Apache-2.0
-version: 0.3.0
+version: 0.3.1
 category: plan
 status: beta
 agnostic: true
@@ -36,12 +36,15 @@ Freezing an un-audited ledger just launders an under-specified grill into a "fro
 to grilling.
 
 **Dispatched as `design-author` (DESIGN §4.2, dispatch-authoring spec, KH-T13).** Once the grill ledger has
-converged, the conductor session dispatches this skill as role `design-author`
-(`kata_dispatch.build_brief`/`dispatch`, `tools/kata_dispatch.py:42`/`:199`) — `sandbox="write"`, in its own
-[[kata-worktree]] worktree — instead of running it in the conductor's own context
-(`protocol/orchestration.md`: the conductor gates, it does not author under its own gate). The conductor
-applies `protocol/authored-artifact-gate.md`'s six-row rubric (KH-B42) to the returned `DESIGN.md` before
-writing it into the main tree.
+converged, the conductor session starts a fresh agent with this skill as role `design-author`, instead of running it in
+the conductor's own context (`protocol/orchestration.md`: the conductor gates, it does not author under its own gate).
+
+- **How to start it:** with the agent tool of the host. Claude Code: `Agent`. Codex: `spawn_agent` with `fork_turns: "none"`. Not with
+  `tools/kata_dispatch.py` and not in a worktree: both need a frozen plan, and there is none yet.
+- **The brief** names the inputs and the one file that the agent may write, by absolute path: a draft in `<main>/.kata/`. The agent changes
+  nothing else and commits nothing.
+- **Then** the conductor applies `protocol/authored-artifact-gate.md`'s six-row rubric (KH-B42) to the returned `DESIGN.md` before
+  writing it into the main tree as `.planning/specs/<name>/DESIGN.md`, never into the top folder. For row 1 take `git status --porcelain -uall` and the checksums of the files it names and of the inputs before the start, and compare after.
 
 ## Inputs
 The decision ledger (`resources/DECISION-LEDGER.md` shape), the glossary ([[kata-context]]), any ADRs, and
@@ -54,7 +57,9 @@ the original spec/requirements.
    existing X" or "already exists" claim — in §2 or §5 — follow `protocol/reuse-claims.md`: grep/read X and
    cite the concrete `file:line`, or label it a NEW capability. Do not freeze a phantom claim.
 3. **LOCKED decisions** — each resolved branch from the ledger, restated as a numbered locked decision with
-   its rationale. Mark any tunable knobs explicitly (locked *structure*, tunable *value*).
+   its rationale. Mark any tunable knobs explicitly (locked *structure*, tunable *value*). Restate its **scope** too: which inputs,
+   callers and platforms it covers, and what lies outside. An absolute ("any", "never", "no other") that has no scope in the ledger is an
+   unresolved branch: send it back, do not make up the scope.
 4. **The integrity/edge cases** surfaced during grilling and how they're handled.
 5. **Backward-compatibility contract** — what existing behavior must be preserved, stated as a checkable claim.
 6. **Acceptance criteria** — phase-level, **default-FAIL and runnable**: tests/build/security gates with real
@@ -64,7 +69,9 @@ the original spec/requirements.
 8. **Dependency Manifest** — write `kata.dependencies.json` from the external dependencies enumerated
    during grilling, one entry per `protocol/dependencies.md` schema, with all fields filled. This manifest
    is approved at freeze (not at build time; D29); the PRE-FLIGHT phase provisions the approved set before
-   the loop launches.
+   the loop launches. **No external dependencies: write that sentence in the DESIGN and write no file**; PRE-FLIGHT is then not required.
+   As a dispatched `design-author` put its content into the DESIGN; the conductor writes the file. When the operator has approved it, the
+   conductor writes `kata.freeze-approval.json` at the root of the repository: `{ "manifestHash": "<sha256 of the manifest's bytes, in hex>" }`.
 
 ## Quality bar (freeze-readiness)
 - **Trade-offs over verdicts** (BMAD): each LOCKED decision records the trade-off and the rejected
@@ -75,17 +82,18 @@ the original spec/requirements.
 - The doc is the *control*: if it feeds an A/B or multiple executors, it must be identical for all of them.
 
 ## Output
-A `DESIGN.md` (SCREAMING-KEBAB, durable). Hand to [[kata-plan]] for the task-level execution plan. Once
+`.planning/specs/<name>/DESIGN.md` (durable). Hand to [[kata-plan]] for the task-level execution plan. Once
 written, the DESIGN is **frozen** — changes are deliberate re-freezes, not edits-in-flight ([[kata-orchestrate]]).
 
 **Two-part output contract when dispatched as `design-author`:** (1) write the `DESIGN.md` file to the
 brief's one `owned_files` path; (2) emit, as your FINAL message, the completion JSON
-`{ "designPath": <path>, "verdict": "ready"|"needs-rework", "deviations": [<str>, ...] }` — the shape
-`tools/kata_dispatch.py`'s `normalize()` validates (DESIGN §4.3). `verdict` is your own self-assessment; it
+`{ "designPath": <path>, "verdict": "ready"|"needs-rework", "deviations": [<str>, ...] }` — the conductor
+checks this shape itself (DESIGN §4.3). `verdict` is your own self-assessment; it
 is never a substitute for the conductor actually reading the file (`protocol/authored-artifact-gate.md` row
 2). `deviations` names any place you extrapolated beyond, or found ambiguous in, the cited ledger — every
 entry is independently checked against the ledger by the conductor, never accepted at face value (row 5).
-Once the conductor has gated and written this `DESIGN.md` into the main tree, it dispatches the appropriate
+Once the conductor has gated this `DESIGN.md` and written it into the main tree as `.planning/specs/<name>/DESIGN.md`
+(the plan goes beside it; the freeze commit takes them from no other place), it dispatches the appropriate
 `kata-plan-<tier>` skill as role `plan-author` the same way (DESIGN §4.2).
 
 ## Advice-request escalation (advisor-executor, S-17a — ADVANCED + granted ONLY; runtime-gated)

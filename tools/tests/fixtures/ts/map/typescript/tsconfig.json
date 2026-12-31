@@ -1,0 +1,11 @@
+{
+  // Comments and trailing commas are allowed here.
+  "extends": "./config/base",
+  "compilerOptions": {
+    "strict": true,
+    "paths": {
+      "@/*": ["./src/*"], /* the usual alias */
+      "@util": ["./src/util"],
+    },
+  },
+}

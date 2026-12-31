@@ -5,7 +5,7 @@ description: >-
   cause is unknown, the bug is intermittent/complex, or a shallow attempt has already failed. Runs the complete
   ranked-hypotheses + instrumentation ceremony before touching the fix.
 license: Apache-2.0
-version: 0.1.0
+version: 0.1.1
 category: execute
 status: beta
 agnostic: true
@@ -33,7 +33,7 @@ security-adjacent behavior).
 
 **Run all 6 phases in full** as specified in the RUBRIC:
 
-- **Phase 1** — build a robust, deterministic feedback loop; consult `resources/FEEDBACK-LOOPS.md` for
+- **Phase 1** — build a robust, deterministic feedback loop; consult `../kata-diagnose/resources/FEEDBACK-LOOPS.md` for
   construction tactics; do not proceed without a loop you believe in.
 - **Phase 2** — reproduce: confirm the exact symptom matches the spec/user description.
 - **Phase 3** — generate **3–5 ranked, falsifiable hypotheses** before testing any; each must state a

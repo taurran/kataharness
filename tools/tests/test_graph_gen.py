@@ -716,3 +716,365 @@ def test_build_graph_generated_at_defaults_to_now(tmp_path):
     from graph_gen import build_graph
     g = build_graph(tmp_path)
     assert isinstance(g["meta"]["generatedAt"], str) and g["meta"]["generatedAt"]
+
+
+# --- TypeScript in the code map (A11.1, A11.2, DESIGN L40 and L41) --------------
+
+TS_MAP = Path(__file__).parent / "fixtures" / "ts" / "map"
+NEW_META = {"unmappedFiles", "unparsedFiles", "unresolvedImports"}
+
+
+def _graph(root, **kwargs):
+    from graph_gen import build_graph
+    return build_graph(root, generated_at="2020-01-01T00:00:00+00:00", **kwargs)
+
+
+def _edges(graph, kind):
+    return {(e["src"], e["dst"]) for e in graph["edges"] if e["kind"] == kind}
+
+
+def _copy(name, tmp_path):
+    import shutil
+    return Path(shutil.copytree(TS_MAP / name, tmp_path / name))
+
+
+def _cli(root, out, **environ):
+    import os
+    return subprocess.run(
+        [sys.executable, "-B", "-m", "graph_gen", "--root", str(root), "--out", str(out)],
+        capture_output=True, text=True, cwd=Path(__file__).parent.parent, env={**os.environ, **environ}, timeout=60,
+    )
+
+
+def test_a11_1_typescript_project(monkeypatch):
+    graph = _graph(TS_MAP / "typescript")
+    monkeypatch.setattr(sys.modules[__name__], "VALID_SYM_KINDS", VALID_SYM_KINDS | {"enum"})
+    assert validate_graph(graph) == []
+
+    files = {n["path"]: n for n in graph["nodes"] if n["kind"] == "file"}
+    assert list(files) == [
+        "src/broken.ts", "src/index.ts", "src/shapes.ts", "src/ui/Button.tsx", "src/util/index.ts", "src/worker.mts",
+        "types/globals.d.ts",
+    ]
+    assert {n["lang"] for n in files.values()} == {"typescript"}
+    assert [path for path, n in files.items() if "declaration" in n] == ["types/globals.d.ts"]
+    assert files["types/globals.d.ts"]["declaration"] is True
+
+    symbols = {n["id"]: n["symKind"] for n in graph["nodes"] if n["kind"] == "symbol"}
+    assert symbols == {
+        "src/shapes.ts::Color": "enum",
+        "src/shapes.ts::Shape": "interface",
+        "src/shapes.ts::Circle": "class",
+        "src/shapes.ts::constructor": "method",
+        "src/shapes.ts::area": "method",
+        "src/shapes.ts::describe": "method",
+        "src/shapes.ts::parse": "function",
+        "src/shapes.ts::parse~1": "function",
+        "src/shapes.ts::parse~2": "function",
+        "src/ui/Button.tsx::Props": "type",
+        "src/ui/Button.tsx::Button": "function",
+        "src/util/index.ts::Greeting": "type",
+        "src/util/index.ts::greet": "function",
+        "src/worker.mts::startWorker": "function",
+        "types/globals.d.ts::greet": "function",
+        "types/globals.d.ts::onlyDeclared": "function",
+    }
+    signature = {n["id"]: n.get("signature") for n in graph["nodes"]}
+    assert signature["src/worker.mts::startWorker"] == "function startWorker(): Promise<void>"
+    assert signature["src/shapes.ts::Color"] is None
+    assert _edges(graph, "def") == {(symbol.split("::")[0], symbol) for symbol in symbols}
+    assert _edges(graph, "import") == {
+        ("src/index.ts", "src/shapes.ts"),  # a re-export through a .js name
+        ("src/index.ts", "src/ui/Button.tsx"),  # a re-export through an alias
+        ("src/index.ts", "src/util/index.ts"),  # an alias to a folder
+        ("src/shapes.ts", "src/util/index.ts"),
+        ("src/shapes.ts", "src/worker.mts"),  # .mjs means .mts
+        ("src/ui/Button.tsx", "src/shapes.ts"),
+        ("src/ui/Button.tsx", "src/util/index.ts"),
+        ("src/worker.mts", "src/shapes.ts"),
+    }
+    assert _edges(graph, "ref") == {
+        ("src/shapes.ts::Circle", "src/util/index.ts::Greeting"),
+        ("src/shapes.ts::Circle", "src/worker.mts::startWorker"),
+        ("src/ui/Button.tsx::Button", "src/shapes.ts::Color"),
+        ("src/ui/Button.tsx::Button", "src/util/index.ts::greet"),
+        ("src/worker.mts::startWorker", "src/util/index.ts::greet"),  # not the declaration of the same name
+        ("src/worker.mts::startWorker", "types/globals.d.ts::onlyDeclared"),  # only declared, nowhere defined
+    }
+    assert {field: graph["meta"][field] for field in NEW_META} == {
+        "unmappedFiles": {".js": 1},
+        "unparsedFiles": ["src/broken.ts"],
+        "unresolvedImports": [{"path": "src/ui/Button.tsx", "import": "@/gone"}],
+    }
+
+
+def test_a11_2_mixed_repository_is_one_graph():
+    graph = _graph(TS_MAP / "mixed")
+    assert validate_graph(graph) == []
+    language = {n["path"]: n["lang"] for n in graph["nodes"] if n["kind"] == "file"}
+    assert language == {
+        "app/render.py": "python", "app/server.py": "python", "web/client.ts": "typescript", "web/render.ts": "typescript",
+    }
+    # `send` and `serve` are each called from the other language, and `render` exists in both.
+    assert _edges(graph, "ref") == {
+        ("app/server.py::serve", "app/render.py::render"), ("web/client.ts::send", "web/render.ts::render"),
+    }
+    assert _edges(graph, "import") == {("app/server.py", "app/render.py"), ("web/client.ts", "web/render.ts")}
+    for edge in graph["edges"]:
+        assert len({language[edge[end].split("::")[0]] for end in ("src", "dst")}) == 1
+    assert not NEW_META & graph["meta"].keys()
+
+
+def test_a11_2_typescript_changes_nothing_for_python(tmp_path):
+    mixed = _copy("mixed", tmp_path)
+    both = _graph(mixed)
+    for path in (mixed / "web").iterdir():
+        path.unlink()
+    python = _graph(mixed)
+    count = len(python["nodes"])
+    # Whole nodes, ranks included, and in the same place (BC-2).
+    assert json.dumps(both["nodes"][:count]) == json.dumps(python["nodes"])
+    assert [e for e in both["edges"] if e["src"].startswith("app/")] == python["edges"]
+    assert both["meta"]["repoHash"] != python["meta"]["repoHash"]
+
+
+def test_a11_2_ranks_of_both_languages_share_one_scale(tmp_path):
+    root = _copy("mixed", tmp_path)
+    (root / "web" / "extra.ts").write_text("export function extra() {}\n", encoding="utf-8")
+    rank = {n["id"]: n["rank"] for n in _graph(root)["nodes"]}
+    # The two render functions have the same place in their own language.
+    assert rank["web/render.ts::render"] == pytest.approx(rank["app/render.py::render"])
+
+
+def test_a11_1_python_only_repository_never_loads_the_grammar(tmp_path):
+    root = tmp_path / "repo"
+    root.mkdir()
+    write_fixtures(root)
+    trap = tmp_path / "trap"
+    trap.mkdir()
+    (trap / "tree_sitter_typescript.py").write_text("raise SystemExit('loaded')\n", encoding="utf-8")
+    out = tmp_path / "out.json"
+    result = _cli(root, out, PYTHONPATH=str(trap))
+    assert result.returncode == 0, result.stderr
+    assert json.loads(out.read_text(encoding="utf-8"))["meta"].keys() == {"backend", "repoHash", "generatedAt"}
+    (root / "a.ts").write_text("", encoding="utf-8")
+    assert "loaded" in _cli(root, out, PYTHONPATH=str(trap)).stderr  # the trap works
+
+
+def test_a11_1_missing_parser_stops_the_command(tmp_path):
+    trap = tmp_path / "trap"
+    trap.mkdir()
+    (trap / "tree_sitter_typescript.py").write_text("raise ModuleNotFoundError('gone')\n", encoding="utf-8")
+    out = tmp_path / "out.json"
+    result = _cli(TS_MAP / "mixed", out, PYTHONPATH=str(trap))
+    assert result.returncode != 0
+    assert "tree-sitter-typescript" in result.stderr and "Traceback" not in result.stderr
+    assert not out.exists()  # no empty and no half map
+
+
+def test_a11_1_missing_parser_stops_an_unchanged_incremental_build(monkeypatch):
+    import ts_parse
+    prev = _graph(TS_MAP / "mixed")
+    monkeypatch.setitem(sys.modules, "tree_sitter_typescript", None)
+    ts_parse._parser.cache_clear()
+    with pytest.raises(ts_parse.ParserMissing):
+        _graph(TS_MAP / "mixed", prev=prev)
+    ts_parse._parser.cache_clear()
+
+
+def test_a11_1_kata_folder_is_skipped(tmp_path):
+    for folder in (".kata/worktrees/x", "node_modules/pkg", "_kata_tmp", "src"):
+        (tmp_path / folder).mkdir(parents=True)
+        for name in ("a.py", "b.ts", "c.js"):
+            (tmp_path / folder / name).write_text("", encoding="utf-8")
+    graph = _graph(tmp_path)
+    assert {n["path"] for n in graph["nodes"]} == {"src/a.py", "src/b.ts"}
+    assert graph["meta"]["unmappedFiles"] == {".js": 1}
+
+
+def test_a11_1_unmapped_files_are_counted(tmp_path):
+    for name in ("a.js", "b.js", "c.JSX", "d.go", "e.rs", "f.java", "g.md", "h.json", "i.py"):
+        (tmp_path / name).write_text("", encoding="utf-8")
+    graph = _graph(tmp_path)
+    assert graph["meta"]["unmappedFiles"] == {".go": 1, ".java": 1, ".js": 2, ".jsx": 1, ".rs": 1}
+    assert list(graph["meta"]["unmappedFiles"]) == [".go", ".java", ".js", ".jsx", ".rs"]
+    assert not {"unparsedFiles", "unresolvedImports"} & graph["meta"].keys()
+
+
+def test_a11_1_unreadable_file_is_listed(tmp_path, monkeypatch):
+    for name in ("a.ts", "b.ts"):
+        (tmp_path / name).write_text('import "./a"', encoding="utf-8")
+    real = Path.read_bytes
+
+    def read(self):
+        if self.name == "a.ts":
+            raise PermissionError(self)
+        return real(self)
+
+    monkeypatch.setattr(Path, "read_bytes", read)
+    graph = _graph(tmp_path)
+    assert graph["meta"]["unparsedFiles"] == ["a.ts"]
+    assert [n["id"] for n in graph["nodes"]] == ["b.ts"] and graph["edges"] == []
+
+
+def test_a11_1_malformed_tsconfig_is_listed(tmp_path):
+    (tmp_path / "a.ts").write_text("", encoding="utf-8")
+    (tmp_path / "tsconfig.json").write_text("{", encoding="utf-8")
+    assert _graph(tmp_path)["meta"]["unparsedFiles"] == ["tsconfig.json"]
+
+
+def test_a11_1_a_name_of_the_own_file_is_no_reference(tmp_path):
+    for name in ("a.ts", "b.ts"):
+        (tmp_path / name).write_text("type Props = {}\nexport function use(p: Props) {}\n", encoding="utf-8")
+    assert _edges(_graph(tmp_path), "ref") == set()
+
+
+def test_a11_1_declaration_is_the_last_choice(tmp_path):
+    (tmp_path / "a.d.ts").write_text("declare function one(): void;\ndeclare function two(): void;\n", encoding="utf-8")
+    (tmp_path / "b.ts").write_text("export function one() {}\n", encoding="utf-8")
+    (tmp_path / "c.ts").write_text("export function use() { one(); two(); }\n", encoding="utf-8")
+    assert _edges(_graph(tmp_path), "ref") == {("c.ts::use", "b.ts::one"), ("c.ts::use", "a.d.ts::two")}
+
+
+def test_a11_1_file_without_symbols_has_no_references(tmp_path):
+    (tmp_path / "a.ts").write_text("export function one() {}\n", encoding="utf-8")
+    (tmp_path / "b.ts").write_text("one();\n", encoding="utf-8")
+    assert _edges(_graph(tmp_path), "ref") == set()
+
+
+def test_a11_1_lists_in_meta_are_sorted(tmp_path):
+    names = [f"{letter}.ts" for letter in "abcdefgh"]
+    (tmp_path / "tsconfig.json").write_text('{"compilerOptions": {"paths": {"@/*": ["./*"]}}}', encoding="utf-8")
+    for name in names:
+        (tmp_path / f"bad-{name}").write_text("function (", encoding="utf-8")
+        (tmp_path / name).write_text('import "@/z";\nimport "@/y";\nimport "@/z";\n', encoding="utf-8")
+    meta = _graph(tmp_path)["meta"]
+    assert meta["unparsedFiles"] == [f"bad-{name}" for name in names]
+    assert meta["unresolvedImports"] == [{"path": name, "import": spec} for name in names for spec in ("@/y", "@/z")]
+
+
+def test_a11_1_explicit_file_list(tmp_path):
+    root = _copy("typescript", tmp_path)
+    names = ["src/ui/Button.tsx", "src/util/index.ts", "src/legacy.js"]
+    graph = _graph(root, files=[root / name for name in names])
+    assert [n["path"] for n in graph["nodes"] if n["kind"] == "file"] == names[:2]
+    assert _edges(graph, "import") == {("src/ui/Button.tsx", "src/util/index.ts")}
+    assert graph["meta"]["unmappedFiles"] == {".js": 1}
+    # A file that exists but is not in the list is no unresolved import.
+    alone = _graph(root, files=[root / "src/ui/Button.tsx"])
+    assert _edges(alone, "import") == set()
+    assert alone["meta"]["unresolvedImports"] == [{"path": "src/ui/Button.tsx", "import": "@/gone"}]
+
+
+def test_a11_1_incremental_build_reuses_unchanged_files(tmp_path, monkeypatch):
+    import ts_graph
+    root = _copy("typescript", tmp_path)
+    first = json.loads(json.dumps(_graph(root)))
+    parsed = []
+    real = ts_graph.extract_symbols
+    monkeypatch.setattr(ts_graph, "extract_symbols", lambda data, rel: parsed.append(rel) or real(data, rel))
+    assert _graph(root, prev=first) == first
+    assert parsed == ["src/broken.ts"]  # listed again, so tried again
+
+    parsed.clear()
+    shapes = root / "src" / "shapes.ts"
+    shapes.write_text(shapes.read_text(encoding="utf-8") + "\nexport const added = () => 1;\n", encoding="utf-8")
+    second = _graph(root, prev=first)
+    assert parsed == ["src/broken.ts", "src/shapes.ts"]
+    assert second == _graph(root)  # edges from unchanged files to the changed one are still there
+
+
+def test_a11_1_incremental_build_follows_files_that_come_and_go(tmp_path):
+    root = _copy("typescript", tmp_path)
+    first = json.loads(json.dumps(_graph(root)))
+    (root / "src" / "gone.ts").write_text("export const missing = 1;\n", encoding="utf-8")
+    (root / "src" / "util" / "index.ts").unlink()
+    second = _graph(root, prev=first)
+    assert ("src/ui/Button.tsx", "src/gone.ts") in _edges(second, "import")
+    assert {(e["path"], e["import"]) for e in second["meta"]["unresolvedImports"]} == {
+        ("src/index.ts", "@util"), ("src/shapes.ts", "@util"), ("src/ui/Button.tsx", "@/util/index"),
+    }
+    assert ("src/worker.mts::startWorker", "types/globals.d.ts::greet") in _edges(second, "ref")
+    ids = {n["id"] for n in second["nodes"]}
+    assert all(e["src"] in ids and e["dst"] in ids for e in second["edges"])
+    assert second == _graph(root)
+
+
+def _write_all(root, files):
+    for rel, text in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text, encoding="utf-8")
+
+
+def test_a11_1_aliases_of_referenced_projects(tmp_path):
+    _write_all(tmp_path, {
+        "tsconfig.json": '{"files": [], "references": [{"path": "./tsconfig.app.json"}, {"path": "./tsconfig.node.json"}]}',
+        "tsconfig.app.json": '{"compilerOptions": {"paths": {"@/*": ["./src/*"]}}, "include": ["src"]}',
+        "tsconfig.node.json": '{"compilerOptions": {"paths": {"@/*": ["./scripts/*"]}}, "include": ["vite.config.ts"]}',
+        "src/a.ts": "import '@/b'; import '@/gone'; import 'react';", "src/b.ts": "", "scripts/b.ts": "", "tests/a.ts": "import '@/b';",
+    })
+    graph = _graph(tmp_path)
+    assert _edges(graph, "import") == {("src/a.ts", "src/b.ts"), ("tests/a.ts", "src/b.ts"), ("tests/a.ts", "scripts/b.ts")}
+    assert graph["meta"]["unresolvedImports"] == [{"path": "src/a.ts", "import": "@/gone"}]
+    assert "unparsedFiles" not in graph["meta"]
+
+
+def test_a11_1_a_missing_configuration_is_listed_with_what_it_leaves_open(tmp_path):
+    _write_all(tmp_path, {
+        "tsconfig.json": '{"extends": "@org/config/tsconfig.json"}', "package.json": '{"dependencies": {"react": "19"}}',
+        "a.ts": "import '@/b'; import 'react'; import 'node:fs'; import './b';", "b.ts": "",
+    })
+    graph = _graph(tmp_path)
+    assert graph["meta"]["unparsedFiles"] == ["node_modules/@org/config/tsconfig.json"]
+    assert graph["meta"]["unresolvedImports"] == [{"path": "a.ts", "import": "@/b"}]
+    assert _edges(graph, "import") == {("a.ts", "b.ts")}
+
+
+# --- an incremental build gives the same map as a full one ---------------------
+
+_BEFORE = {
+    "a.ts": "import './b'; import './gone'; import '@/c';\nexport function useA() { late(); early(); }\n",
+    "gone.ts": "export function early() {}\n", "z.ts": "export function early() {}\nexport function late() {}\n",
+    "tsconfig.json": '{"compilerOptions": {"paths": {"@/*": ["./lib/*"]}}}', "broken.ts": "function (",
+    "a.py": "import b\nimport gone\nfrom pkg import mod\n\ndef use_a():\n    late()\n    early()\n",
+    "gone.py": "def early():\n    pass\n", "z.py": "def early():\n    pass\n\ndef late():\n    pass\n\ndef late():\n    pass\n",
+}
+_ADDED = {
+    "b.ts": "export function late() {}\n", "lib/c.ts": "", "b.py": "def late():\n    pass\n", "pkg/__init__.py": "", "pkg/mod.py": "import z\n",
+}
+
+
+@pytest.mark.parametrize("change", ["nothing", "added", "deleted", "renamed", "edited", "configured"])
+@pytest.mark.parametrize("suffix", [".ts", ".py", ""])
+def test_a11_2_incremental_build_equals_a_full_one(tmp_path, change, suffix):
+    def write(files):
+        _write_all(tmp_path, {rel: text for rel, text in files.items() if rel.endswith((suffix, ".json"))})
+
+    write(_BEFORE)
+    first = _graph(tmp_path)
+    before = json.dumps(first)
+    if change == "added":
+        write(_ADDED)
+    elif change == "configured":
+        write({**_ADDED, "tsconfig.json": '{"compilerOptions": {"paths": {"@/*": ["./*"]}}}'})
+        first = _graph(tmp_path)
+        before = json.dumps(first)
+        write({"tsconfig.json": _BEFORE["tsconfig.json"]})
+    elif change == "edited":
+        write({"z.ts": "export function late() {}\n", "z.py": "def late():\n    pass\n"})
+    elif change != "nothing":
+        for path in list(tmp_path.glob("gone.*")):
+            path.unlink() if change == "deleted" else path.rename(path.with_stem("b"))
+    second = _graph(tmp_path, prev=json.loads(before))
+    assert json.dumps(second) == json.dumps(_graph(tmp_path))  # order and ranks too
+    assert (_edges(second, "import") == _edges(first, "import")) == (change in ("nothing", "edited") or (change, suffix) == ("configured", ".py"))
+    _graph(tmp_path, prev=first)
+    assert json.dumps(first) == before  # the earlier map is only read
+
+
+def test_a11_2_a_map_from_another_backend_is_not_reused(tmp_path):
+    _write_all(tmp_path, _BEFORE)
+    first = _graph(tmp_path)
+    first["meta"]["backend"] = "grep-reduced"
+    first["nodes"] = [n for n in first["nodes"] if n["kind"] == "file"]
+    assert _graph(tmp_path, prev=first) == _graph(tmp_path, prev={}) == _graph(tmp_path)

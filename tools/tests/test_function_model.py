@@ -374,7 +374,7 @@ class TestSafeEvalRejects:
     def test_safe_eval_raises_on_attribute_access(self):
         """obj.attr must raise ValueError — Attribute nodes are rejected."""
         import function_model as fm
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="Attribute access rejected"):  # the last rule refuses it too, with less to say
             fm._safe_eval("obj.attr", {"obj": object()})
 
     def test_safe_eval_raises_on_open_call(self):

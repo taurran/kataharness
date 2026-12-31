@@ -1,0 +1,36 @@
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+                   KATAHARNESS 改善型  ·  SESSION BREAK
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  handoff   .planning/HANDOFF.md
+  branch    docs/x @ abc1234
+  master    fcb0338
+  gates     72 passed
+
+  ▶ RUN /clear — not /compact, which keeps a lossy summary of a window
+                 this handoff already replaces.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  ①  SHELL — only when launching a NEW terminal.
+     Staying in this window and running /clear? Skip to ②.
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  cd /no/such/repo
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  ②  AGENT PROMPT — paste INTO the session, after /clear
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Read .planning/HANDOFF.md in full — it is the authoritative state.
+
+Verify before acting. STOP and report on any mismatch:
+  git status --porcelain                          -> empty
+  git stash list                                  -> empty
+  git rev-parse --short origin/master             -> fcb0338
+  git rev-parse --abbrev-ref HEAD                 -> docs/x
+  cd tools && uv run python scripts/gauntlet.py   -> 4/4 PASS
+  (use `uv run` — the .venv python false-reds 2 integration tests offline)
+
+§3 DECISIONS are settled; do not re-litigate. Continue from §5 NEXT STEP.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━

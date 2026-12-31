@@ -5,7 +5,7 @@ description: >-
   → frozen INTENT.md) → HARNESS (kata-orchestrate + the built loop) → CLOSEOUT (kata-closeout +
   kata-understand) — and owns the context-carrying loop-back that re-enters initiation on version-up.
 license: Apache-2.0
-version: 0.2.0
+version: 0.2.1
 category: coordinate
 status: beta
 agnostic: true
@@ -34,6 +34,15 @@ modules and never reimplements, re-plans, or re-evaluates anything — it compos
 
 ## The sequence
 
+**On Codex, read `adapters/codex/BINDINGS.md` before you act.** It says which Codex tool does each step. It lies in Kata's
+installed copy, whose folder is the `path` in the `codex` entry of `~/.kata-install/current.json`.
+
+### 0. Is a run already open?
+
+In a new chat, after a compaction, or when you do not know: find out before you start anything. Go to the resume flow in
+[[kata-orient]]. If a run is open, that flow goes on with it, and [[kata-initiate]] is not started again for work that
+is already planned or finished. If none is open, begin with step 1.
+
 ### 1. INITIATION — [[kata-initiate]]
 
 Invoke [[kata-initiate]] (the front-half module, `modules/initiation/`). It:
@@ -55,9 +64,12 @@ KataHarness loop-init readout as the **first lines of the harness** so the opera
 that it is KataHarness executing and a brief summary of what:
 
 ```
-uv run python tools/kata_banner.py --color --goal "<INTENT goal>" --run-shape <runShape> \
+"<python>" -B "<set>/tools/kata_banner.py" --color --goal "<INTENT goal>" --run-shape <runShape> \
     --mode <mode> --grill <grillDepth> --delivery <delivery.shape> [--tasks N --slices M]
 ```
+
+`<set>` (Kata's installed copy) and `<python>` are `path` and `python` of your host's entry in `~/.kata-install/current.json`. `protocol/…`,
+`docs/…`, `adapters/…` and `tools/…` in Kata's skills are folders below `<set>`, not of the project.
 
 Draw the fields from the frozen `INTENT.md` (goal, run-shape) + `kata.config` (mode, grill, delivery);
 pass `--tasks/--slices` once the freeze produces a plan (omit them before then — the renderer drops
@@ -107,17 +119,22 @@ human's decision:
 ### Path A — "Run again (version-up)"
 
 **Emit the compact loop-back banner** so the operator sees the new cycle begin:
-`uv run python tools/kata_banner.py --color --goal "<next goal>" --tasks N --compact`
+`"<python>" -B "<set>/tools/kata_banner.py" --color --goal "<next goal>" --tasks N --compact`
 (a single `↻ KATAHARNESS 改善型 · loop-back — …` line). Then:
 
-Re-enter [[kata-initiate]] **carrying context** from the completed run. The exact context payload:
+Re-enter [[kata-initiate]] **carrying context** from the completed run.
+
+**Where to look: the newest run record first.** `<run>` is `<common>/kata/runs/<run-id>/` of the newest run
+(`<common>` is what `git rev-parse --git-common-dir` prints; `protocol/handoff.md` §*Where to find the handoff* says which run is the newest).
+Take the second place in a cell only when the record, or that file in it, does not exist. `krun preflight` names the last run and its
+branch in `lastRun` while that branch is not merged. The exact context payload:
 
 | Payload element | Where it lives | Purpose |
 |---|---|---|
-| **New green baseline SHA** | `.kata/RESULT.json` → `resultSha` | The fork point the next run builds from |
-| **Understand-map artifact** | `.kata/understand.md` (if [[kata-understand]] ran) | What changed in the prior run — prevents re-grilling already-mapped territory |
-| **Lessons** | `.planning/LESSONS-LEARNED.md` (appended by closeout) | Surprises, decisions, and anti-patterns the next initiation should factor in |
-| **Prior `INTENT.md`** | `INTENT.md` (frozen by prior initiation) | The prior run's goal, kind, target config, and grill depth — gives the next grill its starting frame |
+| **New green baseline SHA** | `<run>/RESULT.json` → `resultSha`; else `.kata/RESULT.json` | The fork point the next run builds from |
+| **Understand-map artifact** | `<run>/understand.md`; else `.kata/understand.md` (if [[kata-understand]] ran) | What changed in the prior run — prevents re-grilling already-mapped territory |
+| **Lessons** | While the run's branch is not merged: `git show kata/<run-id>/integration:.planning/LESSONS-LEARNED.md`; else `.planning/LESSONS-LEARNED.md` (appended by closeout) | Surprises, decisions, and anti-patterns the next initiation should factor in |
+| **Prior `INTENT.md`** | `<run>/inputs/INTENT.md`; else `INTENT.md` (frozen by prior initiation) | The prior run's goal, kind, target config, and grill depth — gives the next grill its starting frame |
 
 [[kata-initiate]] receives these four elements as named inputs. It is **not** a cold start: it uses
 the prior INTENT.md as its starting frame, surfaces the understand-map during Phase 1 (ingest), and

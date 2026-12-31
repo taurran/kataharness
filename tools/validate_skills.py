@@ -95,6 +95,20 @@ def load_skills(root: Path = None, roots: list[Path] | None = None) -> list[Skil
     return skills
 
 
+def load_installed_skills() -> list[Skill]:
+    """The skills that a run can use, also when this file belongs to Kata's installed copy for Claude Code, which holds none (AM-106).
+
+    Claude Code has links to the skills of the checkout. Raises rather than report that there are no skills.
+    """
+    if SKILLS_DIR.exists():
+        return load_skills()
+    link = Path.home() / ".claude" / "skills" / "kata-orchestrate"
+    skills = link.resolve().parent.parent
+    if not (skills / "coordinate" / link.name / "SKILL.md").is_file():
+        raise FileNotFoundError(f"no skills beside {REPO_ROOT} and none linked at {link}; use load_skills(roots=[<checkout>/skills, <checkout>/modules])")
+    return load_skills(roots=[skills, skills.parent / "modules"])
+
+
 CHECKS: list[Callable[[list[Skill]], list[Finding]]] = []
 
 
@@ -761,7 +775,7 @@ PROTOCOL_PINNED_CLAUSES: dict[str, list[str]] = {
         "budget-capped to the prime frame",
     ],
     "state.md": [
-        "git is authoritative; the live cache is disposable",
+        "git is authoritative; the live cache in .kata/state.json is disposable, but the .kata/ folder is not",
         "churns; rebuilt from tier-2 on re-entry",
     ],
     "handoff.md": [
@@ -915,26 +929,26 @@ PROTOCOL_PINNED_CLAUSES: dict[str, list[str]] = {
 #: registry-shaped fingerprint exemptions; see the SCOPE note above.
 PROTOCOL_FINGERPRINTS: dict[str, str] = {
     "advice.md": "c811801ef8701f0873a8e2dc9edd093da891d17a1c1eb250e1fd8fdca69f500a",
-    "authored-artifact-gate.md": "b90eb9ded18eb324382d23772cabc7740112da964983317ed196858c486ae535",
-    "board.md": "30df4ea775519fdb3709c7d9ddd0e6982a38189f9b23ae9a47cf018035d310ba",
-    "dependencies.md": "652df1a8f46b93cd13f1e54ba19ec8725ec9e48c02e4b03ea5a8e27bcafe972c",
+    "authored-artifact-gate.md": "57f47f3f3b2ba4d15b092d1ce31e4bdd1c10822490da2a88bcb9907ead0ab956",
+    "board.md": "a592490c7dff3919b24e8e13e5ca5d120d95825e0a0c7c6e8c6cdf6fa0cca620",
+    "dependencies.md": "8bf904f7e5197aa59cb71d4c442f399589e27c24888c242885781658102e723e",
     "engram.md": "ad01a873d4aff387c85f3798db7494ed6750aab4c1054b876e9282c9fbf2d879",
     "escalation.md": "ac9724a093c7f4890fbe567efec8849465517b36cb4f048f1842b9348e116a76",
-    "graph.md": "48fbd4619ac9f6feb761119d5e0569b634ae556e2bc8f38c7fe3ff49f2194778",
-    "handoff.md": "2e0e11d17f6b8101d2de705ebb01df065ac4cc6decfad53a63bd0237e0e696c9",
+    "graph.md": "b71657bc149d238abcd11a8b8d087e3b2bca1b81be5d1f9062b7e7df26e59109",
+    "handoff.md": "18863d4cb48136e445e097ab89979ba1b999b0cbf2094604a447cd61d78d0326",
     "iac-safety.md": "ae8971eaf8ec94b123129663148a4453a72f2b7fdc4c00abde15d5bca36f62d0",
     "intent.md": "aaf4632093ca7310f373f8ea49cd85373aa124f30f1adcf9d9103b640521b747",
     "narration.md": "b91d64b7491df18691ccec4869c30f95504570e66dd75a5e8a8e825628378d94",
-    "observability.md": "d9d71aa9f8c596ff1f391158038ee5fe08954031a3f287672b544154e66ef439",
+    "observability.md": "b7d1b6acbe14ed3b34406d0c87a63936a46a9d2d8e68aded20880fb7d2e5cb7a",
     "orchestration.md": "bc0aee0520b48b69f94f3b9242ac427bb587866e7d45dd74d221317de02b2daf",
     "orientation.md": "b926c41b9e61945b1450c96ec8e89044c33668ef5d63414038279787c61c455e",
     "persona.md": "987ab6fd61e6688508b638e6a05118371aa061f319167f944ab16a45cf1c23ab",
     "prime-directives.md": "3d5787e3bab577bd0ae3111bcfcad8712fd69dde43b9f61af2c54d4fd378b829",
     "recall.md": "6edfd018c9c4d62f27f9b94e081e6e15b4002dd13a2277aa7d214ddff4f0d405",
     "reuse-claims.md": "4cc12760aca1c920f72f833b9f7b7a6131e21ed447cc3bcc2ef8b4d52921f732",
-    "state.md": "19e0e36c263df02170133de4271f07566fb8e7cc94e0364f843d2c012d27c767",
+    "state.md": "215fe4a50b55677e0bbc23b3346dae00b3ce8611045a646ffdc032bac2cea392",
     "steering.md": "df9bed6779b1e96244d9c0f087bb3a7c450187b44bad8b9857fab62f2086f5b4",
-    "validation-misses.md": "e91ebdad99de2e7d38f49fbc00ab8c5a1c1a45a2d34bd544ed3fca4fd8ede461",
+    "validation-misses.md": "5f7d82afe15f546956ebb158ae06de02d479258ff001aa7d7899c5d11a708b33",
 }
 
 

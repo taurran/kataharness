@@ -933,3 +933,31 @@ class TestScanCfnChangesetTypeGuards:
         desc = {"Changes": [{"ResourceChange": "not-a-dict"}]}
         with pytest.raises(ValueError):
             iac_detect.scan_cfn_changeset(desc)
+
+
+# ---------------------------------------------------------------------------
+# From another folder (first run on Claude Code, point 27)
+# ---------------------------------------------------------------------------
+
+def test_classify_task_reads_relative_paths_below_root(tmp_path, monkeypatch):
+    checkout, elsewhere = tmp_path / "checkout", tmp_path / "elsewhere"
+    (checkout / "infra").mkdir(parents=True)
+    elsewhere.mkdir()
+    (checkout / "infra" / "stack.yaml").write_text("Resources:\n  A:\n    Type: AWS::S3::Bucket\n", encoding="utf-8")
+    (checkout / "infra" / "plain.json").write_text("{}", encoding="utf-8")
+    files = ["infra/stack.yaml", "infra/plain.json", "infra/main.tf"]
+    monkeypatch.chdir(elsewhere)
+    assert iac_detect.classify_task(files, root=checkout) == {"cloudformation", "terraform"}
+    assert iac_detect.classify_task([checkout / files[0]], root=checkout) == {"cloudformation"}
+    assert iac_detect.classify_task(files, {"infra/*.json": "cdk"}, root=str(checkout)) == {"cloudformation", "terraform", "cdk"}
+    assert iac_detect.classify_file(files[1], root=checkout) is None
+
+
+def test_a_template_that_is_not_there_is_never_no_iac(tmp_path, monkeypatch):
+    """An empty set would skip the gate, so an unread file stays an error, also with ``root``."""
+    monkeypatch.chdir(tmp_path)
+    for root in (None, tmp_path):
+        with pytest.raises(FileNotFoundError):
+            iac_detect.classify_task(["stack.yaml"], root=root)
+    with pytest.raises(ValueError, match="traversal"):
+        iac_detect.classify_task(["stack.yaml"], root=tmp_path / ".." / "x")

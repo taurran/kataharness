@@ -323,11 +323,11 @@ The closeout's output shape — a **concise CLI/GUI summary** (persona voice, go
 with a link** to a **durable in-depth report**. The summary is glanceable; the report is keepable. _Avoid_: a wall
 of chat text; a single dense dump.
 
-**Closeout report** (`.kata/closeout.html` + `.kata/CLOSEOUT.md`):
-The durable in-depth artifact `kata-closeout` writes each run. `.kata/CLOSEOUT.md` is the **Markdown
-source-of-truth**; `.kata/closeout.html` is the **self-contained, on-brand HTML** (rendered by filling the
-template **in-context** — no new Python; `.html`/`.css` aren't code-bearing). Both are run artifacts in `.kata/`
-(gitignored). _Avoid_: committing the rendered artifacts; a server-rendered or external-asset report.
+**Closeout report** (`closeout.html` + `CLOSEOUT.md`):
+The durable in-depth artifact `kata-closeout` writes each run. `CLOSEOUT.md` is the **Markdown
+source-of-truth**, committed on the run's branch in `.planning/specs/<run-id>/`; `closeout.html` is the **self-contained, on-brand HTML** (rendered by filling the
+template **in-context** — no new Python; `.html`/`.css` aren't code-bearing). It stays in the run
+record. A segment without a run record keeps both in `.kata/` (gitignored). _Avoid_: committing the rendered HTML; a server-rendered or external-asset report.
 
 **Closeout report template** (`modules/closeout/resources/closeout-report.template.html`):
 The committed, **self-contained** (inline CSS + inline SVG, no external/CDN/font refs — opens offline) report
@@ -819,6 +819,70 @@ The operator kill-switch verb — a directive line (`KATA_OFF advisor` / `KATA_O
 EXISTING STEERING Active-directives grammar, parsed by `kata_quota.parse_kill_switch` over the
 `kata_steer` reader output (`kata_steer` unchanged). A malformed use surfaces loudly, never vanishes.
 _Avoid_: per-subsystem bare verbs (`ADVISOR_OFF`); a new steering file.
+
+## Codex host parity (spec `codex-host-parity`, 2026-12-27; verified on macOS in small trials)
+**Surface**:
+Where a Codex session runs: the **Codex CLI** (interactive and `exec`) or the **Codex app**. Each is verified
+separately. _Avoid_: platform (that is `target.platform`); "Codex works" without naming the surface.
+
+**Conducting host**:
+The tool whose session runs the conductor: Claude Code or Codex. A run is resumed only on the host that started it.
+_Avoid_: driver; platform.
+
+**The Kata command**:
+The one installed program that does a Codex-built run's local Git work: worktrees, checks, commits, merges and cleanup.
+It has no push. _Avoid_: commit helper; Kata CLI.
+
+**Run record**:
+A run's durable account of what it created, checked and committed, kept beside Git's own data and outside every
+worktree. Git wins if the two disagree. _Avoid_: run state (`.kata/state.json`, a different file); log.
+
+**Run lock**:
+The marker that a run is open in this repository. Age alone never releases it. _Avoid_: claim; semaphore.
+
+**Integration worktree**:
+The run's own checkout, where checked task work is merged and evaluated. It is never the operator's main checkout.
+_Avoid_: staging branch; main worktree.
+
+**Starting check**:
+The run of the project's own tests and hooks before building starts, showing what already fails. _Avoid_: baseline
+(the version-up starting commit); pre-flight (dependency provisioning).
+
+**Skipped test**:
+A named test the operator chose to leave out of one run. Always reported as "not run", never as passed.
+_Avoid_: waived test; ignored test; known failure.
+
+**Expected to fix**:
+The operator's optional choice that a named test, already failing at the start, must pass by the end of the run.
+_Avoid_: skipped test (never counted as passed); xfail.
+
+**Hook waiver**:
+The operator's choice to skip one named commit hook for one run, or for one commit if it fails mid-run.
+_Avoid_: bypass; `--no-verify`.
+
+**Confirmed stopped**:
+The worker's turn has ended and no program of its own was found still running. Anything less is **unconfirmed**, and no
+replacement starts. _Avoid_: interrupted; killed.
+
+**Parked task**:
+A task held for an operator answer. Its work is kept, its dependents wait and other work continues. It is not
+**Park-and-tell**, which stops the whole run on a quota signal. _Avoid_: blocked; failed.
+
+**Unattended**:
+The operator's stated choice, at run start, that nobody will answer questions. Never inferred. _Avoid_: autonomous;
+headless.
+
+**Push block**:
+The temporary guard, added with the operator's agreement, that refuses pushes while a run is open. It prevents mistakes,
+not a determined bypass. _Avoid_: push protection (GitHub's term).
+
+**Safety copy**:
+The copy of the operator's uncommitted files taken at run start. _Avoid_: backup; snapshot (recovery snapshots are
+separate).
+
+**`UNVERIFIED`**:
+The overall result when a criterion was not observed, for example because only a skipped test covers it. Neither pass
+nor needs-work; the operator decides. _Avoid_: soft pass.
 
 ## Clean-room import (D30)
 **Clean-room scrub gate**:

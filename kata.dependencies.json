@@ -1,0 +1,20 @@
+{
+  "dependencies": [
+    {
+      "name": "tree-sitter-typescript",
+      "type": "library",
+      "purpose": "TypeScript and TSX mapping and contract checks (D14, D17, D18, D33)",
+      "source": "PyPI; official tree-sitter grammar, MIT",
+      "hash": "sha256:c7cc1b0ff5d91bac863b0e38b1578d5505e718156c9db577c8baea2557f66de8",
+      "scope": "project-local",
+      "classification": "runtime",
+      "manager": "uv",
+      "package": "tree-sitter-typescript",
+      "version": "0.23.2",
+      "index": "pypi",
+      "verifyImport": "tree_sitter_typescript",
+      "install": "uv add tree-sitter-typescript==0.23.2",
+      "verify": "python -c \"import tree_sitter_typescript\""
+    }
+  ]
+}

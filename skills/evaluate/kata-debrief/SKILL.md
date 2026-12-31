@@ -6,13 +6,13 @@ description: >-
   (assessed / low-confidence / skipped), the deviation -> fix -> pinning-test table, and the regression
   + security proof rollup (drift + suite + mutation + the REAL Snyk before/after) — then authors the LD3
   recommendations list and the OFFERED version-up / sprint follow-on, renders all four elements in the
-  kata-report two-tier {{TOKEN}} shape (so kata-closeout folds the debug section into .kata/CLOSEOUT.md /
-  .kata/closeout.html), and emits the model to .kata/debug/closeout.json. Use at debug-run closeout
+  kata-report two-tier {{TOKEN}} shape (so kata-closeout folds the debug section into CLOSEOUT.md /
+  closeout.html), and emits the model to .kata/debug/closeout.json. Use at debug-run closeout
   (offered by kata-closeout when kata/module/debug is active) for an honest account of a Debug Mode run.
   It REPORTS; it never gates (kata-evaluate owns the gate). Every output states the §5 behavioral-only +
   LD5 heuristic-confidence + n=0-live honesty. Voice: protocol/persona.md.
 license: Apache-2.0
-version: 0.1.0
+version: 0.1.1
 category: evaluate
 status: beta
 agnostic: true
@@ -213,12 +213,12 @@ stage names, no jargon dump). In order:
 6. **Top recommendations** (≤3) and the **offered** follow-on (offered, not started).
 7. **Honesty footer** — the three disclosures (behavioral-only, heuristic-confidence, n=0 live) in one
    compact line.
-8. **Link line** to the full report (ends the summary), e.g. `Full report: .kata/closeout.html`.
+8. **Link line** to the full report (ends the summary), e.g. `Full report: <path>/closeout.html`; [[kata-closeout]] says where it lies.
 
 ### Tier 2 — full content keyed to the {{TOKEN}} contract
 
 The complete debug section, keyed to the exact `{{TOKEN}}` placeholders `kata-closeout` (Slice C)
-substitutes when it folds the debug section into `.kata/CLOSEOUT.md` / `.kata/closeout.html`. This skill is
+substitutes when it folds the debug section into `CLOSEOUT.md` / `closeout.html`. This skill is
 the **producer** of this token contract for the debug section (the way `kata-report` is the producer of the
 standard-report tokens); Slice C is the consumer. Do not invent extra tokens or rename these.
 

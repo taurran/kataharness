@@ -41,6 +41,8 @@ jobs:
       - name: Skill-conformance validator
         run: uv run python validate_skills.py
       - name: Unit + integration gauntlet
-        run: uv run pytest --cov=. --cov-report=term
+        # The floor is 90 (tools/pyproject.toml). Windows has 80, because about 1,140 tests need
+        # a POSIX shell and are skipped there. A failed test still fails the job on both.
+        run: uv run pytest --cov=. --cov-report=term --cov-fail-under=${{ runner.os == 'Windows' && 80 || 90 }}
       - name: Integration tests (real subprocess / real git)
         run: uv run pytest -m integration

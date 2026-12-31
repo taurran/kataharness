@@ -6,6 +6,9 @@ RAISE (M1-L9 / F7 discipline) — a silent empty set would under-invalidate.
 
 from __future__ import annotations
 
+import shutil
+from pathlib import Path
+
 import pytest
 
 import contract_edges as ce
@@ -456,3 +459,170 @@ def test_surviving_stubs_default_exclude_dirs_is_byte_for_byte_bc(tmp_path):
     )
     assert ce.surviving_stubs(tmp_path) == ["sub/contracts/c1/__init__.py"]
     assert ce.surviving_stubs(tmp_path, exclude_dirs=()) == ["sub/contracts/c1/__init__.py"]
+
+
+# --- TypeScript (codex-host-parity T10, DESIGN L42) ---------------------------
+
+_TS_SAMPLES = Path(__file__).resolve().parent / "fixtures" / "ts" / "contracts"
+
+
+def _write(root, files: dict[str, str]):
+    for rel, text in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text, encoding="utf-8")
+    return root
+
+
+def test_a11_3_a_body_edit_keeps_the_hash_and_a_type_edit_changes_it(tmp_path):
+    pin = ce.surface_hash(_TS_SAMPLES / "stub")
+    assert ce.surface_hash(_TS_SAMPLES / "filled") == pin
+    shutil.copytree(_TS_SAMPLES / "filled", tmp_path / "c")
+    edits = {"index.ts": ("retries?: number", "retries?: string"), "types.ts": ("Note = 1", "Note = 2"),
+             "store.ts": ("abstract close(): void", "abstract close(): boolean"), "limits.ts": ("page: number", "page: string")}
+    for rel, (old, new) in edits.items():
+        source = (tmp_path / "c" / rel).read_text(encoding="utf-8")
+        assert old in source
+        (tmp_path / "c" / rel).write_text(source.replace(old, new), encoding="utf-8")
+        assert ce.surface_hash(tmp_path / "c") != pin, rel
+        (tmp_path / "c" / rel).write_text(source, encoding="utf-8")
+    assert ce.surface_hash(tmp_path / "c") == pin
+
+
+def test_a11_3_an_untyped_export_and_a_parse_error_stop_the_hash(tmp_path):
+    _write(tmp_path, {"a/index.ts": "export const limit = 5;", "b/index.ts": "export const x: 1 = 1", "b/api.ts": "export const = 5;"})
+    with pytest.raises(ValueError, match="index.ts: limit has no written type"):
+        ce.surface_hash(tmp_path / "a")
+    with pytest.raises(ValueError, match="api.ts: cannot be parsed"):
+        ce.surface_hash(tmp_path / "b")
+
+
+def test_l42_a_mixed_contract_hashes_both_languages(tmp_path):
+    shutil.copytree(_TS_SAMPLES / "mixed", tmp_path / "c")
+    seen = {ce.surface_hash(tmp_path / "c")}
+    (tmp_path / "c" / "__init__.py").write_text("def load(path: str) -> list:\n    ...\n", encoding="utf-8")
+    seen.add(ce.surface_hash(tmp_path / "c"))
+    (tmp_path / "c" / "index.ts").write_text("export declare function load(path: URL): void;", encoding="utf-8")
+    seen.add(ce.surface_hash(tmp_path / "c"))
+    assert len(seen) == 3
+
+
+def test_l42_typescript_needs_an_index_at_the_top_also_beside_python(tmp_path):
+    _write(tmp_path, {"__init__.py": "def f():\n    ...\n", "sub/index.ts": "export const x: 1 = 1"})
+    with pytest.raises(ValueError, match="no index.ts at its top"):
+        ce.surface_hash(tmp_path)
+
+
+def test_l42_a_folder_with_neither_language_raises(tmp_path):
+    _write(tmp_path, {"index.js": "export const x = 1", "api.md": "# api\n"})
+    with pytest.raises(ValueError, match="no .py and no TypeScript file"):
+        ce.surface_hash(tmp_path)
+
+
+def test_l42_the_stub_scan_looks_for_both_markers_and_skips_katas_own_folder(tmp_path):
+    _write(tmp_path, {
+        "contracts/c1/index.ts": "export declare const a: 1; // KATA-CONTRACT-STUB\n",
+        "contracts/c1/__init__.py": "def a():\n    ...  # KATA-CONTRACT-STUB\n",
+        "contracts/c2/index.ts": "export const a: 1 = 1; // KATA-CONTRACT-DONE\n",
+        "contracts/.kata/index.ts": "// KATA-CONTRACT-STUB\n",
+        "web/.kata/contracts/c3/index.ts": "// KATA-CONTRACT-STUB\n",
+        ".kata/worktrees/run/T1/contracts/c1/index.ts": "// KATA-CONTRACT-STUB\n",
+    })
+    assert ce.surviving_stubs(tmp_path) == [
+        "contracts/.kata/index.ts", "contracts/c1/__init__.py", "contracts/c1/index.ts", "web/.kata/contracts/c3/index.ts",
+    ]
+    assert ce.surviving_stubs(tmp_path, "# KATA-CONTRACT-STUB") == ["contracts/c1/__init__.py"]
+
+
+_HONESTY = {
+    "src/provider.ts": "export const make = 1", "src/ui/index.tsx": "export const Ui = 1", "src/data.json": "{}",
+    "contracts/c1/index.ts": "export const a: 1 = 1", "tsconfig.json": '{"compilerOptions": {"paths": {"@/*": ["./src/*"]}}}',
+}
+_PROVIDER = ["src/provider.ts", "src/ui/index.tsx", "src/data.json"]
+
+
+@pytest.mark.parametrize(("source", "imported"), [
+    ("import { make } from '../src/provider';", "src/provider.ts"),
+    ("import { make } from '../src/provider.ts';", "src/provider.ts"),
+    ("import { make } from '../src/provider.js';", "src/provider.ts"),
+    ("import type { Make } from '@/provider';", "src/provider.ts"),
+    ("export * from '../src/ui';", "src/ui/index.tsx"),
+    ("import data from '../src/data.json';", "src/data.json"),
+    ("test('x', async () => { await import('../src/provider') });", "src/provider.ts"),
+    ("const p = require('../src/provider');", "src/provider.ts"),
+    ("import p = require('../src/provider');", "src/provider.ts"),
+])
+def test_l42_a_typescript_test_that_imports_the_provider_is_a_violation(tmp_path, source, imported):
+    _write(tmp_path, {**_HONESTY, "tests/a.test.ts": source})
+    got = ce.edge_honesty(["tests/a.test.ts"], _PROVIDER, tmp_path)
+    assert got == [{"file": "tests/a.test.ts", "imported": imported}]
+
+
+def test_l42_a_javascript_test_is_read_too(tmp_path):
+    _write(tmp_path, {**_HONESTY, "a.test.jsx": "import { make } from './src/provider'; make(<b/>);", "b.test.cjs": "require('./src/provider')"})
+    got = ce.edge_honesty(["b.test.cjs", "a.test.jsx"], _PROVIDER, tmp_path)
+    assert got == [{"file": "a.test.jsx", "imported": "src/provider.ts"}, {"file": "b.test.cjs", "imported": "src/provider.ts"}]
+
+
+def test_l42_a_typescript_test_that_uses_the_contract_only_is_honest(tmp_path):
+    source = "import { a } from '../contracts/c1'; import { z } from 'zod'; import { later } from '../src/not-built-yet';"
+    named_like_python = "import provider from './not-python';"
+    _write(tmp_path, {**_HONESTY, "a.test.ts": named_like_python, "tests/a.test.ts": source, "provider.py": ""})
+    assert ce.edge_honesty(["tests/a.test.ts", "a.test.ts"], [*_PROVIDER, "provider.py"], tmp_path) == []
+
+
+def test_l42_edge_honesty_reports_both_languages_sorted(tmp_path):
+    _write(tmp_path, {**_HONESTY, "provider.py": "", "z.test.ts": "import './src/provider'; import './src/provider';", "test_a.py": "import provider\n"})
+    assert ce.edge_honesty(["z.test.ts", "test_a.py"], [*_PROVIDER, "provider.py"], tmp_path) == [
+        {"file": "test_a.py", "imported": "provider.py"}, {"file": "z.test.ts", "imported": "src/provider.ts"},
+    ]
+
+
+def test_l42_edge_honesty_fails_when_it_cannot_read_the_imports(tmp_path):
+    _write(tmp_path, {**_HONESTY, "a.test.ts": "import {", "b.test.ts": "import '@/provider'"})
+    with pytest.raises(ValueError, match="a.test.ts: cannot be parsed"):
+        ce.edge_honesty(["a.test.ts"], _PROVIDER, tmp_path)
+    with pytest.raises(OSError):
+        ce.edge_honesty(["gone.test.ts"], _PROVIDER, tmp_path)
+    (tmp_path / "tsconfig.json").write_text("{", encoding="utf-8")
+    with pytest.raises(ValueError, match="cannot read tsconfig.json"):
+        ce.edge_honesty(["b.test.ts"], _PROVIDER, tmp_path)
+
+
+# --- aliases outside tsconfig.json, and configurations that cannot be read ------
+
+_VITE = {
+    "tsconfig.json": '{"files": [], "references": [{"path": "./tsconfig.app.json"}, {"path": "./tsconfig.node.json"}]}',
+    "tsconfig.app.json": '{"compilerOptions": {"paths": {"@/*": ["./src/*"]}}, "include": ["src"]}',
+    "tsconfig.node.json": '{"compilerOptions": {"paths": {"@/*": ["./scripts/*"]}}, "include": ["vite.config.ts"]}',
+    "package.json": '{"devDependencies": {"vitest": "3"}}',
+    "src/prov/impl.ts": "export const p = 1", "scripts/prov/impl.ts": "export const p = 2",
+}
+_IMPL = "import { test } from 'vitest'; import fs from 'node:fs'; import { p } from '@/prov/impl';"
+
+
+def test_l42_an_alias_of_a_referenced_project_reaches_the_provider(tmp_path):
+    _write(tmp_path, {**_VITE, "src/dep/a.test.ts": _IMPL, "tests/a.test.ts": _IMPL})
+    assert ce.edge_honesty(["src/dep/a.test.ts"], ["src/prov/impl.ts"], tmp_path) == [
+        {"file": "src/dep/a.test.ts", "imported": "src/prov/impl.ts"},
+    ]
+    assert ce.edge_honesty(["src/dep/a.test.ts"], ["scripts/prov/impl.ts"], tmp_path) == []
+    # No project includes `tests`, so every meaning counts, not only the first one.
+    for impl in ("src/prov/impl.ts", "scripts/prov/impl.ts"):
+        assert ce.edge_honesty(["tests/a.test.ts"], [impl], tmp_path) == [{"file": "tests/a.test.ts", "imported": impl}]
+
+
+@pytest.mark.parametrize(("config", "named"), [
+    ('{"extends": "@org/config/tsconfig.json"}', "node_modules/@org/config/tsconfig.json"),
+    ('{"extends": "./.nuxt/tsconfig.json"}', ".nuxt/tsconfig.json"),
+    ('{"files": [], "references": [{"path": "./gone"}]}', "gone/tsconfig.json"),
+])
+def test_l42_an_import_that_an_unread_configuration_may_define_stops_the_check(tmp_path, config, named):
+    _write(tmp_path, {
+        **_VITE, "tsconfig.json": config, "src/dep/a.test.ts": _IMPL, "src/dep/b.test.ts": "import 'vitest'; import '../../contracts/c1';",
+    })
+    (tmp_path / "tsconfig.app.json").unlink()
+    (tmp_path / "tsconfig.node.json").unlink()
+    with pytest.raises(ValueError, match=f"src/dep/a.test.ts: '@/prov/impl'.*{named}") as error:
+        ce.edge_honesty(["src/dep/a.test.ts", "src/dep/b.test.ts"], ["src/prov/impl.ts"], tmp_path)
+    assert "vitest" not in str(error.value) and "b.test.ts" not in str(error.value)
+    assert ce.edge_honesty(["src/dep/b.test.ts"], ["src/prov/impl.ts"], tmp_path) == []  # packages are no noise

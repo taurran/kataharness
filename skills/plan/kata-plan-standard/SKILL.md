@@ -4,7 +4,7 @@ description: >-
   Full vertical-slice plan with disjoint ownership, wave DAG, threat model, phase verification, and SUMMARY.
   The default for any non-trivial build — today's kata-plan at its original depth.
 license: Apache-2.0
-version: 0.3.0
+version: 0.3.1
 category: plan
 status: beta
 agnostic: true
@@ -31,11 +31,11 @@ sets ONLY the depth. When `delivery.shape == "incremental"`, run the **roadmap l
 ## Precondition — `DESIGN.md` is frozen
 
 **Dispatched as `plan-author` (DESIGN §4.2, dispatch-authoring spec, KH-T13).** Once `DESIGN.md` is frozen,
-the conductor session dispatches this skill as role `plan-author` (`kata_dispatch.build_brief`/`dispatch`,
-`tools/kata_dispatch.py:42`/`:199`) — `sandbox="write"`, in its own [[kata-worktree]] worktree — instead of
+the conductor session starts a fresh agent with this skill as role `plan-author`, instead of
 running it in the conductor's own context (`protocol/orchestration.md`: the conductor gates, it does not
-author under its own gate). The conductor applies `protocol/authored-artifact-gate.md`'s six-row rubric
-(KH-B42) to the returned `PLAN.md` before writing it into the main tree. If a genuinely unresolved
+author under its own gate). [[kata-design-doc]] (*Precondition*) says how to start it on each host and what its brief names:
+the agent tool of the host, no `tools/kata_dispatch.py`, no worktree, one draft file. The conductor applies `protocol/authored-artifact-gate.md`'s six-row rubric
+(KH-B42) to the returned `PLAN.md` before writing it into the main tree, beside the design in `.planning/specs/<name>/`. If a genuinely unresolved
 plan-level question surfaces (not a scoped advisor question — see the escalation section below), this skill
 has no `AskUserQuestion` channel and so does not decide it here: it raises the **existing** `human-required`
 escalation (`protocol/escalation.md`) and the task parks; the conductor routes it back to a human decision on
@@ -46,14 +46,14 @@ the worker's behalf.
 Run the **full method** as defined in the RUBRIC:
 
 - Decompose into well-scoped vertical slices, each cutting end-to-end through the layers it needs.
-- Assign **disjoint file ownership** across all tasks; sequence shared-file contention in the DAG.
+- Assign **disjoint file ownership** across all tasks: one file has one owner, also when tasks run one after another.
 - Build the complete `ownership` / `waves` / `depends_on` frontmatter from the partition.
 - Every task has a **runnable `verify`** (default-FAIL), **`read_first`**, **`action`** (LOCKED decisions
   quoted verbatim from the DESIGN), and **falsifiable acceptance criteria**.
 - Include a **threat model** (trust boundaries + STRIDE-ish register) for every task that adds
   attacker-reachable surface, with the mitigation named.
 - Include **phase verification** — the full default-FAIL gate (tests / build / security) + drift-magnet checks.
-- Write a per-plan **SUMMARY** on completion.
+- Write a per-plan **SUMMARY** on completion. In a run with `krun` it is a section of `CLOSEOUT.md`, not a file of its own.
 
 This is today's `kata-plan` at its original depth — the default for production-quality planning.
 
@@ -61,8 +61,8 @@ This is today's `kata-plan` at its original depth — the default for production
 
 **Two-part output contract when dispatched as `plan-author`:** (1) write the `PLAN.md` file to the brief's
 one `owned_files` path; (2) emit, as your FINAL message, the completion JSON
-`{ "planPath": <path>, "verdict": "ready"|"needs-rework", "deviations": [<str>, ...] }` — the shape
-`tools/kata_dispatch.py`'s `normalize()` validates (DESIGN §4.3). `verdict` is your own self-assessment; it
+`{ "planPath": <path>, "verdict": "ready"|"needs-rework", "deviations": [<str>, ...] }` — the conductor
+checks this shape itself (DESIGN §4.3). `verdict` is your own self-assessment; it
 is never a substitute for the conductor actually reading the file (`protocol/authored-artifact-gate.md` row
 2). `deviations` names any place you extrapolated beyond, or found ambiguous in, the cited DESIGN — every
 entry is independently checked against the DESIGN by the conductor, never accepted at face value (row 5).

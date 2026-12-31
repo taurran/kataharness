@@ -26,6 +26,7 @@ Public surfaces (cite-able by name per protocol/reuse-claims.md)
 DEFAULT_SCRUB_PATTERNS          — tunable nondeterminism-scrub pattern list
 structural_drift_verdict        — §5 v1 FAST-FOLLOW seam (NOT IMPLEMENTED)
 parse_test_outcomes             — pure parse of verbose test-runner output
+outcomes_from_report            — the same map from a report_readers report
 classify_transitions            — per-test transition classification
 validate_allowed_exceptions     — AEL integrity gate (load-bearing safety control)
 drift_verdict                   — §5 behavioral gate (composes the above)
@@ -120,9 +121,9 @@ _DEFAULT_SCRUB_RE = re.compile("|".join(DEFAULT_SCRUB_PATTERNS))
 
 # Regex for parsing pytest verbose output lines:
 # Matches: "<test_id> PASSED/FAILED  [ nn%]"
-# test_id = path/to/file.py::TestClass::test_method (one or more :: segments)
+# test_id = path/to/file.py::TestClass::test_method[any value] (one or more :: segments)
 _OUTCOME_LINE_RE = re.compile(
-    r"^([\w][\w./\\-]*(?:::[\w\[\].,=+-]+)+)\s+(PASSED|FAILED)",
+    r"^([\w][\w./\\-]*::\S.*?)[ \t]+(PASSED|FAILED)(?=[ \t]*(?:[\[(].*)?$)",
     re.MULTILINE,
 )
 
@@ -154,12 +155,30 @@ def parse_test_outcomes(output_text: str) -> dict[str, str]:
         # OS-native separator, so a Windows-authored AEL id (``tests\x.py::t``) and
         # a Linux run's id (``tests/x.py::t``) name the SAME test but would mismatch
         # the AEL / classify_transitions set-compare. Only the path segment (before
-        # '::') carries a separator; pytest names after '::' never do, so a blanket
-        # replace is safe.
-        test_id = match.group(1).replace("\\", "/")
+        # '::') carries a separator; a value in brackets keeps its backslash.
+        path, colons, name = match.group(1).partition("::")
+        test_id = path.replace("\\", "/") + colons + name
         status = match.group(2)
         outcomes[test_id] = "green" if status == "PASSED" else "red"
     return outcomes
+
+
+def outcomes_from_report(report: dict) -> dict[str, str]:
+    """Turn a ``report_readers`` report into the outcome map of :func:`drift_verdict`.
+
+    Args:
+        report: ``{"tests": {test_id: "passed"|"failed"|"skipped"}, ...}``.
+
+    Returns:
+        ``{test_id: "green"|"red"}``. Skipped tests are left out, as in
+        :func:`parse_test_outcomes`.
+    """
+    colours = {"passed": "green", "failed": "red"}
+    return {
+        test_id: colours[status]
+        for test_id, status in report["tests"].items()
+        if status != "skipped"
+    }
 
 
 def classify_transitions(

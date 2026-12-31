@@ -5,7 +5,7 @@ description: >-
   offered by the closeout stage; degrades gracefully to a git/diff map when the graph backend is unavailable;
   never blocks and never gates correctness.
 license: Apache-2.0
-version: 0.1.1
+version: 0.1.2
 category: handoff
 status: beta
 agnostic: true
@@ -44,9 +44,11 @@ Invoke [[kata-graph]]'s `tools/graph_gen.py` to produce or refresh the graph. Su
 **absolute** paths before running:
 
 ```bash
-cd <absolute-repo-root>/tools
-uv run python graph_gen.py --root <absolute-repo-root> --out <absolute-out-path>
+"<python>" -B "<set>/tools/graph_gen.py" --root <absolute-repo-root> --out <absolute-out-path>
 ```
+
+`<set>` (Kata's installed copy) and `<python>` are `path` and `python` of your host's entry in `~/.kata-install/current.json`. [[kata-graph]] says what to do without an
+installed copy.
 
 > **Both paths must be absolute.** `graph_gen._safe_path` refuses **by design** any argument containing a `..`
 > component (CWE-23 traversal guard), so relative forms like `--root ..` fail immediately. `--out` may point
@@ -80,7 +82,7 @@ Files that appear in BOTH the run footprint (or git diff) AND the graph's `file`
 - Note edge types present: `def` (defines symbols), `import` (imported by / imports), `ref` (referenced by).
 
 For files NOT in the graph (e.g. pure markdown/YAML): list them as **untracked by graph** — they changed but
-carry no structural role in the Python map.
+carry no structural role in the code map (Python and TypeScript).
 
 #### Added
 Symbols and files that are NEW in this run (present in the current graph, absent from the prior graph or not
@@ -88,7 +90,7 @@ present in any `--prev` graph node set):
 - New `file` nodes: new source files introduced this run.
 - New `symbol` nodes (`symKind: function|class|method`): new top-level functions, classes, or methods, with
   their `span` and `signature` if available.
-- New skill/module paths (non-Python): discovered via `git diff --name-only --diff-filter=A`.
+- New files that the graph does not cover, such as skills: discovered via `git diff --name-only --diff-filter=A`.
 
 #### Structural role / blast context
 For each changed file that appears in the graph:
@@ -154,8 +156,14 @@ footprint / git-diff delta as above.
 Emit the map as a **human-readable Markdown block**, display it inline, AND **write it to `.kata/understand.md`**
 (the conventional path the closeout report and the `[[kata-loop]]` loop-back read — see DESIGN §1/§3). Writing the
 file is what makes the loop-back's "don't re-grill already-mapped territory" real: on a version-up re-entry,
-`[[kata-initiate]]` reads `.kata/understand.md` as prior-run context. (`.kata/` is the gitignored derived-artifact
-cache.) Sections in order:
+`[[kata-initiate]]` reads the map as prior-run context. (`.kata/` is the gitignored derived-artifact
+cache.)
+
+**On a run with a run record** write it to the integration worktree's `.kata/understand.md`, then save it, before `krun close`, which removes that worktree:
+`krun save --name understand.md --from "<integration worktree>/.kata/understand.md"`. The copy at `<run>/understand.md` (`protocol/state.md`, *The run record*) is the one that
+outlives the run, so the loop-back carries that one forward. Without a run record `.kata/understand.md` is the only place.
+
+Sections in order:
 
 ```
 ## Understand-map — <run-id or branch> (<date>)
@@ -186,7 +194,7 @@ the `### Changed` heading.
 - **Never hard-fail.** If `kata.graph.json` cannot be generated, fall through to the git/diff fallback. If `git
   diff` also fails, emit what is known and flag the gap.
 - **Read-only toward the codebase.** `Bash` is used only to run the existing graph generator and `git diff`
-  commands; `Write` is used **only** to emit the `.kata/understand.md` map artifact (gitignored derived cache).
+  commands, and `krun save` for the map; `Write` is used **only** to emit the `.kata/understand.md` map artifact (gitignored derived cache).
   No writes to source files.
 - **Graceful degradation chain:** graph-backed (tree-sitter) → fallback (git/diff) → partial (flag and continue).
 - **Opt-in always.** If the human declines, return immediately with no output. Never auto-invoke.

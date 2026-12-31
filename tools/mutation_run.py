@@ -37,6 +37,26 @@ Sandbox contract (grill D1–D5)
 - ``finally`` removes the sandbox (best-effort) — a leaked temp dir on a hard
   kill is harmless; a mutated live file was not.
 
+Environment of a prepared check (codex-host-parity L23, L28; unset ⇒ behaviour unchanged)
+------------------------------------------------------------------------------------------
+- ``KATA_COPY_ROOT``: the folder that receives the copies, instead of the temp folder.  With it,
+  the default runner also moves ``PYTHONPATH`` entries of the project into the copy, because a
+  mutated copy would otherwise import the unmutated code.
+- ``KATA_PACKAGE_SOURCE``: the checkout whose installed ``node_modules`` the copy links to.
+
+Record of a proof
+-----------------
+``testWentRed`` and ``nonVacuous`` are the verdict.  The other fields say what was proved: ``file`` (from the top of the
+checkout), ``line`` and ``lineNumber``, ``testCmd`` as it was given, ``tests`` when the spec names them, ``commit`` (the
+checked-out commit) and ``uncommitted`` (whether anything outside ``.kata`` differed from it), both null when Git cannot
+say, and ``mutantParses``, with ``replacedBy`` when another line took the place of the removed one.  A mutant with a syntax error (``mutantParses: false``) is never non-vacuous.  Null means that
+Kata has no parser for the language: then only the test's own output shows why it went red.
+
+Command line
+------------
+``mutation_run.py --specs <json> --out <json>`` runs ``prove_many`` over a JSON list of specs and
+writes the list of records.  Exit 0: every test bites; 1: at least one proves nothing; 2: not run.
+
 Security note
 -------------
 source_path / project_root are operator-supplied.  A ``..``-guard (CWE-23) is
@@ -46,6 +66,8 @@ runs at the same trust level as the existing gate (operator/orchestrator).
 
 from __future__ import annotations
 
+import argparse
+import functools
 import hashlib
 import json
 import os
@@ -142,11 +164,12 @@ def _redirect_cmd(test_cmd: str, project_root: Path, sandbox_root: Path) -> str:
     case-mismatched spelling would silently target the LIVE tree) and exact-case
     on POSIX (where a case-different path is a genuinely different path).
     """
-    redirected = _root_pattern(project_root, ignorecase=False).sub(
-        lambda _m: str(sandbox_root), test_cmd
-    )
+    substitute = _root_pattern(project_root, ignorecase=False)
+    redirected = substitute.sub(lambda _m: str(sandbox_root), test_cmd)
     residual = _root_pattern(project_root, ignorecase=(os.name == "nt"))
-    leftover = residual.search(redirected)
+    # The scan leaves the substituted places out: a copy that lies inside the project
+    # (KATA_COPY_ROOT) has the root in its own path.
+    leftover = residual.search(substitute.sub("\0", test_cmd))
     if leftover:
         raise ValueError(
             "mutation_run: test_cmd still references the LIVE project root after "
@@ -156,17 +179,71 @@ def _redirect_cmd(test_cmd: str, project_root: Path, sandbox_root: Path) -> str:
     return redirected
 
 
-def _make_sandbox(project_root: Path) -> tuple[Path, Path]:
-    """Copy *project_root* into a fresh temp tree (grill D1 excludes applied).
+def _copy_parent(project_root: Path) -> str | None:
+    """The folder for the copy from ``KATA_COPY_ROOT``, made if needed; None = the temp folder."""
+    named = os.environ.get("KATA_COPY_ROOT")
+    if not named:
+        return None
+    parent = _safe_source_path(named)
+    if parent.is_relative_to(project_root) and not (
+        set(parent.relative_to(project_root).parts) & set(_SANDBOX_EXCLUDES)
+    ):
+        raise ValueError(
+            f"mutation_run: KATA_COPY_ROOT {parent} lies in a part of the project that is copied, "
+            "so the copy would contain itself. Use a folder below .kata or outside the project."
+        )
+    parent.mkdir(parents=True, exist_ok=True)
+    return str(parent)
 
-    Returns ``(holder, sandbox_root)`` — *holder* is the mkdtemp dir to remove.
+
+def _make_sandbox(project_root: Path) -> tuple[Path, Path, dict[str, str]]:
+    """Copy *project_root* into a fresh tree (grill D1 excludes applied).
+
+    Returns ``(holder, sandbox_root, links)``: *holder* is the mkdtemp dir to remove, and *links* the
+    package links below ``holder/tree`` (``{}`` unless ``KATA_PACKAGE_SOURCE`` is set).
+
+    With packages, the copy keeps the project's place in its checkout (first ancestor with ``.git``),
+    together with the ``package.json`` of the folders above it: Node also looks for packages there.
     """
-    holder = Path(tempfile.mkdtemp(prefix="kata-mutation-"))
-    sandbox_root = holder / "tree"
-    shutil.copytree(
-        project_root, sandbox_root, ignore=shutil.ignore_patterns(*_SANDBOX_EXCLUDES)
-    )
-    return holder, sandbox_root
+    package_source = os.environ.get("KATA_PACKAGE_SOURCE")
+    checkout = project_root
+    if package_source:
+        checkout = next((p for p in (project_root, *project_root.parents) if (p / ".git").exists()), project_root)
+    place = project_root.relative_to(checkout)
+
+    holder = Path(tempfile.mkdtemp(prefix="kata-mutation-", dir=_copy_parent(project_root)))
+    tree = holder / "tree"
+    links: dict[str, str] = {}
+    try:
+        shutil.copytree(
+            project_root, tree / place, ignore=shutil.ignore_patterns(*_SANDBOX_EXCLUDES)
+        )
+        if package_source:
+            import package_links  # noqa: PLC0415 — sibling tool, needed only for a prepared check
+
+            for above in place.parents:
+                if (checkout / above / "package.json").is_file():
+                    shutil.copyfile(checkout / above / "package.json", tree / above / "package.json")
+            links = package_links.link_tree(package_source, tree)
+    except BaseException:
+        shutil.rmtree(holder, ignore_errors=True)
+        raise
+    return holder, tree / place, links
+
+
+def _remove_sandbox(holder: Path, links: dict[str, str]) -> None:
+    """Remove the copy, best-effort: first its package links, one by one, then the folder.
+
+    Neither step follows a link, so installed packages keep every file.
+    """
+    if links:
+        import package_links  # noqa: PLC0415
+
+        try:
+            package_links.unlink_tree(holder / "tree", links)
+        except (OSError, package_links.LinkError):  # the test replaced a link; rmtree follows none either
+            pass
+    shutil.rmtree(holder, ignore_errors=True)
 
 
 # ---------------------------------------------------------------------------
@@ -197,6 +274,7 @@ _PINNED_ENV_KEYS: frozenset[str] = frozenset({"PYTEST_ADDOPTS", "PYTEST_DISABLE_
 
 
 _CMD_EXE_CD = re.compile(r"\bcd\s+/d\s+", re.IGNORECASE)
+_CHECK_PYTHON = re.compile(r"\$(?:KATA_CHECK_PYTHON\b|\{KATA_CHECK_PYTHON\})")
 
 
 def _portable_cmd(cmd: str, *, posix: bool | None = None) -> str:
@@ -205,11 +283,32 @@ def _portable_cmd(cmd: str, *, posix: bool | None = None) -> str:
     The ``test_cmd`` convention is ``cd /d "<dir>" && <runner> pytest ...``; ``/d`` (change drive too)
     exists only in cmd.exe. Under ``/bin/sh`` it makes ``cd`` fail, so the baseline run "fails" and
     every mutation proof reads as vacuous. On POSIX (``os.name != "nt"``, or ``posix=True``) the
-    ``/d`` flag is dropped; on Windows the command is returned unchanged.
+    ``/d`` flag is dropped. On Windows ``$KATA_CHECK_PYTHON``, which the skills write, becomes
+    ``%KATA_CHECK_PYTHON%``, and the rest stays (AM-94).
     """
     if posix is None:
         posix = os.name != "nt"
-    return _CMD_EXE_CD.sub("cd ", cmd) if posix else cmd
+    return _CMD_EXE_CD.sub("cd ", cmd) if posix else _CHECK_PYTHON.sub("%KATA_CHECK_PYTHON%", cmd)
+
+
+def _reroot_path(value: str, project_root: Path, sandbox_root: Path) -> str:
+    """*value* (a ``PYTHONPATH``) with the entries that lie in the project led to the same folder of the copy.
+
+    An entry in a folder that is never copied (``.venv``, or the copy itself below ``.kata``) stays, as do
+    relative and empty entries, which the runner's ``cwd`` already leads into the copy.
+    """
+    moved = []
+    for entry in value.split(os.pathsep):
+        if os.path.isabs(entry):
+            # resolved first: the mutated file is the resolved one (prove_non_vacuous)
+            for spelling in (Path(os.path.realpath(entry)), Path(os.path.normpath(entry))):
+                if spelling.is_relative_to(project_root):
+                    rel = spelling.relative_to(project_root)
+                    if not set(rel.parts) & set(_SANDBOX_EXCLUDES):
+                        entry = str(sandbox_root / rel)
+                    break
+        moved.append(entry)
+    return os.pathsep.join(moved)
 
 
 def _default_runner(
@@ -218,6 +317,7 @@ def _default_runner(
     *,
     timeout: float = 600.0,
     env: dict[str, str] | None = None,
+    reroot: tuple[Path, Path] | None = None,
 ) -> bool:
     """Run *cmd* in a shell (sanitized env, *cwd*) and return True if it exits 0.
 
@@ -235,10 +335,13 @@ def _default_runner(
     never an exception surfacing as success (D136: no silent-permissive default;
     the gate goes red).  *env* holds per-worker overrides (e.g. a distinct
     ``CARGO_TARGET_DIR`` per parallel worker) merged over the sanitized env.
+    *reroot* ``(project root, copy)`` leads ``PYTHONPATH`` into the copy (:func:`_reroot_path`).
     """
     run_env = _sanitized_gate_env()
     if env:
         run_env.update(env)
+    if reroot is not None and run_env.get("PYTHONPATH"):
+        run_env["PYTHONPATH"] = _reroot_path(run_env["PYTHONPATH"], *reroot)
     try:
         result = subprocess.run(
             _portable_cmd(cmd), shell=True, capture_output=True, timeout=timeout,
@@ -262,6 +365,7 @@ def prove_non_vacuous(
     runner: Callable[..., bool] | None = None,
     project_root: str | None = None,
     env: dict[str, str] | None = None,
+    say_baseline: bool = False,
 ) -> dict:
     """Run the deterministic, SANDBOXED non-vacuity PROVE step for one asserted line.
 
@@ -277,18 +381,19 @@ def prove_non_vacuous(
        ``node_modules``) and PATH-REDIRECT ``test_cmd`` into it (live-root
        substitution with a ``.venv`` lookahead + the residual live-root guard).
     4. Run the redirected command in the pristine sandbox → ``baseline_passed``.
-    5. Apply ``mutation_check.apply_line_removal`` and write the mutated text to
-       the SANDBOX copy of the source; run again → ``mutated_passed``.
+    5. Apply ``mutation_check.plant`` (the line removed, or ``pass`` / ``if False:`` in
+       its place where a Python file would not parse without it) and write the mutated
+       text to the SANDBOX copy of the source; run again → ``mutated_passed``.
     6. In a ``finally`` block: remove the sandbox (best-effort — a leaked temp
        dir on a hard kill is harmless).
-    7. Return ``mutation_check.mutation_verdict(baseline_passed, mutated_passed)``.
+    7. Return ``mutation_check.mutation_verdict(...)`` with the facts of the proof.
 
     Args:
         source_path:   Path to the source file to mutate.  Must not contain ``..``
                        and must live under the project root.
         asserted_line: The exact content of the line to remove for the mutation
                        (no trailing newline needed).  Passed to
-                       ``mutation_check.apply_line_removal``; a missing line raises
+                       ``mutation_check.plant``; a missing line raises
                        ``ValueError`` — surfaced to the caller (the live file was
                        never touched).
         test_cmd:      Shell command to run (identical to the gate's ``command``).
@@ -310,8 +415,8 @@ def prove_non_vacuous(
                        when omitted the call is unchanged (``runner(cmd, cwd)``).
 
     Returns:
-        ``{testWentRed: bool, nonVacuous: bool}`` — the verdict dict from
-        ``mutation_check.mutation_verdict``.
+        ``{testWentRed: bool, nonVacuous: bool, ...}`` — the verdict dict from
+        ``mutation_check.mutation_verdict`` and the facts named at the top of this file.
 
     Raises:
         ValueError:  if ``source_path``/``project_root`` contains a ``..`` segment,
@@ -324,6 +429,7 @@ def prove_non_vacuous(
     # is missing (e.g. during isolated unit-test collection).
     import mutation_check  # noqa: PLC0415
 
+    default_runner = runner is None
     if runner is None:
         runner = _default_runner
     # case-insensitive: Windows env names are, so `pytest_addopts` would undo the pin there
@@ -348,11 +454,20 @@ def prove_non_vacuous(
 
     # Compute the mutated text BEFORE paying for the sandbox copy
     # (raises ValueError if the line is not found — nothing was copied or run).
-    mutated_text = mutation_check.apply_line_removal(original_text, asserted_line)
+    mutated_text, planted = mutation_check.plant(original_text, asserted_line, path.suffix)
+    facts = {**_place(path, root), "line": asserted_line, **planted, "testCmd": test_cmd}
 
     # 3. Sandbox + redirect (grill D1/D4/D5).
-    holder, sandbox_root = _make_sandbox(root)
+    holder, sandbox_root, links = _make_sandbox(root)
+    if default_runner and os.environ.get("KATA_COPY_ROOT"):
+        runner = functools.partial(runner, reroot=(root, sandbox_root))
     try:
+        sandbox_source = sandbox_root / rel_source
+        if links and not sandbox_source.resolve().is_relative_to(holder.resolve()):
+            raise ValueError(
+                f"mutation_run: {path} belongs to an installed package, which the copy only links to — "
+                "writing there would change the installed files. STOP."
+            )
         redirected_cmd = _redirect_cmd(test_cmd, root, sandbox_root)
         sandbox_cwd = str(sandbox_root)
         extra: dict = {}
@@ -363,14 +478,37 @@ def prove_non_vacuous(
         baseline_passed: bool = runner(redirected_cmd, sandbox_cwd, **extra)
 
         # 5. Mutate the SANDBOX copy and re-run.
-        (sandbox_root / rel_source).write_bytes(mutated_text.encode("utf-8"))
+        sandbox_source.write_bytes(mutated_text.encode("utf-8"))
         mutated_passed: bool = runner(redirected_cmd, sandbox_cwd, **extra)
     finally:
         # 6. Remove the sandbox — best-effort; the live tree needs no restore.
-        shutil.rmtree(holder, ignore_errors=True)
+        _remove_sandbox(holder, links)
 
     # 7. Return verdict
-    return mutation_check.mutation_verdict(baseline_passed, mutated_passed)
+    verdict = {**mutation_check.mutation_verdict(baseline_passed, mutated_passed, planted["mutantParses"]), **facts}
+    # Only on request.
+    return {**verdict, "baselinePassed": False} if say_baseline and not baseline_passed else verdict
+
+
+def _place(path: Path, root: Path) -> dict:
+    """``file``, ``commit`` and ``uncommitted`` of a source file. They only describe the proof, so no Git is no error."""
+    import delta_select  # noqa: PLC0415 — sibling tool, holds the one registered Git call
+
+    try:
+        top = Path(delta_select._git(str(root), ["rev-parse", "--show-toplevel"]).strip()).resolve()
+        commit = delta_select._resolve(str(top), "HEAD")
+        changed = delta_select._changed_files(str(top), commit, commit, worktree=True)
+        file = path.relative_to(top).as_posix()
+        known = delta_select._git(str(top), ["ls-files", "-z", "--", f":(literal){file}"])
+        return {"file": file, "commit": commit, "uncommitted": not known or any(not _is_kata(top, name) for name in changed)}
+    except (delta_select.SelectionError, ValueError):
+        return {"file": path.relative_to(root).as_posix(), "commit": None, "uncommitted": None}
+
+
+def _is_kata(top: Path, name: str) -> bool:
+    """A file of Kata in a checkout: its folder, its graph of the code, and its links to installed packages."""
+    return name.split("/", 1)[0] == ".kata" or name == "kata.graph.json" or (
+        name.rsplit("/", 1)[-1] == "node_modules" and ((top / name).is_symlink() or (top / name).is_junction()))
 
 
 def mutation_spec_id(spec: dict, repo_root: Path) -> str:
@@ -399,6 +537,10 @@ def mutation_spec_id(spec: dict, repo_root: Path) -> str:
     return hashlib.sha256(canon.encode("utf-8")).hexdigest()[:16]
 
 
+#: What a record says about its proof. A carried record keeps them, so ``commit`` is the one that it was made at.
+_FACTS = ("file", "line", "lineNumber", "testCmd", "tests", "commit", "uncommitted", "mutantParses", "replacedBy")
+
+
 def _delta_plan(
     specs: list[dict], since: str, repo: str, head: str, previous_results: dict | None,
     global_inputs: Sequence[str] = (),
@@ -419,7 +561,7 @@ def _delta_plan(
         for cid, s in zip(ids, specs)
     ]
     usable = [k for k, v in previous.items() if isinstance(v, dict) and isinstance(v.get("nonVacuous"), bool)
-              and isinstance(v.get("testWentRed"), bool)]
+              and isinstance(v.get("testWentRed"), bool) and "mutantParses" in v]  # without it nobody looked for a syntax error (AM-110)
     # Re-runs execute on the files on disk, so a carry is only comparable when head IS the
     # checked-out commit; any other head (or an unresolvable one) carries nothing.
     try:
@@ -436,7 +578,8 @@ def _delta_plan(
         # holds — a weakened test would let the mutant survive — so it always re-runs.
         if cid in evidence and specs[i].get("inputs"):
             prior = previous[cid]
-            carried[i] = {"testWentRed": prior["testWentRed"], "nonVacuous": prior["nonVacuous"],
+            carried[i] = {**{key: prior[key] for key in _FACTS if key in prior},
+                          "testWentRed": prior["testWentRed"], "nonVacuous": prior["nonVacuous"],
                           "id": cid, "carried": evidence[cid]}
     return ids, carried
 
@@ -452,6 +595,7 @@ def prove_many(
     head: str = "HEAD",
     previous_results: dict[str, dict] | None = None,
     global_inputs: Sequence[str] = (),
+    say_baseline: bool = False,
 ) -> list[dict]:
     """Run prove_non_vacuous over a list of spec dicts and collect verdicts.
 
@@ -461,6 +605,7 @@ def prove_many(
         ``test_cmd``      — the shell command to run
     and may contain:
         ``project_root``  — explicit tree root to sandbox (else marker-derived)
+        ``tests``         — the ids of the tests that prove it; they are repeated in the record
         ``inputs``        — extra repo-relative paths/globs the verdict depends on
                             (the test files the command runs, shared helpers); ``since``
                             mode only, and REQUIRED there: a spec without them always re-runs
@@ -471,7 +616,7 @@ def prove_many(
     passing to ``gate_emit.emit_gate_artifacts(mutation_records=...)``.
 
     Delta gate (all optional; with none of them the behaviour is the original
-    serial loop and the records are exactly ``{testWentRed, nonVacuous}``):
+    serial loop and the records are those of ``prove_non_vacuous``):
 
     - ``workers`` > 1 runs independent specs in a thread pool.  Every run keeps
       its own sandbox, so the live tree is still never written.
@@ -496,6 +641,8 @@ def prove_many(
         previous_results: ``{id: record}`` from the last full pass.
         global_inputs:    paths/globs (lockfiles, toolchain and test config) whose change
                           re-runs every break.
+        say_baseline:     add ``baselinePassed: false`` to the record of a test that
+                          failed before the line was removed.
 
     Returns:
         List of verdict dicts.
@@ -537,9 +684,12 @@ def prove_many(
                 runner=runner,
                 project_root=spec.get("project_root"),
                 env=worker_env[slot] if worker_env is not None else None,
+                say_baseline=say_baseline,
             )
         finally:
             slots.put(slot)
+        if "tests" in spec:
+            verdict = {**verdict, "tests": spec["tests"]}
         if ids is not None:
             verdict = {**verdict, "id": ids[i]}
         return verdict
@@ -560,3 +710,50 @@ def prove_many(
     for i in solo:  # load-sensitive: alone, after the batch
         results[i] = run_one(i)
     return [results[i] for i in range(len(specs))]
+
+
+# ---------------------------------------------------------------------------
+# Command line (codex-host-parity L21, reading 7): proofs inside a prepared check
+# ---------------------------------------------------------------------------
+
+def _read_specs(path: Path) -> list[dict]:
+    specs = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(specs, list):
+        raise ValueError("the specs file must hold a list")
+    for number, spec in enumerate(specs, 1):
+        for key in ("source_path", "asserted_line", "test_cmd"):
+            if not isinstance(spec, dict) or not isinstance(spec.get(key), str):
+                raise ValueError(f"entry {number} of the specs file has no text for {key!r}")
+    return specs
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Prove the specs of ``--specs`` and write their records, in the same order, to ``--out``."""
+    from fs_atomic import atomic_write_text  # noqa: PLC0415 — only the command writes a file
+
+    parser = argparse.ArgumentParser(description="Run mutation proofs against copies of the project.")
+    parser.add_argument("--specs", type=Path, required=True, help="JSON list of specs, as prove_many takes them")
+    parser.add_argument("--out", type=Path, required=True, help="JSON list of records to write")
+    args = parser.parse_args(argv)
+    try:
+        if args.out.resolve() == args.specs.resolve():
+            raise ValueError("--out must not name the specs file")
+        args.out.unlink(missing_ok=True)  # an error must not leave older records behind
+        records = prove_many(_read_specs(args.specs), say_baseline=True)
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_text(args.out, json.dumps(records, indent=2, sort_keys=True) + "\n")
+    except (OSError, ValueError) as exc:
+        print(f"mutation_run: no proof was recorded: {exc}", file=sys.stderr)
+        return 2
+    empty = sum(not record["nonVacuous"] for record in records)
+    print(f"mutation_run: {empty} of {len(records)} proofs show nothing" if empty
+          else f"mutation_run: all {len(records)} proofs hold")
+    return 1 if empty else 0
+
+
+if __name__ == "__main__":
+    # An isolated start (python -I) leaves this folder off the import path.
+    _here = str(Path(__file__).resolve().parent)
+    if _here not in sys.path:
+        sys.path.insert(0, _here)
+    sys.exit(main())

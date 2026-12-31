@@ -3,15 +3,15 @@
 Canonical schema for the machine-coordination board consumed by [[kata-board]] and [[kata-orchestrate]].
 Machine state — kept separate from durable Obsidian docs ([[STANDARDS]] §5).
 
-- **Location:** `.kata/board.md` in the target repo's integration worktree.
+- **Location:** `<main>/.kata/board.md`, where `<main>` is the operator's main checkout of the target repo. `krun integrate` reads it there.
 - **Append-only:** agents append lines; no agent edits or deletes a prior line (no last-writer clobber —
   [[LESSONS-LEARNED]] L3).
 - **Line format:** `<ISO-8601-UTC> | <agent-id> | <TYPE> | <task-id> | <one-line message>`
 - **TYPE vocabulary:**
   | TYPE | Author | Meaning |
   |---|---|---|
-  | `CLAIM` | worker | worker self-stamped start of a task — appended by the worker, with the worker's own process clock, to the shared `.kata/board.md` at the integration/target-repo root (not the per-task worktree's `.kata/`) |
-  | `DONE` | worker | worker self-stamped end of a task — appended by the worker, with the worker's own process clock, to the shared `.kata/board.md` at the integration/target-repo root, after task `<verify>` passes; signals ready for the orchestrator gate |
+  | `CLAIM` | worker | worker self-stamped start of a task — appended by the worker, with the worker's own process clock, to the shared `<main>/.kata/board.md` (not the per-task worktree's `.kata/`) |
+  | `DONE` | worker | worker self-stamped end of a task — appended by the worker, with the worker's own process clock, to the shared `<main>/.kata/board.md`, after task `<verify>` passes; signals ready for the orchestrator gate |
   | `BLOCK` | worker | cannot proceed (environment/dependency) |
   | `ESCALATE` | worker | the frozen plan is unclear/wrong — needs an orchestrator decision (never re-plan) |
   | `NOTE` | worker | lateral info for peers |
@@ -61,11 +61,18 @@ before any multi-machine run** (a skew-tolerant or orchestrator-issued monotonic
   "maxInFlight": 3,
   "genuinelyParallel": true,
   "workerCount": 4,
-  "workers": { "<task-id>": { "agent": "<id>", "start": "<iso>", "end": "<iso>", "sec": 39.0 } },
+  "workers": { "<task-id>": { "agent": "<id>", "start": "<iso>", "end": "<iso>", "sec": 39.0,
+                              "intervals": [ { "agent": "<id>", "start": "<iso>", "end": "<iso>", "sec": 39.0 } ] } },
   "overlaps": [ ["<iso-start>", "<iso-end>"] ],
+  "unfinished": [ { "task": "<task-id>", "agent": "<id>", "start": "<iso>" } ],
   "source": "board.md CLAIM/DONE self-stamps (worker-clock); per-run board + synchronized clocks assumed"
 }
 ```
+
+A task that was repaired or dispatched again has one entry in `intervals` for each attempt that wrote `DONE`. Its `start` is
+that of the first, its `end` the latest, and `sec` is the time of all attempts together, without the pauses between them.
+`maxInFlight`, `overlaps` and `genuinelyParallel` come from the intervals alone. `workerCount` counts tasks. `unfinished` names every
+`CLAIM` without a `DONE`, for example of a worker that died: nobody knows when it ended, so the overlap may be larger than shown, never smaller, as long as every worker wrote its own `CLAIM`.
 
 **Canonical snippet (single source of truth — K3; orchestrator runs this in-context at the gate):**
 
@@ -74,16 +81,17 @@ import json, sys
 from datetime import datetime
 from pathlib import Path
 
-kata = Path(sys.argv[1])                       # the run's .kata/ dir (integration root)
+kata = Path(sys.argv[1])                       # <main>/.kata, where the board lies
 board = (kata / "board.md").read_text(encoding="utf-8")
 
-# Pair earliest CLAIM (start) / latest DONE (end) per task from the self-stamped board.
-# - earliest CLAIM / latest DONE => a re-dispatched task's full in-flight span is kept
-#   (a naive last-write CLAIM would erase a real overlap and undercount concurrency).
-# - a row whose timestamp is not ISO-8601 is skipped, never crashes the emit.
+# Each CLAIM is paired with the next DONE of the same task, as an interval of its own.
+# - A repair is a further interval, so the time between two attempts is nobody's work.
+# - A DONE ends the open CLAIM of its own agent, else the newest CLAIM of the task. Without an open one it is ignored.
+# - Nobody knows when a worker that never wrote DONE ended. Its CLAIM is listed in `unfinished` and proves no overlap.
+# - A row whose timestamp is not ISO-8601 is skipped, never crashes the emit.
 # Assumes a per-run board (the orchestrator rotates .kata/board.md at run start) and a
 # synchronized worker clock (see the run-isolation + clock-trust notes above).
-starts, ends, owner = {}, {}, {}
+opened, newest, done, unfinished = {}, {}, {}, []   # opened: task -> {agent: start}; done: task -> [(start, end, agent)]
 for raw in board.splitlines():
     parts = [p.strip() for p in raw.split("|")]
     if len(parts) < 5:
@@ -93,22 +101,29 @@ for raw in board.splitlines():
         when = datetime.fromisoformat(ts)
     except ValueError:
         continue                               # non-ISO / corrupted row — skip, don't abort
+    mine = opened.setdefault(task, {})
     if typ == "CLAIM":
-        if task not in starts or when < starts[task]:
-            starts[task] = when                # earliest CLAIM = true in-flight start
-        owner.setdefault(task, agent)
+        if agent in mine:                      # its earlier attempt ended without DONE
+            unfinished.append((task, mine[agent], agent))
+        mine[agent] = when
+        newest[task] = agent
     elif typ == "DONE":
-        if task not in ends or when > ends[task]:
-            ends[task] = when                  # latest DONE = true in-flight end
+        who = agent if agent in mine else newest.get(task)
+        if who in mine:
+            done.setdefault(task, []).append((mine.pop(who), when, who))
+unfinished += [(task, s, agent) for task, mine in opened.items() for agent, s in mine.items()]
+
+def entry(s, e, agent):
+    return {"agent": agent, "start": s.isoformat(), "end": e.isoformat(),
+            "sec": round((e - s).total_seconds(), 1)}  # negative => clock skew (see note)
 
 workers, intervals = {}, []
-for task in sorted(starts):
-    if task not in ends:
-        continue                               # still in-flight / unterminated; skip
-    s, e = starts[task], ends[task]
-    workers[task] = {"agent": owner[task], "start": s.isoformat(), "end": e.isoformat(),
-                     "sec": round((e - s).total_seconds(), 1)}  # negative => clock skew (see note)
-    intervals.append((s, e, task))
+for task in sorted(done):
+    spans = sorted(done[task])
+    parts = [entry(*span) for span in spans]
+    workers[task] = {**entry(spans[0][0], max(e for _s, e, _a in spans), spans[0][2]),
+                     "sec": round(sum(part["sec"] for part in parts), 1), "intervals": parts}
+    intervals += [(s, e, task) for s, e, _a in spans]
 
 # Sweep interval endpoints for max concurrent in-flight + overlap windows (>=2).
 events = sorted([(s, +1) for s, _e, _t in intervals] + [(e, -1) for _s, e, _t in intervals])
@@ -123,12 +138,14 @@ for ts, delta in events:
 
 out = {"maxInFlight": max_in_flight, "genuinelyParallel": max_in_flight >= 2,
        "workerCount": len(workers), "workers": workers, "overlaps": overlaps,
+       "unfinished": [{"task": task, "agent": agent, "start": s.isoformat()} for task, s, agent in sorted(unfinished)],
        "source": "board.md CLAIM/DONE self-stamps (worker-clock); per-run board + synchronized clocks assumed"}
 (kata / "concurrency.json").write_text(json.dumps(out, indent=2), encoding="utf-8")
 print(json.dumps(out, indent=2))
 ```
 
-Run form (Windows; `python` not on PATH): `uv run --directory tools python - <abs-path-to-.kata> <<'PY' … PY`.
+Run form: save the snippet as a file outside `<set>`, for example `<main>/.kata/concurrency.py`, then `"<python>" -B <that file> "<main>/.kata"`. `<set>` and `<python>` are `path` and
+`python` of your host's entry in `~/.kata-install/current.json`. Never use `uv run` in the installed copy: it would change files there, and `krun` would then refuse.
 
 **Evidence, not a gate trigger (K6).** `concurrency.json` is parallelism evidence. A single-worker run
 legitimately has `maxInFlight:1`/`genuinelyParallel:false` — that is **not** a failure. `kata-evaluate`

@@ -1,0 +1,415 @@
+{
+  "commit": "5bbedaa56e7e5f9951651e92a3c31a1644c21333",
+  "method": "tools/mutation_run.py prove_many: one line removed in a copy, one named test before and after",
+  "records": [
+    {
+      "mutation": "removed: _refuse_other_checkout(repo, record[\"main\"][\"path\"])",
+      "target": "tools/krun.py",
+      "line": 529,
+      "test": "tools/tests/test_krun.py::test_l32_another_checkout_is_not_the_main_one",
+      "testWentRed": true,
+      "nonVacuous": true
+    },
+    {
+      "mutation": "removed: raise Refusal(\"linked-worktree\", f\"{repo} is a linked worktree. On Codex a run starts only from the main checkout. Switch to {main}\", (str(main),))",
+      "target": "tools/krun.py",
+      "line": 659,
+      "test": "tools/tests/test_krun.py::test_l10_codex_starts_only_from_the_main_checkout",
+      "testWentRed": true,
+      "nonVacuous": true
+    },
+    {
+      "mutation": "removed: raise Refusal(\"set-altered\", f\"Kata's installed copy is not as it was installed: {why}. {_reinstall(platform)}\", names, exit=ALTERED)",
+      "target": "tools/krun.py",
+      "line": 597,
+      "test": "tools/tests/test_krun.py::test_a8_5_a_changed_installation_ends_with_6[set]",
+      "testWentRed": true,
+      "nonVacuous": true
+    },
+    {
+      "mutation": "removed: raise Refusal(\"fingerprint-mismatch\", f\"changed since fingerprint {number} was taken, so no evaluation counts: {', '.join(names)}\", names)",
+      "target": "tools/krun_checks.py",
+      "line": 653,
+      "test": "tools/tests/test_krun_checks.py::test_a6_3_an_evaluation_check_after_a_temporary_edit_is_refused_and_nothing_runs",
+      "testWentRed": true,
+      "nonVacuous": true
+    },
+    {
+      "mutation": "removed: _refuse_mismatch(run, number)",
+      "target": "tools/krun_checks.py",
+      "line": 970,
+      "test": "tools/tests/test_krun_checks.py::test_c_b1_a_result_for_another_commit_or_after_an_edit_is_refused",
+      "testWentRed": true,
+      "nonVacuous": true
+    },
+    {
+      "mutation": "removed: _refuse_other_commit(run, folder, commit, data, level)",
+      "target": "tools/krun_checks.py",
+      "line": 980,
+      "test": "tools/tests/test_krun_checks.py::test_c_b1_a_result_for_another_commit_or_after_an_edit_is_refused",
+      "testWentRed": true,
+      "nonVacuous": true
+    },
+    {
+      "mutation": "removed: _refuse_submodules(name for name, facts in found.items() if facts[1] == \"160000\")",
+      "target": "tools/krun_commit.py",
+      "line": 290,
+      "test": "tools/tests/test_krun_commit.py::test_a_staged_submodule_is_refused_by_name",
+      "testWentRed": true,
+      "nonVacuous": true
+    },
+    {
+      "mutation": "removed: raise Refusal(\"foreign-file\" if kind == \"task\" else \"not-in-kind\", f\"{why}: {', '.join(foreign)}\", foreign)",
+      "target": "tools/krun_commit.py",
+      "line": 353,
+      "test": "tools/tests/test_krun_commit.py::test_a3_1_a_foreign_file_is_refused",
+      "testWentRed": true,
+      "nonVacuous": true
+    },
+    {
+      "mutation": "removed: raise Refusal(\"branch-moved\", f\"{work.branch} is no longer at {work.parent}, so nothing was committed\", (work.branch, work.parent))",
+      "target": "tools/krun_commit.py",
+      "line": 456,
+      "test": "tools/tests/test_krun_commit.py::test_a3_17_a_commit_that_was_not_made_is_not_listed",
+      "testWentRed": true,
+      "nonVacuous": true
+    },
+    {
+      "mutation": "removed: _refuse_unchecked(work, registered)",
+      "target": "tools/krun_commit.py",
+      "line": 541,
+      "test": "tools/tests/test_krun_commit.py::test_a_registered_check_covers_the_files_as_they_were",
+      "testWentRed": true,
+      "nonVacuous": true
+    },
+    {
+      "mutation": "removed: raise Refusal(\"not-checked\", f\"no passed check of {task} is registered. Run it and call record-check --level task --task {task}\", (task,))",
+      "target": "tools/krun_commit.py",
+      "line": 616,
+      "test": "tools/tests/test_krun_commit.py::test_c_b1_a_task_commit_is_registered_after_its_check",
+      "testWentRed": true,
+      "nonVacuous": true
+    },
+    {
+      "mutation": "removed: raise Refusal(\"main-changed\", text, difference.files)",
+      "target": "tools/krun_commit.py",
+      "line": 864,
+      "test": "tools/tests/test_krun_commit.py::test_an_edit_in_main_stops_one_commit_of_the_conductor",
+      "testWentRed": true,
+      "nonVacuous": true
+    },
+    {
+      "mutation": "removed: _refuse_level(os.stat(place, follow_symlinks=False, **at), str(here))",
+      "target": "tools/krun_env.py",
+      "line": 405,
+      "test": "tools/tests/test_krun_env.py::test_file_access_refuses_bad_names_and_kinds[by-folder]",
+      "testWentRed": true,
+      "nonVacuous": true
+    },
+    {
+      "mutation": "removed: _refuse_other_than(shown, _difference(*_main_changes(run, now)))",
+      "target": "tools/krun_fingerprint.py",
+      "line": 571,
+      "test": "tools/tests/test_krun_fingerprint.py::test_r_n6_only_the_shown_difference_is_accepted[a.txt-accept_main-compare_main]",
+      "testWentRed": true,
+      "nonVacuous": true
+    },
+    {
+      "mutation": "removed: _refuse_stopped(run, role)",
+      "target": "tools/krun_fingerprint.py",
+      "line": 838,
+      "test": "tools/tests/test_krun_fingerprint.py::test_a6_2_a_second_mismatch_stops",
+      "testWentRed": true,
+      "nonVacuous": true
+    },
+    {
+      "mutation": "removed: raise Refusal(\"nested-repository\", f\"another repository inside {top}: {', '.join(names)}\", names)",
+      "target": "tools/krun_git.py",
+      "line": 236,
+      "test": "tools/tests/test_krun_git.py::test_a3_12_a_nested_git_is_refused_by_name_without_git",
+      "testWentRed": true,
+      "nonVacuous": true
+    },
+    {
+      "mutation": "removed: return path.casefold() == top or path.casefold().startswith(f\"{top}/\")",
+      "target": "tools/krun_hooks.py",
+      "line": 247,
+      "test": "tools/tests/test_krun_hooks.py::test_l26_the_right_to_run_comes_from_the_starting_commit",
+      "testWentRed": true,
+      "nonVacuous": true
+    },
+    {
+      "mutation": "removed: return file.digest == merged.digest and (not modes or file.executable == merged.executable)",
+      "target": "tools/krun_hooks.py",
+      "line": 302,
+      "test": "tools/tests/test_krun_hooks.py::test_l26_an_entry_file_may_differ_only_for_its_task",
+      "testWentRed": true,
+      "nonVacuous": true
+    },
+    {
+      "mutation": "removed: raise Refusal(\"no-lockfile\", f\"{name} has no package-lock.json, and npm installs only what a lockfile names\", (name,))",
+      "target": "tools/krun_packages.py",
+      "line": 612,
+      "test": "tools/tests/test_krun_packages.py::test_l28_npm_needs_a_lockfile",
+      "testWentRed": true,
+      "nonVacuous": true
+    },
+    {
+      "mutation": "removed: self._refuse(self._bad_files(registries))",
+      "target": "tools/krun_packages.py",
+      "line": 641,
+      "test": "tools/tests/test_krun_packages.py::test_l28_an_archive_from_a_registry_that_only_the_lockfile_knows_is_refused_before_the_install",
+      "testWentRed": true,
+      "nonVacuous": true
+    },
+    {
+      "mutation": "removed: and not name.lower().endswith((\".\", \".lock\"))",
+      "target": "tools/krun_plan.py",
+      "line": 64,
+      "test": "tools/tests/test_krun_plan.py::test_l10_a_task_name_fits_a_branch_and_a_folder[a.lock]",
+      "testWentRed": true,
+      "nonVacuous": true
+    },
+    {
+      "mutation": "removed: _refuse_cycle(depends_on)",
+      "target": "tools/krun_plan.py",
+      "line": 117,
+      "test": "tools/tests/test_krun_plan.py::test_l8_a_plan_in_doubt_is_refused[ownership: {T1: [a]}\\ndepends_on: {T1: [T1]}]",
+      "testWentRed": true,
+      "nonVacuous": true
+    },
+    {
+      "mutation": "removed: _refuse_twice([name.casefold() for name in owned], \"two tasks differ only in letter case\")",
+      "target": "tools/krun_plan.py",
+      "line": 187,
+      "test": "tools/tests/test_krun_plan.py::test_l8_a_plan_in_doubt_is_refused[ownership: {T1: [a], t1: [b]}]",
+      "testWentRed": true,
+      "nonVacuous": true
+    },
+    {
+      "mutation": "removed: return \"unconfirmed\", [Process(0, \"\", \"\", f\"the process check could not be made: {reason}\")]",
+      "target": "tools/krun_process.py",
+      "line": 113,
+      "test": "tools/tests/test_krun_process.py::test_a7_3_a_real_list_that_takes_too_long_is_unconfirmed",
+      "testWentRed": true,
+      "nonVacuous": true
+    },
+    {
+      "mutation": "removed: return [listing[pid] for pid in sorted(listing) if pid not in own]",
+      "target": "tools/krun_process.py",
+      "line": 171,
+      "test": "tools/tests/test_krun_process.py::test_a7_1_a_program_is_found_by_its_working_folder",
+      "testWentRed": true,
+      "nonVacuous": true
+    },
+    {
+      "mutation": "removed: krun_env.remove_in(krun_git.common_dir(repo), _REL)",
+      "target": "tools/krun_pushblock.py",
+      "line": 140,
+      "test": "tools/tests/test_krun_pushblock.py::test_a5_4_removed_only_when_unchanged",
+      "testWentRed": true,
+      "nonVacuous": true
+    },
+    {
+      "mutation": "removed: _refuse_session(run, op)",
+      "target": "tools/krun_record.py",
+      "line": 173,
+      "test": "tools/tests/test_krun_record.py::test_l6_no_lock_is_taken_over_because_it_is_old",
+      "testWentRed": true,
+      "nonVacuous": true
+    },
+    {
+      "mutation": "removed: raise Refusal(\"run-exists\", f\"there is already a lock for run {run_id}\", (run_id,))",
+      "target": "tools/krun_record.py",
+      "line": 269,
+      "test": "tools/tests/test_krun_record.py::test_b_m4_the_loser_of_the_same_name_removes_only_its_own",
+      "testWentRed": true,
+      "nonVacuous": true
+    },
+    {
+      "mutation": "removed: raise Refusal(\"busy\", f\"another krun call is still running: {holder}\", (holder,))",
+      "target": "tools/krun_record.py",
+      "line": 412,
+      "test": "tools/tests/test_krun_record.py::test_l6_a_waiting_call_names_the_holder_and_a_dead_holder_holds_nothing",
+      "testWentRed": true,
+      "nonVacuous": true
+    },
+    {
+      "mutation": "removed: krun_record.move_lock(run, run.session)",
+      "target": "tools/krun_resume.py",
+      "line": 559,
+      "test": "tools/tests/test_krun_resume.py::test_a12_10_a_leftover_that_cannot_be_deleted_is_reported_and_resume_ends",
+      "testWentRed": true,
+      "nonVacuous": true
+    },
+    {
+      "mutation": "removed: _refuse_open_question(run)",
+      "target": "tools/krun_start.py",
+      "line": 57,
+      "test": "tools/tests/test_krun_start.py::test_negative_done_stays_false_while_a_recorded_question_is_open",
+      "testWentRed": true,
+      "nonVacuous": true
+    },
+    {
+      "mutation": "removed: _refuse_unusable(run, plan)",
+      "target": "tools/krun_start.py",
+      "line": 63,
+      "test": "tools/tests/test_krun_start.py::test_c_b5_a_plan_may_not_give_a_hook_helper_to_a_task_but_an_entry_file",
+      "testWentRed": true,
+      "nonVacuous": true
+    },
+    {
+      "mutation": "removed: raise Refusal(\"still-running\", f\"programs still use this run's folders: {', '.join(names)}. End them first. Nothing was changed\", names)",
+      "target": "tools/krun_sweep.py",
+      "line": 243,
+      "test": "tools/tests/test_krun_sweep.py::test_a4_7_an_old_run_stays_locked_while_a_program_may_run",
+      "testWentRed": true,
+      "nonVacuous": true
+    },
+    {
+      "mutation": "removed: krun_record.release_lock(run)",
+      "target": "tools/krun_sweep.py",
+      "line": 646,
+      "test": "tools/tests/test_krun_sweep.py::test_a12_4_a_close_killed_at_any_point_is_finished_by_the_next[1]",
+      "testWentRed": true,
+      "nonVacuous": true
+    },
+    {
+      "mutation": "removed: _refuse_together(run, plan, task, commit)",
+      "target": "tools/krun_worktree.py",
+      "line": 709,
+      "test": "tools/tests/test_krun_worktree.py::test_l10_running_tasks_with_the_same_files_are_refused",
+      "testWentRed": true,
+      "nonVacuous": true
+    },
+    {
+      "mutation": "removed: raise Refusal(\"dependency-not-done\", f\"{task} waits for merged and checked work: {states}\", waiting)",
+      "target": "tools/krun_worktree.py",
+      "line": 790,
+      "test": "tools/tests/test_krun_worktree.py::test_a2_1_a_dependent_waits_until_the_work_is_merged_and_checked",
+      "testWentRed": true,
+      "nonVacuous": true
+    },
+    {
+      "mutation": "removed: raise Refusal(\"merge-failed\", f\"{task} was not merged. {_reason(done)}\", (task,))",
+      "target": "tools/krun_worktree.py",
+      "line": 1008,
+      "test": "tools/tests/test_krun_worktree.py::test_l14_a_merge_that_git_refuses_changes_nothing",
+      "testWentRed": true,
+      "nonVacuous": true
+    },
+    {
+      "mutation": "removed: _refuse_workspace_above(source)",
+      "target": "tools/install_set.py",
+      "line": 206,
+      "test": "tools/tests/test_install_set.py::test_l30_a_workspace_above_the_source_is_refused",
+      "testWentRed": true,
+      "nonVacuous": true
+    },
+    {
+      "mutation": "removed: (\"file-changed\", \"changed\", [rel for rel in found if rel in known and found[rel] != known[rel]]),",
+      "target": "tools/install_set.py",
+      "line": 337,
+      "test": "tools/tests/test_install_set.py::test_l30_a_damaged_set_is_replaced_as_a_whole",
+      "testWentRed": true,
+      "nonVacuous": true
+    },
+    {
+      "mutation": "removed: return \"matches\" if read and not problems else \"operator-stated\", problems",
+      "target": "tools/codex_session.py",
+      "line": 143,
+      "test": "tools/tests/test_codex_session.py::test_a5_2_the_record_matches_the_choice[on-the-spot-True-user]",
+      "testWentRed": true,
+      "nonVacuous": true
+    },
+    {
+      "mutation": "removed: refused += [f\"{place or 'the project'}: {each}\" for each in _bad_patterns(entry)]",
+      "target": "tools/lockfiles.py",
+      "line": 240,
+      "test": "tools/tests/test_lockfiles.py::test_l28_a_workspace_pattern_that_leaves_the_folder_is_refused[../*]",
+      "testWentRed": true,
+      "nonVacuous": true
+    },
+    {
+      "mutation": "removed: return f\"is a link to {_shown(resolved)}, not to one of the project's own packages\"",
+      "target": "tools/lockfiles.py",
+      "line": 284,
+      "test": "tools/tests/test_lockfiles.py::test_l28_an_entry_that_is_no_checked_archive_is_refused_by_name[entry4-is a link to ../bad]",
+      "testWentRed": true,
+      "nonVacuous": true
+    },
+    {
+      "mutation": "removed: unlink_tree(target, made)",
+      "target": "tools/package_links.py",
+      "line": 185,
+      "test": "tools/tests/test_package_links.py::test_a11_6_a_failure_halfway_leaves_no_new_link",
+      "testWentRed": true,
+      "nonVacuous": true
+    },
+    {
+      "mutation": "removed: raise ReportError(f\"the report names a file outside the project: {path.name}\")",
+      "target": "tools/report_readers.py",
+      "line": 176,
+      "test": "tools/tests/test_report_readers.py::test_a11_5_wrong_shape_is_refused[vitest-data6]",
+      "testWentRed": true,
+      "nonVacuous": true
+    },
+    {
+      "mutation": "removed: return [name for name in found if name not in (\"default\", \"constructor\")]",
+      "target": "tools/ts_graph.py",
+      "line": 284,
+      "test": "tools/tests/test_ts_graph.py::test_a11_1_deep_nesting_is_no_crash",
+      "testWentRed": true,
+      "nonVacuous": true
+    },
+    {
+      "mutation": "removed: raise ValueError(f\"{self.rel}: exports '{name}', which the file does not declare or import\")",
+      "target": "tools/ts_surface.py",
+      "line": 489,
+      "test": "tools/tests/test_ts_surface.py::test_a11_3_a_name_that_leads_nowhere_fails",
+      "testWentRed": true,
+      "nonVacuous": true
+    },
+    {
+      "mutation": "removed: raise ValueError(f\"{rel}: does not export '{name}', which another file of the contract uses\")",
+      "target": "tools/ts_surface.py",
+      "line": 594,
+      "test": "tools/tests/test_ts_surface.py::test_a11_3_a_name_that_leads_nowhere_fails",
+      "testWentRed": true,
+      "nonVacuous": true
+    },
+    {
+      "mutation": "removed: out.setdefault(contract_id, set()).add(task)",
+      "target": "tools/contract_edges.py",
+      "line": 87,
+      "test": "tools/tests/test_contract_edges.py::test_invert_happy_path",
+      "testWentRed": true,
+      "nonVacuous": true
+    },
+    {
+      "mutation": "removed: command, env = _own_path(run, command, env, deps)",
+      "target": "tools/krun_sandbox.py",
+      "line": 119,
+      "test": "tools/tests/test_krun_sandbox.py::test_l22_codex_never_looks_for_its_own_helper_in_the_project",
+      "testWentRed": true,
+      "nonVacuous": true
+    },
+    {
+      "mutation": "removed: return Proof(not reasons, reasons)",
+      "target": "tools/krun_sandbox.py",
+      "line": 364,
+      "test": "tools/tests/test_krun_sandbox.py::test_l22_hooks_command_is_exact",
+      "testWentRed": true,
+      "nonVacuous": true
+    },
+    {
+      "mutation": "removed: found = str(above) if above is not None else None",
+      "target": "adapters/claude/hooks/kata-sessionstart.py",
+      "line": 80,
+      "test": "tools/tests/test_claude_hooks.py::TestSessionInASubfolder::test_the_handoff_of_the_project_is_named_by_its_path",
+      "testWentRed": true,
+      "nonVacuous": true
+    }
+  ],
+  "allNonVacuous": true
+}

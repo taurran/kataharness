@@ -6,7 +6,7 @@ description: >-
   and how often to check in, then write kata.config and launch the loop. Re-entrant — reads an existing
   config to reconfigure. Invoke to start or reconfigure any kata run.
 license: Apache-2.0
-version: 0.7.0
+version: 0.8.0
 category: coordinate
 status: beta
 agnostic: true
@@ -24,8 +24,17 @@ tags:
 
 The on-ramp. Reads the goal, **infers** the right run shape, and states the plan in plain language before asking
 anything. Interaction uses **structured choice-or-text questions** (offer 2–4 options, recommendation first,
-always a free-text escape) — *(adapter binding: Claude → `AskUserQuestion`; a plain CLI → numbered options + a
-free-text prompt)*. Voice per `protocol/persona.md`.
+always a free-text escape) — *(adapter binding: Claude → `AskUserQuestion`; Codex → numbered plain text, one question at
+a time, then end the turn; a plain CLI → numbered options + a free-text prompt)*. Voice per `protocol/persona.md`.
+
+**If you are a subagent, you cannot ask the operator.** Take an answer only from words of the operator that your brief quotes. Return every
+other open question to your caller, and never answer it yourself.
+
+`protocol/…`, `docs/…`, `adapters/…` and `tools/…` in Kata's skills are folders of Kata's installed copy, not of the project. It is the `path` in the entry
+of your host in `~/.kata-install/current.json`.
+
+**On Codex, read `adapters/codex/BINDINGS.md` before you act or ask;** it has the exact form of a question. It lies in Kata's
+installed copy, whose folder is the `path` in the `codex` entry of `~/.kata-install/current.json`.
 
 > **Full Kata Loop?** `kata-bootstrap` is the on-ramp for the **harness middle** (compose → orchestrate). For
 > a complete **Kata Loop** run — a real initiation that captures a frozen `INTENT.md` first, and a closeout
@@ -34,7 +43,8 @@ free-text prompt)*. Voice per `protocol/persona.md`.
 > stays valid and unchanged (BC: the loop is optional).
 
 ## Phase 0 — readiness (always)
-Invoke [[kata-readiness]]. On **BLOCK**, stop and surface the blocker (don't compose a run on a broken env). On
+Invoke [[kata-readiness]]. **If it reports an open run, compose nothing yet:** ask what it tells you to ask, and use the resume
+flow in [[kata-orient]] to go on with that run. On any other **BLOCK**, stop and surface the blocker (don't compose a run on a broken env). On
 re-entrant detection (an existing `kata.config`), offer **same-as-last / step a family up a tier / change
 run-shape** instead of cold-start. WARNs are surfaced, not blocking.
 
@@ -215,7 +225,7 @@ Record the operator's accepted answers via `kata_settings.record_accepted_defaul
 
 ## Phase 3 — write kata.config + launch
 Write `kata.config` (JSON, branch root) per `protocol/config.md`: `mode`, `modules`, `effort`, `tiers`,
-`ingested`, `preflight`, `bakeoff`, `skillVersions`, **`runShape`**, **`target`**, **`delivery`**, **`roles`**, **`models`**, **`securityScan`**, **`inlineEval`**, **`advisor`** (advanced/standard only — §3.4).
+`ingested`, `preflight`, `bakeoff`, `skillVersions`, **`runShape`**, **`target`**, **`delivery`**, **`roles`**, **`models`**, **`securityScan`**, **`testRunners`** and **`rebuildable`** (only when confirmed, see below), **`inlineEval`**, **`advisor`** (advanced/standard only — §3.4).
 **`models.adaptive` (D150 — compose = consent):** every Phase-3 composition writes the FULL `adaptive`
 block EXPLICITLY (all five keys, `protocol/config.md` defaults: `failBumpAt: 2, streakDownAt: 3,
 planComplexityDownshift: true, evaluatorEscalate: true, l2: false`) — a config bootstrap composes is
@@ -261,6 +271,29 @@ scan when a scanner is wired and the toolchain supports it, else degrade-and-sur
 never a toolchain-shim fight). Write `"required"` only when the operator asks for a fail-closed security
 gate; write `"off"` only on an explicit, surfaced opt-out. **Omitting the field is equivalent to
 `"when-available"`** (BC) — so a run written without it behaves exactly as today.
+
+**Test runners (`testRunners`, `rebuildable`):** look at the project's `package.json`, `pyproject.toml` and test settings. If you
+find Vitest, Jest or pytest, offer to declare it, and write the block only after the human confirmed the commands. Kata then
+reads the test report of a declared runner instead of the printed text, can name each failing test, and lets a plan name the
+runner in `verify`. For example:
+
+```json
+{
+  "testRunners": [
+    {"id": "web", "kind": "vitest", "command": ["npx", "vitest", "run"], "cwd": "web"},
+    {"id": "tools", "kind": "pytest", "command": ["uv", "run", "pytest", "-q"], "cwd": "tools"}
+  ],
+  "rebuildable": [".turbo"]
+}
+```
+
+- `kind` is `vitest`, `jest`, `pytest` or `other`. `vitest` and `jest` need `command` as a list. `cwd` is a folder below the
+  project root. `protocol/config.md` has all rules, also what happens without the block.
+- The runner must be installed already. Kata never installs a runner.
+- `rebuildable` names ignored folders that the project can make again. Kata may delete them with a finished worktree, so ask
+  about each one.
+- When Codex conducts, the checks of the whole project need `testRunners` or `target.baselineGate`. With neither, they are refused.
+- Write the file before `krun begin`. The run reads only the copy that `begin` takes.
 
 **Multi-model routing (`roles`):** if the mirror conversation (via `kata-initiate` Phase 2e or the grill)
 produced a confirmed per-role platform assignment, write it as the `roles` block per `protocol/config.md:27`:

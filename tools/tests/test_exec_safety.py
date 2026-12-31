@@ -9,7 +9,10 @@ class non-recurring by failing CI if:
   2. the external-input engine (kata_preflight) ever regains a `shell=True`,
   3. the freeform `verify`/`install` fields are ever read for execution again (#3 / #1),
   4. the structured builders / validators that replaced the freeform paths go missing,
-  5. a registered `shell=True` sink is not documented in protocol/exec-safety.md.
+  5. a registered `shell=True` sink is not documented in protocol/exec-safety.md,
+  6. a `krun*.py` module starts processes outside the four modules that may, holds a Git
+     command that publishes, fetches or destroys, or imports more than the agreed functions
+     from a module that can start Git (codex-host-parity DESIGN L12, L33).
 
 Checks are AST-based (not text grep) so they bind to real code, not to the comments
 that describe the safety properties. This is the mechanical guard that would have
@@ -36,9 +39,16 @@ _SHELL_TRUE_ALLOWLIST = {"mutation_run.py", "run_result.py"}
 _FORBIDDEN_EXEC_FIELDS = {"verify", "install"}
 
 
+def _tool_paths() -> list[Path]:
+    """Every production module: tools/*.py and the pytest plugin's own folder."""
+    return sorted([*_TOOLS.glob("*.py"), *(_TOOLS / "pytest_plugin").glob("*.py")])
+
+
 def _tool_trees() -> dict[str, ast.Module]:
-    """Map of `<filename>.py` -> parsed AST for every top-level tools/*.py."""
-    return {p.name: ast.parse(p.read_text(encoding="utf-8")) for p in _TOOLS.glob("*.py")}
+    """Map of `<path below tools/>` -> parsed AST for every production module."""
+    return {
+        p.relative_to(_TOOLS).as_posix(): ast.parse(p.read_text(encoding="utf-8")) for p in _tool_paths()
+    }
 
 
 def _uses_shell_true(tree: ast.Module) -> bool:
@@ -245,8 +255,8 @@ def test_every_subprocess_sink_module_is_registered():
     """Every production tools/*.py module that contains a subprocess sink must be
     registered in protocol/exec-safety.md.
 
-    AST-walks every tools/*.py (glob excludes tools/tests/** automatically — only
-    top-level *.py files are matched) and detects real subprocess.run /
+    AST-walks every tools/*.py and tools/pytest_plugin/*.py (tools/tests/** is not
+    matched) and detects real subprocess.run /
     subprocess.Popen / subprocess.call / subprocess.check_output /
     subprocess.check_call call nodes — not strings, comments, or docstrings.
     For each module with ≥1 such sink, asserts that the module stem
@@ -261,7 +271,7 @@ def test_every_subprocess_sink_module_is_registered():
     doc = _EXEC_SAFETY_DOC.read_text(encoding="utf-8")
 
     unregistered: list[str] = []
-    for path in sorted(_TOOLS.glob("*.py")):
+    for path in _tool_paths():
         module_name = path.stem
         tree = ast.parse(path.read_text(encoding="utf-8"))
         if _module_has_subprocess_sink(tree) and module_name not in doc:
@@ -273,3 +283,189 @@ def test_every_subprocess_sink_module_is_registered():
         "registry (see 'Sink registry' section). Add the missing row(s) — do NOT "
         "silence this test; an unregistered sink is a live security finding."
     )
+
+
+# ---------------------------------------------------------------------------
+# The krun modules (codex-host-parity DESIGN L12, L33)
+# ---------------------------------------------------------------------------
+
+#: The only krun modules that may start a process.
+_KRUN_MAY_START = {"krun_env.py", "krun_git.py", "krun_process.py", "krun_launch.py"}
+
+#: Functions of ``os`` that start a process or replace this one.
+_OS_START = ("system", "popen", "exec", "spawn", "posix_spawn", "fork", "startfile")
+
+#: Modules that start processes.
+_START_MODULES = {"subprocess", "pty", "multiprocessing"}
+
+#: Git commands that no krun module may hold, each as the whole arguments it needs.
+_FORBIDDEN_GIT = (("push",), ("fetch",), ("reset", "--hard"), ("branch", "-D"), ("worktree", "prune"))
+
+#: What krun modules may import from modules that can start Git (plan section 2, "Git started by
+#: imported helpers"). Nothing else in them is safe inside the command.
+_KRUN_IMPORTS: dict[str, set[str]] = {
+    "kata_trail": {"snapshot_board"},
+    "git_guard": {"protected_branches"},
+    "footprint": {"manifest"},
+    "run_result": {"build_result", "write_result"},
+    "contract_edges": {"invalidation_set", "surface_hash"},
+    "kata_restore": {"plan_status", "assert_frozen"},
+    "contract_gate": {"find_test_files"},
+    "gate_emit": set(),
+    "delta_select": set(),
+    "mutation_run": set(),
+    "kata_telemetry": set(),
+}
+
+#: Every process site of L33, by the name its registry row starts with.
+_KRUN_SITES = (
+    "krun_env.run", "krun_env.stop_group", "krun_git.git", "krun_process", "krun_launch", "install_set.build",
+    "gate_emit", "contract_gate` ignore-aware",
+)
+
+
+def _krun_trees() -> dict[str, ast.Module]:
+    return {name: tree for name, tree in _tool_trees().items() if name.startswith("krun")}
+
+
+def _imports(tree: ast.Module) -> list[tuple[str, str | None, str]]:
+    """Every import as (module, imported name or None, local name), also through importlib."""
+    found: list[tuple[str, str | None, str]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            found.extend((alias.name, None, alias.asname or alias.name.split(".")[0]) for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            found.extend((node.module or "", alias.name, alias.asname or alias.name) for alias in node.names)
+        elif isinstance(node, ast.Call) and node.args and isinstance(node.args[0], ast.Constant):
+            called = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
+            if called in ("import_module", "__import__"):
+                found.append((str(node.args[0].value), "*", ""))
+    return found
+
+
+def _process_starts(tree: ast.Module) -> set[str]:
+    """Everything in a module that can start a process."""
+    found = {module for module, _, _ in _imports(tree) if module.split(".")[0] in _START_MODULES}
+    found |= {f"os.{name}" for module, name, _ in _imports(tree) if module == "os" and name and name.startswith(_OS_START)}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and (
+            node.attr.startswith("create_subprocess")
+            or (isinstance(node.value, ast.Name) and node.value.id == "os" and node.attr.startswith(_OS_START))
+        ):
+            found.add(node.attr)
+    return found
+
+
+def _forbidden_git(tree: ast.Module) -> set[str]:
+    """Forbidden Git commands whose words all occur as whole string arguments, wherever they are joined."""
+    words = {node.value for node in ast.walk(tree) if isinstance(node, ast.Constant) and isinstance(node.value, str)}
+    return {" ".join(command) for command in _FORBIDDEN_GIT if words.issuperset(command)}
+
+
+def _forbidden_imports(tree: ast.Module) -> set[str]:
+    """Uses of a restricted module beyond the functions that ``_KRUN_IMPORTS`` names."""
+    found: set[str] = set()
+    whole: dict[str, str] = {}
+    for module, name, local in _imports(tree):
+        if module not in _KRUN_IMPORTS:
+            continue
+        if name is None:
+            whole[local] = module
+            if not _KRUN_IMPORTS[module]:
+                found.add(module)
+        elif name not in _KRUN_IMPORTS[module]:
+            found.add(f"{module}.{name}")
+    judged = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in whole:
+            module = whole[node.value.id]
+            judged.add(node.value)
+            if node.attr not in _KRUN_IMPORTS[module]:
+                found.add(f"{module}.{node.attr}")
+    for node in ast.walk(tree):  # the module handed on as a value could reach anything in it
+        if isinstance(node, ast.Name) and node.id in whole and node not in judged:
+            found.add(whole[node.id])
+    return found
+
+
+def test_l33_only_four_krun_modules_start_processes():
+    offenders = {
+        name: sorted(starts) for name, tree in _krun_trees().items()
+        if name not in _KRUN_MAY_START and (starts := _process_starts(tree))
+    }
+    assert not offenders, (
+        f"process started outside {sorted(_KRUN_MAY_START)}: {offenders}. Use krun_env.run or krun_git.git."
+    )
+
+
+def test_l33_no_krun_module_holds_a_forbidden_git_command():
+    offenders = {name: sorted(found) for name, tree in _krun_trees().items() if (found := _forbidden_git(tree))}
+    assert not offenders, f"the krun command never publishes, fetches or destroys: {offenders}"
+
+
+def test_b_b1_krun_modules_import_only_the_agreed_helpers():
+    offenders = {name: sorted(found) for name, tree in _krun_trees().items() if (found := _forbidden_imports(tree))}
+    assert not offenders, f"imports beyond the functions named in _KRUN_IMPORTS: {offenders}"
+
+
+def test_l33_every_process_site_has_a_registry_row():
+    rows = [line for line in _EXEC_SAFETY_DOC.read_text(encoding="utf-8").splitlines() if line.startswith("| `")]
+    missing = [site for site in _KRUN_SITES if not any(row.startswith(f"| `{site}") for row in rows)]
+    assert not missing, f"protocol/exec-safety.md has no row for: {missing}"
+
+
+def test_the_pytest_plugin_folder_is_scanned(monkeypatch, tmp_path):
+    (tmp_path / "pytest_plugin").mkdir()
+    (tmp_path / "pytest_plugin" / "x.py").write_text("import subprocess\nsubprocess.run('x', shell=True)\n", encoding="utf-8")
+    monkeypatch.setitem(globals(), "_TOOLS", tmp_path)
+    assert list(_tool_trees()) == ["pytest_plugin/x.py"]
+    with pytest.raises(AssertionError, match="pytest_plugin/x.py"):
+        test_shell_true_confined_to_allowlist()
+    (tmp_path / "pytest_plugin" / "x.py").rename(tmp_path / "pytest_plugin" / "unregistered_name.py")
+    with pytest.raises(AssertionError, match="unregistered_name"):
+        test_every_subprocess_sink_module_is_registered()
+
+
+@pytest.mark.parametrize("source", [
+    "import subprocess", "import subprocess as s", "from subprocess import run", "import os\nos.system('x')",
+    "import os\nos.execv('x', [])", "from os import popen", "import asyncio\nasyncio.create_subprocess_exec('x')",
+    "import importlib\nimportlib.import_module('subprocess')", "__import__('subprocess')", "import multiprocessing.pool",
+    "def f():\n    import subprocess",
+])
+def test_process_starts_are_found(source):
+    assert _process_starts(ast.parse(source))
+
+
+def test_ordinary_code_starts_no_process():
+    assert not _process_starts(ast.parse("import os\nfrom os import path\nos.path.join('a')\nprint('subprocess')\ndeps.run(['x'])"))
+
+
+@pytest.mark.parametrize(("source", "found"), [
+    ("git(repo, 'push')", {"push"}),
+    ("git(repo, *['fetch', 'origin'])", {"fetch"}),
+    ("args = ['reset']\nargs.append('--hard')", {"reset --hard"}),
+    ("git(repo, 'branch', '-D', name)", {"branch -D"}),
+    ("git(repo, 'worktree', 'prune')", {"worktree prune"}),
+    ("git(repo, 'hook', 'run', 'pre-push')\nask('--push-block')", set()),
+    ("git(repo, 'reset', '-q')\ngit(repo, 'branch', name)\ngit(repo, 'worktree', 'remove', path)", set()),
+    ("'never push or git reset --hard'", set()),
+])
+def test_forbidden_git_words_match_whole_arguments(source, found):
+    assert _forbidden_git(ast.parse(source)) == found
+
+
+@pytest.mark.parametrize(("source", "found"), [
+    ("from kata_trail import snapshot_board", set()),
+    ("import kata_trail\nkata_trail.snapshot_board('.')", set()),
+    ("def f():\n    from kata_restore import assert_frozen, plan_status", set()),
+    ("from kata_restore import cleanup_stale_task", {"kata_restore.cleanup_stale_task"}),
+    ("import footprint as f\nf.changed_since('x')", {"footprint.changed_since"}),
+    ("import footprint\ngetattr(footprint, name)()", {"footprint"}),
+    ("from run_result import *", {"run_result.*"}),
+    ("import mutation_run", {"mutation_run"}),
+    ("from gate_emit import emit_gate_artifacts", {"gate_emit.emit_gate_artifacts"}),
+    ("import importlib\nimportlib.import_module('kata_telemetry')", {"kata_telemetry.*"}),
+    ("import kata_config", set()),
+])
+def test_forbidden_imports_are_found(source, found):
+    assert _forbidden_imports(ast.parse(source)) == found

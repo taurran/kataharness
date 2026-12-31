@@ -6,7 +6,7 @@ description: >-
   acceptance criteria — red→green→refactor, behavior over implementation, escalate unknowns instead of
   improvising.
 license: Apache-2.0
-version: 0.4.1
+version: 0.5.0
 category: execute
 status: beta
 agnostic: true
@@ -73,24 +73,30 @@ mechanism for the PROVE step — not a manual hand-edit.  It automates the full 
 (the D1 phantom-corruption fix — the live tree is never written): (1) copies the project root
 (marker-derived from `pyproject.toml`/`.git`, or explicit `project_root=`) to a temp tree and
 path-redirects `test_cmd` into it; (2) runs the redirected command on the pristine copy →
-`baseline_passed`; (3) applies `mutation_check.apply_line_removal` and writes the mutated text to
-the SANDBOX copy; (4) runs again → `mutated_passed`; (5) removes the sandbox in `finally`;
-(6) returns the `mutation_check.mutation_verdict` dict `{testWentRed, nonVacuous}`.
+`baseline_passed`; (3) removes the line, or puts `pass` or `if False:` in its place where a Python file
+would not parse without it (`replacedBy`), and writes the result to the SANDBOX copy; (4) runs again → `mutated_passed`; (5) removes the sandbox in `finally`;
+(6) returns `{testWentRed, nonVacuous}` with the facts of the proof: `file`, `line`, `lineNumber`, `testCmd`, `commit`, `uncommitted`, `mutantParses`.
 
-**test_cmd cost note:** the sandbox excludes `.venv` — a `test_cmd` invoking the venv's python
-directly (`sys.executable`-style absolute path; it survives redirection by design) reuses the live
-interpreter, while a bare `uv run pytest …` re-syncs a fresh env inside the sandbox on every proof.
-Prefer the interpreter-path form for proof commands.
+`mutantParses: false` means that the file had a syntax error without the line. Every test fails then, so it is no proof: name another line. For TypeScript and JavaScript `true` is
+not certain, because the parser is more lenient than the language: look twice at a line that belongs to a list or an `async` function. `null` means that Kata
+could not tell, because it has no parser for the language or cannot read the unchanged file. The test's output is not kept. Name only a line without which the file still
+compiles, and say so in your report.
+
+**Name the interpreter in every proof command:** the Python of the project's own environment, as an absolute path.
+The sandbox excludes `.venv`, and that path survives redirection by design, so the proof reuses the live environment. A bare
+`uv run pytest …` re-syncs a fresh env inside the sandbox on every proof. A bare `python` is whatever comes first on `PATH`, and
+`sys.executable` is the Python that runs your script; either may lack the project's packages, and then the proof says
+nothing. On Codex, use the form in *On Codex* below instead of the example here.
 
 Example (Python, called from within the task's verify/report step):
 ```python
 from mutation_run import prove_non_vacuous, prove_many
 from gate_emit import emit_gate_artifacts
 
-# Proof commands: prefer the live interpreter path (survives sandbox redirection;
+# Proof commands name the project's environment Python (survives sandbox redirection;
 # avoids a per-proof uv re-sync inside the .venv-less sandbox copy).
-import sys
-CMD = f"{sys.executable} -m pytest tests/test_my_task.py -q"
+PROJECT_PYTHON = "<absolute path of the project's environment Python>"
+CMD = f'"{PROJECT_PYTHON}" -m pytest tests/test_my_task.py -q'
 
 # Option A — one behavior at a time:
 records = []
@@ -124,6 +130,37 @@ A task whose `mutation.json` shows `allNonVacuous: false` has at least one vacuo
 **not done** until every behavior bites. The [[kata-evaluate]] gate reads this field and treats
 absent or `allNonVacuous: false` as **NEEDS_WORK** for any code-bearing run.
 
+## On Codex
+
+When a Codex session conducts the run, your brief carries the worker rules of `adapters/codex/BINDINGS.md`. For this skill they mean:
+
+- **Make no commit,** also when another part of this skill or your brief speaks of checkpoint commits. Do not stage, and do not change
+  branches. The conductor checks your worktree and commits it.
+- **Write nothing outside your worktree.** What this skill sends to the board or to a deferrals file goes into your report.
+- **Return your proofs as data.** Do not write `mutation.json`. Put a JSON list like this one into your report. The conductor runs it
+  against the integrated code, and that check writes `.kata/mutation.json`:
+
+  ```json
+  [
+    {
+      "source_path": "src/totals.py",
+      "asserted_line": "        result += value",
+      "test_cmd": "\"$KATA_CHECK_PYTHON\" -m pytest -q tests/test_totals.py",
+      "tests": ["tests/test_totals.py::test_adds_all_values"]
+    }
+  ]
+  ```
+
+  `source_path` starts at the top of the project. `test_cmd` runs in the nearest folder above that file that holds a `pyproject.toml`,
+  otherwise at the top, and its paths start there: for `backend/src/totals.py` beside `backend/pyproject.toml` it is `tests/test_totals.py`,
+  not `backend/tests/test_totals.py`. `"project_root": "."` makes it the top again. The check sets `KATA_CHECK_PYTHON` to the Python of the
+  project's environment. A project without a `pyproject.toml` has none: start the command as its test runner in `kata.config` does. For a TypeScript test, give the runner's own
+  command, such as `npx vitest run src/cart.test.ts`. On Windows the same text works: Kata turns `$KATA_CHECK_PYTHON` into the form that `cmd.exe` knows.
+- **Start a program that keeps running,** such as a dev server or a watcher, only through the launcher, from your worktree:
+  `"<set>/venv/bin/python" -B "<set>/tools/krun_launch.py" -- <program> <arguments>`. Your brief gives you `<set>`. End every program
+  that you started before you report.
+- **Install no package** and change no lockfile, unless the brief says so. If one is missing, report it as `BLOCK`.
+
 ## Refactor (only while GREEN)
 After the task's behaviors pass: extract duplication, deepen modules, run the gate after each step. Never
 refactor while RED. Never add speculative features beyond the task.
@@ -140,12 +177,14 @@ When your `<verify>` passes and you touched only owned files: append `DONE` to [
 result, and hand the diff back for the orchestrator's gate. If blocked: `BLOCK`/`ESCALATE` and stop.
 
 ## Checkpoint cadence (M4 — only when the dispatch brief mandates it)
+This section is for workers on Claude Code. A Codex worker never makes a checkpoint commit (*On Codex* above).
+
 When — and ONLY when — your dispatch brief carries the checkpoint-commit mandate (the run has `inlineEval`
 ≠ `off`), commit at each **owned-module completion** (the same boundary as the module-completion PROGRESS
 line — one checkpoint commit per module, conventional message) carrying exactly ONE `Kata-Checkpoint:`
 trailer. You do **not** hand-author the trailer JSON: the brief carries the concrete command (the
 orchestrator injects its own resolved harness `tools/` path and your worktree root), of the form
-`uv run --directory <tools-dir> python -m kata_telemetry emit-trailer --repo-root <your-worktree> --index <i>
+`"<python>" -B "<set>/tools/kata_telemetry.py" emit-trailer --repo-root <your-worktree> --index <i>
 --verify-exit <e> [--owned-exit <e>] [--passed/--failed/--skipped N] [--lint E]` — run it and paste its single
 stdout line into the commit message.
 

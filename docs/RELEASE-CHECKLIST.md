@@ -13,7 +13,7 @@ on human memory).
 2. **Skill validator** — `uv run python validate_skills.py` → `48/0/0`.
 3. **Lint** — `uvx ruff check .` (from `tools/`) → clean (production code held clean; tests
    have a looser per-file profile in `pyproject.toml`).
-4. **Coverage floor** — `uv run --with pytest-cov pytest -m "not integration" --cov=. --cov-report=term --cov-fail-under=90`.
+4. **Coverage floor** — `uv run --with pytest-cov pytest -m "not integration" --cov=. --cov-report=term --cov-fail-under=90`. On Windows the floor is 80, as in `ci.yml`.
 
 ## Pre-tag (human — not in CI)
 

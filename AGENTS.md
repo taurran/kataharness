@@ -1,8 +1,8 @@
 # AGENTS.md — KataHarness
 
 > **This is the canonical agent-instructions file.** It follows the cross-tool `AGENTS.md`
-> industry convention so KataHarness works in Codex, Kiro, Quick (ACP), and any AGENTS.md-aware
-> agent. `CLAUDE.md` is a thin pointer to this file — Claude Code is the *exception* to the
+> industry convention, so Codex, Kiro, Quick (ACP) and any other AGENTS.md-aware agent can read
+> it. `CLAUDE.md` is a thin pointer to this file — Claude Code is the *exception* to the
 > standard, not the standard. Keep canonical guidance here; keep only Claude-specific notes in CLAUDE.md.
 
 ## What KataHarness is
@@ -65,7 +65,8 @@ existing`; bootstrap sets `runShape: debug` + module `kata/module/debug`. To sta
 3. **Agnostic via adapters.** An agnostic **core** (protocol + file conventions + skills + planning
    engine + quality loop) plus thin **per-tool adapters** (`adapters/claude`, `codex`, `kiro`,
    `acp-quick`). Adapters normalize the two real cross-tool differences: **skill-definition format**
-   and the **AGENTS.md vs CLAUDE.md** instruction-file standard.
+   and the **AGENTS.md vs CLAUDE.md** instruction-file standard. The Codex adapter is
+   verified on macOS in small trials: a Codex conductor starts at `adapters/codex/BINDINGS.md`; limits are in `docs/platforms/codex-cli.md`.
 4. **Default-FAIL quality loop.** Nothing is "done" until evidence is *read* and passes:
    tests/lint/security green **+** a **fresh-context, no-write evaluator** returns PASS. (Anthropic.)
 5. **Two-way, file-based handoff.** Handoffs flow both directions — session↔session, agent↔agent,
@@ -95,6 +96,11 @@ existing`; bootstrap sets `runShape: debug` + module `kata/module/debug`. To sta
 - **Plan before building.** Use the `plan/` skills (grill → context → design-doc → plan). Freeze the
   plan before execution.
 - **Build in isolation.** Concurrent code work uses git worktrees (one owner per file set).
+- **Do not overload the machine.** Tests start thousands of short programs, and some files start far more than others, so judge by load and
+  not by the number of sessions or processes. Every pytest process of `tools/tests` waits while the machine is more than half busy or
+  warm (`tools/tests/kata_limits.py`). Before you start heavy parallel work, look: `python tests/kata_limits.py` in `tools/`. Run the full
+  suite with `python tests/run_all.py`, not one per worktree; while you work, run the test files you touched. Scripts of your own that
+  copy folders or start many programs are not covered: check the load and keep them small.
 - **Commit at every checkpoint.** Conventional commits (`feat:`/`fix:`/`docs:`/`chore:`). End commit
   messages with the project co-author trailer.
 - **Improve via kata.** Every milestone: capture surprises/decisions in `.planning/LESSONS-LEARNED.md`

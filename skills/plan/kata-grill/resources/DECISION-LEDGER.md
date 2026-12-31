@@ -12,6 +12,7 @@ FREEZE phase ([[kata-design-doc]], [[kata-plan]]) compiles into the frozen contr
 - **Provenance:** what raised it (spec §, code path, doc, contradiction found).
 - **Options considered:** A (chosen) · B · C — one line of trade-off each.
 - **Decision:** the chosen option, stated specifically enough to execute.
+- **Scope:** which inputs, callers and platforms the decision covers, and what lies outside.
 - **Rationale:** why this over the alternatives (the real trade-off).
 - **Edges/scenarios:** the concrete cases probed + the defined behavior for each.
 - **Doc-baked:** glossary terms added ([[CONTEXT]]); ADR ref if one was warranted; backward-compat note.
@@ -39,11 +40,13 @@ The grill-close ELEVATE outcome uses a dedicated anchor family, same file, same 
   those edges in the normal `D{n}` entries the scoped re-check gates.
 - A Path-A bail (no ELEVATE) checkpoints one plain line instead: "grill ended via operator 'execute' —
   Path A; ELEVATE forgone".
+- An unattended run, or a subagent that has nobody to ask, checkpoints one plain line instead: "ELEVATE not posed: nobody to ask".
 
 ## Rules
 - **LOCKED** entries are frozen: re-deciding one downstream is drift ([[kata-orchestrate]] enforces this).
 - An entry isn't done until **Edges/scenarios** is filled — a decision without defined edges is still fuzzy
   (EV entries exempt, above).
+- "Never", "always", "any" or "no other" without a **Scope** is not LOCKED yet. Evaluators hold the build to the words as they stand.
 - The ledger is complete when it covers **every** branch enumerated in the grill's Phase-0 decision tree and
   the convergence criteria pass. A gap in the ledger is a gap the executor will fill by guessing.
 - The two drift-magnets to record with extra care: **classification/boundary calls** and **magnitude/constant

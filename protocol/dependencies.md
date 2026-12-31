@@ -55,7 +55,7 @@ registry/index from `preflight.allowed_registries`. No freeform string is ever e
 
 ## Freeze approval hash (H2 / LD8)
 
-At **FREEZE**, `kata-freeze` records the SHA-256 of `kata.dependencies.json` as the
+At **FREEZE**, after the operator's approval, the conductor records the SHA-256 of `kata.dependencies.json` as the
 **freeze approval hash** in a **distinct artifact** — **not** beside
 `kata.dependencies.json`. The canonical default path is
 `kata.freeze-approval.json` at the **repo root** (not under `.kata/`; JSON:

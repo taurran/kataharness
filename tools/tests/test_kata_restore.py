@@ -56,7 +56,7 @@ def _make_git_repo(tmp_path: Path) -> Path:
     """Initialize a minimal git repo with one commit and .gitignore excluding .kata/."""
     repo = tmp_path / "repo"
     repo.mkdir()
-    _git(["init"], repo)
+    _git(["init", "-b", "master"], repo)
     _git(["config", "user.email", "test@kata.local"], repo)
     _git(["config", "user.name", "Kata Test"], repo)
     (repo / ".gitignore").write_text(".kata/\n", encoding="utf-8")
@@ -1017,6 +1017,32 @@ def test_parse_plan_tasks_scalar_builds_against_is_bc_noop(tmp_path):
     assert kata_restore.parse_plan_tasks(plan) == {"A1"}
 
 
+def test_am_110_a_repair_that_was_still_running_is_in_flight():
+    lines = ["2026-01-01T10:00:00+00:00 | a | CLAIM | T1 | x", "2026-01-01T10:10:00+00:00 | a | DONE | T1 | x",
+             "2026-01-01T10:20:00+00:00 | b | CLAIM | T1 | repair"]
+    folded = kata_restore.fold_board("\n".join(lines))
+    assert folded["in_flight"] == {"T1"} and folded["completed"] == frozenset()
+    folded = kata_restore.fold_board("\n".join([*lines, "2026-01-01T10:30:00+00:00 | b | DONE | T1 | x"]))
+    assert folded["in_flight"] == frozenset() and folded["completed"] == {"T1"}
+
+
+@pytest.mark.parametrize("more", [
+    ["2026-01-01T10:10:00+00:00 | b | CLAIM | T1 | in the same second"],
+    ["2026-01-01T10:20:00+00:00 | b | CLAIM | T1 | repair", "2026-01-01T10:21:00+00:00 | a | CLAIM | T2 | x", "2026-01-01T10:22:00+00:00 | a | DONE | T2 | x"],
+])
+def test_am_110_the_order_of_the_rows_tells_what_is_in_flight(more):
+    lines = ["2026-01-01T10:00:00+00:00 | a | CLAIM | T1 | x", "2026-01-01T10:10:00+00:00 | a | DONE | T1 | x", *more]
+    assert kata_restore.fold_board("\n".join(lines))["in_flight"] == {"T1"}
+
+
+def test_am_110_a_late_done_of_the_replaced_worker_does_not_end_the_new_one():
+    lines = ["2026-01-01T10:00:00+00:00 | a | CLAIM | T1 | x", "2026-01-01T10:20:00+00:00 | b | CLAIM | T1 | again",
+             "2026-01-01T10:30:00+00:00 | a | DONE | T1 | late"]
+    assert kata_restore.fold_board("\n".join(lines))["in_flight"] == {"T1"}
+    # The other way round nobody waits for the worker that was replaced.
+    assert kata_restore.fold_board("\n".join([*lines[:2], "2026-01-01T10:30:00+00:00 | b | DONE | T1 | x"]))["completed"] == {"T1"}
+
+
 def test_fold_board_ignores_progress_lines():
     # F8(7): a PROGRESS heartbeat line (F3) must never enter starts/ends/owners —
     # the board reduce is CLAIM/DONE only (corroboration stays uncorrupted).
@@ -1614,3 +1640,136 @@ def test_plan_status_live_draft_value_with_trailing_prose_parses_as_draft(tmp_pa
     assert kata_restore.plan_status(plan_path) == "draft"
     with pytest.raises(ValueError, match="not frozen"):
         kata_restore.assert_frozen(plan_path)
+
+
+# ---------------------------------------------------------------------------
+# Codex host parity (DESIGN L9) — run-id branch names, and only the task's own
+# stale worktree record is cleared
+# ---------------------------------------------------------------------------
+
+RUN_ID = "20261227-example-1a2b"
+
+
+def _worktree_paths(repo: Path) -> set[Path]:
+    out = _git(["worktree", "list", "--porcelain"], repo).stdout
+    return {Path(line[len("worktree "):]) for line in out.splitlines() if line.startswith("worktree ")}
+
+
+def _dead_worktree(repo: Path, path: Path, branch: str) -> Path:
+    """Register a worktree on a new *branch*, then delete its folder. The record stays."""
+    _git(["worktree", "add", "-b", branch, str(path), "master"], repo)
+    path = path.resolve()
+    shutil.rmtree(path)
+    assert path in _worktree_paths(repo)
+    return path
+
+
+def _lost_run(repo: Path, integration: str) -> Path:
+    """A frozen plan with T1 to T3, T1 integrated on *integration*, and a lost board."""
+    plan_path = _make_plan(repo, ["T1", "T2", "T3"])
+    _commit_plan(repo)
+    _git(["checkout", "-b", integration], repo)
+    _add_integration_commit(repo, integration, "T1")
+    _git(["checkout", "master"], repo)
+    _write_board_and_snapshot(repo, "2024-01-01T10:00:00+00:00 | w | CLAIM | T2 | go\n")
+    _delete_tier3(repo)
+    return plan_path
+
+
+def test_a4_4_restore_finds_and_renames_run_id_branches(tmp_path):
+    repo = _make_git_repo(tmp_path)
+    plan_path = _lost_run(repo, f"kata/{RUN_ID}/integration")
+    own = _dead_worktree(repo, tmp_path / "wt" / "T2", f"kata/{RUN_ID}/task/T2")
+    tip = _git(["rev-parse", "--short", f"kata/{RUN_ID}/task/T2"], repo).stdout.strip()
+    # The names of a run without an id exist too. They belong to somebody else.
+    _git(["branch", "task/T2", "master"], repo)
+    _git(["branch", "integration", "master"], repo)
+
+    result = kata_restore.restore(repo_root=str(repo), plan_path=str(plan_path), run_id=RUN_ID)
+
+    assert result["integrated"] == {"T1"}
+    assert result["redispatch"] == {"T2", "T3"}
+    assert result["degraded"] is False
+    branches = _branch_names(repo)
+    assert f"kata/{RUN_ID}/task/T2" not in branches
+    assert f"kata-salvage/T2-{tip}" in branches
+    assert {"task/T2", "integration", f"kata/{RUN_ID}/integration"} <= branches
+    assert own not in _worktree_paths(repo)
+
+
+def test_a4_4_without_run_id_todays_names_apply(tmp_path):
+    repo = _make_git_repo(tmp_path)
+    plan_path = _lost_run(repo, "integration")
+    _git(["branch", "task/T2", "master"], repo)
+    _git(["branch", f"kata/{RUN_ID}/task/T2", "master"], repo)
+
+    result = kata_restore.restore(repo_root=str(repo), plan_path=str(plan_path))
+
+    assert result["integrated"] == {"T1"}
+    branches = _branch_names(repo)
+    assert "task/T2" not in branches
+    assert f"kata/{RUN_ID}/task/T2" in branches
+
+
+def test_a4_4_run_id_without_its_integration_branch_touches_nothing(tmp_path):
+    """No integration branch of that run: the scan is degraded, so no branch may change."""
+    repo = _make_git_repo(tmp_path)
+    plan_path = _lost_run(repo, "integration")
+    _git(["branch", f"kata/{RUN_ID}/task/T2", "master"], repo)
+    before = _branch_names(repo)
+
+    result = kata_restore.restore(repo_root=str(repo), plan_path=str(plan_path), run_id=RUN_ID)
+
+    assert result["degraded"] is True
+    assert result["cleanup_skipped"] == ["T1", "T2", "T3"]
+    assert _branch_names(repo) == before
+
+
+@pytest.mark.parametrize("run_id", [None, RUN_ID])
+def test_a12_8_foreign_stale_worktree_record_survives(tmp_path, run_id):
+    """Only the record of this task's own worktree is cleared, never the ones of others."""
+    prefix = f"kata/{run_id}/task" if run_id else "task"
+    repo = _make_git_repo(tmp_path)
+    own = _dead_worktree(repo, tmp_path / "wt" / "T1", f"{prefix}/T1")
+    foreign = {
+        _dead_worktree(repo, tmp_path / "wt" / "T10", f"{prefix}/T10"),
+        _dead_worktree(repo, tmp_path / "elsewhere", "feature/unplugged-drive"),
+    }
+
+    kata_restore.cleanup_stale_task(str(repo), "T1", run_id=run_id)
+
+    assert _worktree_paths(repo) == {repo.resolve()} | foreign
+    assert own not in foreign
+    # The branch name and the path are free again.
+    _git(["worktree", "add", "-b", f"{prefix}/T1", str(own), "master"], repo)
+
+
+def test_a12_8_own_worktree_that_still_exists_is_kept(tmp_path):
+    """A folder that is still there may hold unfinished work, so its record stays."""
+    repo = _make_git_repo(tmp_path)
+    live = tmp_path / "live"
+    _git(["worktree", "add", "-b", f"kata/{RUN_ID}/task/T1", str(live), "master"], repo)
+
+    kata_restore.cleanup_stale_task(str(repo), "T1", run_id=RUN_ID)
+
+    # Clean on purpose: Git itself would refuse to remove a dirty one.
+    assert (live / ".gitignore").is_file()
+    assert live.resolve() in _worktree_paths(repo)
+
+
+def test_a12_8_cleanup_never_runs_prune(tmp_path, monkeypatch):
+    repo = _make_git_repo(tmp_path)
+    _dead_worktree(repo, tmp_path / "wt" / "T1", "task/T1")
+    calls: list[list[str]] = []
+    real_run = subprocess.run
+
+    def spy(argv, **kwargs):
+        calls.append(list(argv))
+        return real_run(argv, **kwargs)
+
+    monkeypatch.setattr(kata_restore.subprocess, "run", spy)
+    kata_restore.cleanup_stale_task(str(repo), "T1")
+
+    assert [c for c in calls if "prune" in c] == []
+    assert [c[:3] for c in calls if "remove" in c] == [["git", "worktree", "remove"]]
+    assert not [c for c in calls if "--force" in c or "-f" in c]

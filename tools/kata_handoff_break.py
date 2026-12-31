@@ -13,19 +13,33 @@ write half was a suggestion. This gives the operator-facing half a deterministic
 Terse by design. The re-entry block carries CONCRETE commands and their expected values so
 the successor verifies rather than trusts; everything else is one line or omitted.
 
-Deterministic: no clock, no environment reads, no I/O. Any timestamp is passed in by the
-caller (DETERMINISM-DOCTRINE law 7). Brand/rule/width match ``kata_banner``.
+Rendering is deterministic: no clock, no environment reads, no I/O. Any timestamp is passed in
+by the caller (DETERMINISM-DOCTRINE law 7). Brand/rule/width match ``kata_banner``.
+
+:func:`find_handoff` answers where the handoff is. It only reads files and starts no process, so
+the session-start hooks can use it too.
 
 Public API
 ----------
 render_break(*, handoff_path, repo, branch, head, master, gates, owed=(), next_step=None,
              stamp=None, width=None) -> str
 render_reentry(*, handoff_path, repo, branch, master) -> str
+find_handoff(base, *, need_run=False) -> str | None
 """
 
 from __future__ import annotations
 
+import json
+import re
 import unicodedata
+from datetime import UTC, datetime
+from pathlib import Path
+
+HANDOFF_REL = ".planning/HANDOFF.md"
+
+#: Branch names that Kata makes. No part can be empty or start with a dot, so a name from a run
+#: record cannot lead out of the folder with the references.
+_BRANCH_RE = re.compile(r"[\w-][\w.-]*(/[\w-][\w.-]*)*")
 
 BRAND = "KATAHARNESS 改善型"
 _WIDTH = 74
@@ -130,6 +144,106 @@ def render_break(
     return "\n".join(out)
 
 
+def _read(path: Path) -> str:
+    """The file's text, or "" when it cannot be read."""
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return ""
+
+
+def _repository(base: Path) -> tuple[Path | None, Path]:
+    """The common Git folder and the main checkout; ``(None, base)`` outside a repository."""
+    for folder in (base, *base.parents):
+        dot_git = folder / ".git"
+        if dot_git.is_dir():
+            return dot_git, folder
+        if dot_git.is_file():  # a linked worktree, or a submodule
+            git_dir = folder / _read(dot_git).removeprefix("gitdir:").strip()
+            shared = _read(git_dir / "commondir").strip()
+            if not shared:
+                return git_dir, folder
+            common = (git_dir / shared).resolve()
+            return common, common.parent if common.name == ".git" else folder
+    return None, base
+
+
+def nearest_file(base: str | Path, relative: str) -> Path | None:
+    """The file *relative* in *base* or in the closest folder above it, up to the top of the checkout.
+
+    A session's folder follows its shell, so a hook is often started below the project's top folder.
+    Outside a repository only *base* counts.
+    """
+    start = Path(base).resolve()
+    top = next((folder for folder in (start, *start.parents) if (folder / ".git").exists()), start)
+    for folder in (start, *start.parents):
+        if (folder / relative).is_file():
+            return folder / relative
+        if folder == top:
+            return None
+    return None
+
+
+def _newest_run(common: Path) -> dict | None:
+    """The record of the run with the latest first session, then the higher run id."""
+    newest: tuple[datetime, str] | None = None
+    result = None
+    for path in (common / "kata" / "runs").glob("*/record.json"):
+        try:
+            record = json.loads(_read(path))
+            started = datetime.fromisoformat(record["sessions"][0]["from"])
+        except (ValueError, TypeError, LookupError):
+            continue  # not a run yet, or not readable as one
+        if started.tzinfo is None:
+            started = started.replace(tzinfo=UTC)
+        key = (started, path.parent.name)
+        if newest is None or key > newest:
+            newest, result = key, record
+    return result
+
+
+def _branch_exists(common: Path, branch: object) -> bool:
+    if not isinstance(branch, str) or not _BRANCH_RE.fullmatch(branch):
+        return False
+    ref = f"refs/heads/{branch}"
+    return (common / ref).is_file() or any(
+        line.endswith(f" {ref}") for line in _read(common / "packed-refs").splitlines()
+    )
+
+
+def _run_handoff(common: Path, record: dict) -> str | None:
+    integration = record.get("integration")
+    if not isinstance(integration, dict):
+        return None
+    path, branch = integration.get("path"), integration.get("branch")
+    if isinstance(path, str) and Path(path).is_absolute() and Path(path).is_dir():
+        handoff = Path(path) / HANDOFF_REL
+        return str(handoff) if handoff.is_file() else None
+    return f"{branch}:{HANDOFF_REL}" if _branch_exists(common, branch) else None
+
+
+def find_handoff(base: str | Path, *, need_run: bool = False) -> str | None:
+    """Where the current handoff is: an absolute path, or ``"<branch>:<path>"``, or ``None``.
+
+    The newest run's integration worktree if it exists, otherwise that run's branch, otherwise
+    the main checkout. Whether a branch holds the file is not checked, because that needs Git.
+    *base* is any folder of the repository; outside a repository it stands for the main checkout.
+
+    With *need_run*, the answer is ``None`` when the repository has no run record, so that a
+    caller can keep its own path for a project that never had a run.
+    """
+    common, main = _repository(Path(base).resolve())
+    record = _newest_run(common) if common is not None else None
+    if record is not None and common is not None:
+        found = _run_handoff(common, record)
+        if found is not None:
+            return found
+    elif need_run:
+        return None
+    handoff = main / HANDOFF_REL
+    return str(handoff) if handoff.is_file() else None
+
+
 def _main(argv: list[str] | None = None) -> int:
     """CLI so the conductor emits the break instead of re-authoring it in prose.
 
@@ -146,7 +260,8 @@ def _main(argv: list[str] | None = None) -> int:
         pass
 
     p = argparse.ArgumentParser(description="Emit the KataHarness SESSION BREAK notice.")
-    p.add_argument("--handoff", default=".planning/HANDOFF.md")
+    p.add_argument("--handoff", default=None,
+                   help="Default: the handoff of the newest run of --repo, else .planning/HANDOFF.md")
     p.add_argument("--repo", required=True)
     p.add_argument("--branch", required=True)
     p.add_argument("--head", required=True)
@@ -157,8 +272,9 @@ def _main(argv: list[str] | None = None) -> int:
     p.add_argument("--stamp", default=None, help="Display-only; never derived here (law 7).")
     a = p.parse_args(argv)
 
+    handoff = a.handoff or find_handoff(a.repo, need_run=True) or HANDOFF_REL
     print(render_break(
-        handoff_path=a.handoff, repo=a.repo, branch=a.branch, head=a.head,
+        handoff_path=handoff, repo=a.repo, branch=a.branch, head=a.head,
         master=a.master, gates=a.gates, owed=tuple(a.owed),
         next_step=a.next_step, stamp=a.stamp,
     ))

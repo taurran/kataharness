@@ -48,7 +48,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 
-def _handoff_status_suffix(repo_root: Path) -> str:
+def _handoff_status_suffix(repo_root: Path, handoff: Path | None = None) -> str:
     """CA-L17 ADDITIVE surface: describe ``.planning/HANDOFF.md`` existence + mtime.
 
     Observe-only and pure stdlib. Returns a leading-space suffix to append to the
@@ -56,13 +56,19 @@ def _handoff_status_suffix(repo_root: Path) -> str:
     durable handoff), or a rebuild pointer when no handoff exists. NEVER block-shaped
     (no ``decision``, no exit code) — the hook must never block compaction (G2: blocking
     near the limit is dangerous). Fail-soft: an OS error yields an empty suffix.
+
+    *handoff* is one found above the session's folder; it is named by its path (AM-88).
     """
-    handoff = repo_root / ".planning" / "HANDOFF.md"
+    own = repo_root / ".planning" / "HANDOFF.md"
+    if handoff is None or own.is_file():
+        handoff, shown = own, ".planning/HANDOFF.md"
+    else:
+        shown = str(handoff)
     try:
         if handoff.is_file():
             mtime = datetime.fromtimestamp(handoff.stat().st_mtime, tz=timezone.utc)
             return (
-                " HANDOFF.md present (.planning/HANDOFF.md, modified "
+                f" HANDOFF.md present ({shown}, modified "
                 f"{mtime.isoformat()}); on resume, apply the handoff staleness rule — "
                 "demote it if any board DONE/DECISION line is newer than its git commit."
             )
@@ -106,8 +112,11 @@ def _main() -> None:
         sys.path.insert(0, str(tools_dir))
 
     import kata_trail  # noqa: PLC0415  (deferred import — path must be set first)
+    from kata_handoff_break import nearest_file  # noqa: PLC0415
 
-    result = kata_trail.snapshot_board(str(repo_root))
+    # The session's folder can be below the folder that holds the board (AM-88).
+    board = nearest_file(repo_root, ".kata/board.md")
+    result = kata_trail.snapshot_board(str(board.parents[1] if board is not None else repo_root))
 
     # ------------------------------------------------------------------ #
     # Optional nudge: if snapshot committed, tell the resumed turn to run
@@ -123,7 +132,7 @@ def _main() -> None:
         )
         # CA-L17: additively surface HANDOFF.md existence/freshness in the SAME nudge.
         # Observe-only; never block-shaped. The board-snapshot leg above is unchanged.
-        nudge += _handoff_status_suffix(repo_root)
+        nudge += _handoff_status_suffix(repo_root, nearest_file(repo_root, ".planning/HANDOFF.md"))
         # Output a single JSON line; Claude Code reads this as custom_instructions
         # for the post-compaction resumed turn.
         print(json.dumps({"custom_instructions": nudge}))

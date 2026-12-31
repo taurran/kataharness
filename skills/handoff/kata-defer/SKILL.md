@@ -6,7 +6,7 @@ description: >-
   the frozen plan. Both surface at the gate/handoff. Use as the grill-skip autonomous-floor safety net (D71) and
   as the in-loop deferral valve (D42). Invoke when a worker/orchestrator hits something off-plan but real.
 license: Apache-2.0
-version: 0.1.0
+version: 0.1.1
 category: handoff
 status: beta
 agnostic: true
@@ -49,9 +49,16 @@ for human review. (RS itself lands in the loop-cognition phase; the assumption l
 backstop.)
 
 ## Append discipline
+- **On a run with a run record, a worker writes neither file.** It returns each entry in its report, in the form below, also when its task fails. The **conductor** appends the
+  entries to both files in the integration worktree, as soon as the report is there. Never in the operator's checkout. A subagent that is not a worker returns its entries the same way.
+- **The conductor commits them** before the evaluator's fingerprint, so that the evaluator reads them, and entries that come later with the closeout commit:
+  `krun commit --kind closeout --file DEFERRED.md --file ASSUMPTIONS.md --message "<message>"`. Name only a file that changed. Who uses this command, who commits with ordinary
+  Git, and what the files may hold is in [[kata-closeout]], *End order* and *What a committed file may hold*.
 - **Append-only, checkpoint-as-you-go.** Write each entry the moment it arises (like the grill decision ledger)
   so an interrupted run loses nothing. One entry = item/assumption · why · provenance (task-id, the prompt gap
   or discovery) · optional suggested follow-up.
+- **An entry that is no longer true stays.** When a repair or a decision settles or changes it, append an entry that names it and says how it
+  ended. The last entry about an item counts, also for the evaluator and the handoff.
 - **Never edit the frozen plan from here.** Capturing an item is the *alternative* to drifting — if acting on it
   would require touching the frozen plan or an unowned file, it is escalate-or-defer, never silent edit.
 - Both files are run-scoped artifacts (Obsidian-readable, git-committed with the run).

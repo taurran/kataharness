@@ -1258,3 +1258,34 @@ def test_parse_test_outcomes_windows_and_posix_ids_match():
     win = dg.parse_test_outcomes(r"tests\x.py::t FAILED [ 50%]")
     posix = dg.parse_test_outcomes("tests/x.py::t FAILED [ 50%]")
     assert win == posix == {"tests/x.py::t": "red"}
+
+
+def test_am_114_a_test_name_with_any_value_in_brackets_is_kept():
+    """A lost line is a lost test: its change from green to red would never be compared."""
+    import drift_gate as dg
+    names = ["t.py::test_parse[07:60]", "t.py::test_a[two words]", "t.py::T::test_b[a/b]", 't.py::test_c["q" (x)|y]', r"t.py::test_d[a\\n]",
+             "t.py::test_e[x PASSED y]", "t.py::test_f[\u65e5]", "t.py::test_g[None]"]
+    text = "\n".join(f"{name} {'FAILED' if n % 2 else 'PASSED'}   [ {n + 1:2}%]" for n, name in enumerate(names))
+    assert dg.parse_test_outcomes(text) == {name: "red" if n % 2 else "green" for n, name in enumerate(names)}
+    assert dg.parse_test_outcomes("\n".join(f"{name} PASSED" for name in names)) == dict.fromkeys(names, "green")  # without the percentage
+    assert dg.parse_test_outcomes("FAILED t.py::test_x[1] - assert 1 == 2\nt.py::test_y SKIPPED (no) [ 5%]\n") == {}
+
+
+# --- L43: outcomes from a report_readers report ---
+
+
+def test_a11_5_outcomes_from_report_feed_drift_verdict():
+    """Passed is green, failed is red, skipped is left out, and drift_verdict takes the map."""
+    import drift_gate as dg
+    before = dg.outcomes_from_report({"tests": {"web/a.test.ts::cart > adds (a+b)": "passed", "b::t": "failed", "c::t": "skipped"}})
+    assert before == {"web/a.test.ts::cart > adds (a+b)": "green", "b::t": "red"}
+    after = dg.outcomes_from_report({"tests": {"web/a.test.ts::cart > adds (a+b)": "failed", "b::t": "failed"}})
+    assert dg.drift_verdict(before, before, allowed_exceptions=[])["verdict"] == "PASS"
+    blocked = dg.drift_verdict(before, after, allowed_exceptions=[])
+    assert (blocked["verdict"], blocked["blocking"]) == ("BLOCK", ["web/a.test.ts::cart > adds (a+b)"])
+
+
+def test_a11_5_outcomes_from_report_refuses_an_unknown_status():
+    import drift_gate as dg
+    with pytest.raises(KeyError):
+        dg.outcomes_from_report({"tests": {"a::t": "exploded"}})

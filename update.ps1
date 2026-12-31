@@ -5,6 +5,9 @@
     Fetches the harness home to KATA_REF, fast-forwards the tracked base, then
     invokes tools/kata_install.py --update --git-sha <sha>.  ALL git lives here;
     the Python engine never calls git (DESIGN Invariant 3).
+    For claude and codex the files of that commit are exported with git archive into
+    the install root (--install-root, default ~/.kata-install), forwarded via
+    --set-source, and removed afterwards.
 
     USAGE
         & "$env:USERPROFILE\.kata-home\update.ps1"
@@ -247,6 +250,69 @@ function Assert-RemoteTruth {
     }
 }
 
+# --------------------------------------------------------------------------
+# Kata's installed copy of one commit (codex-host-parity DESIGN L30; same as in
+# the .sh scripts)
+#
+# Claude Code gets the krun command from it, Codex also the skills. It is made
+# from the files of a commit, never from this working folder, so uncommitted
+# edits stay out. Git runs here; the engine never starts it.
+# --------------------------------------------------------------------------
+
+# The install root when this call installs for Claude Code or Codex. Nothing for
+# every other platform and verb.
+function Get-KataInstallRoot {
+    param([string[]]$EngineArgs)
+    $_root = Join-Path $env:USERPROFILE '.kata-install'
+    $_platform = ''
+    $_previous = ''
+    foreach ($_a in $EngineArgs) {
+        if ($_previous -eq '--platform') { $_platform = $_a }
+        elseif ($_previous -eq '--install-root') { $_root = $_a }
+        if ($_a -like '--platform=*') { $_platform = $_a.Substring('--platform='.Length) }
+        elseif ($_a -like '--install-root=*') { $_root = $_a.Substring('--install-root='.Length) }
+        elseif (@('--dry-run', '--confirm', '--uninstall', '--install-hooks', '--uninstall-hooks', '-h', '--help') -contains $_a) { return }
+        $_previous = $_a
+    }
+    if (@('claude', 'codex') -contains $_platform) { return $_root }
+}
+
+# Puts the files of a commit into a new folder .source-* in the install root and
+# returns it. Not in a temporary folder, because a sandboxed Codex worker can write
+# there (AM-48). Returns nothing when that fails; the engine then says what cannot
+# be installed.
+function Export-KataCommit {
+    param([string]$Commit, [string]$InstallRoot)
+    $_folder = $null
+    $_prevEAP = $ErrorActionPreference
+    try {
+        $null = New-Item -ItemType Directory -Force -Path $InstallRoot
+        $_new = Join-Path $InstallRoot ('.source-' + [guid]::NewGuid().ToString('N').Substring(0, 12))
+        $null = New-Item -ItemType Directory -Path $_new
+        $_folder = (Resolve-Path -LiteralPath $_new).ProviderPath
+        $_zip = Join-Path $_folder '.kata.zip'
+        # stderr must not end the script under Stop preference; the exit code decides.
+        $ErrorActionPreference = 'Continue'
+        & git archive --format=zip "--output=$_zip" $Commit 2>&1 | ForEach-Object { Write-Host "$_" }
+        $_code = $LASTEXITCODE
+        $ErrorActionPreference = 'Stop'
+        if ($_code -ne 0) { throw "git archive failed (exit $_code)" }
+        Expand-Archive -LiteralPath $_zip -DestinationPath $_folder
+        Remove-Item -LiteralPath $_zip -Force
+        return $_folder
+    } catch {
+        Write-Host "kata-update: warning: could not export commit $Commit to ${InstallRoot}: $_"
+        Remove-KataSource $_folder
+    } finally {
+        $ErrorActionPreference = $_prevEAP
+    }
+}
+
+function Remove-KataSource {
+    param([string]$Folder)
+    if ($Folder) { Remove-Item -LiteralPath $Folder -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
 function Invoke-Engine {
     param([string[]]$EngineArgs)
     # The engine + uv write informational stderr on SUCCESS (the engine's
@@ -279,6 +345,20 @@ function Invoke-Engine {
     $global:LASTEXITCODE = $_ExitCode
     if ($_ExitCode -ne 0) {
         throw "kata-update: engine exited with code $_ExitCode"
+    }
+}
+
+# Runs the engine with the exported files of $Commit, and removes them afterwards.
+function Invoke-EngineWithCommit {
+    param([string]$Commit, [string[]]$EngineArgs)
+    $_source = $null
+    try {
+        $_installRoot = Get-KataInstallRoot $EngineArgs
+        if ($_installRoot -and $Commit -ne 'unknown') { $_source = Export-KataCommit $Commit $_installRoot }
+        if ($_source) { $EngineArgs = @('--set-source', $_source) + $EngineArgs }
+        Invoke-Engine $EngineArgs
+    } finally {
+        Remove-KataSource $_source
     }
 }
 
@@ -323,8 +403,8 @@ if ($_factoryReset) {
             Assert-GitOk 'rev-parse HEAD'
         }
     }
-    Invoke-Engine (@('--git-sha', $_gitSha) + $_engineArgs)
-    # Invoke-Engine throws on failure and sets $global:LASTEXITCODE on success;
+    Invoke-EngineWithCommit $_gitSha (@('--git-sha', $_gitSha) + $_engineArgs)
+    # The engine call throws on failure and sets $global:LASTEXITCODE on success;
     # return here so the update path below does not execute after a factory reset.
     return
 }
@@ -404,7 +484,7 @@ if ($_newSha -ne $_remoteCommit) {
 $_nShort = $_newSha.Substring(0, [Math]::Min(12, $_newSha.Length))
 Write-Host "kata-update: advanced to $_nShort (ref: $_KataRef)"
 
-Invoke-Engine (@('--update', '--git-sha', $_newSha) + $_engineArgs)
+Invoke-EngineWithCommit $_newSha (@('--update', '--git-sha', $_newSha) + $_engineArgs)
 
 } finally {
     Set-Location $_OrigLocation

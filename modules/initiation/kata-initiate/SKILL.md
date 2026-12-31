@@ -6,7 +6,7 @@ description: >-
   to readiness under dual control (user "execute" anytime OR grill self-proposes), then freeze INTENT.md
   and hand full context to the harness. Invoke to start any Kata Loop run.
 license: Apache-2.0
-version: 0.8.1
+version: 0.9.0
 category: coordinate
 status: beta
 agnostic: true
@@ -36,13 +36,24 @@ Never surface internal stage names. Never overclaim gated capabilities.
 
 ## Phase 0 — load the Prime Directives, then the readiness check (always first)
 
+**On Codex, first read `adapters/codex/BINDINGS.md`,** before you act or ask. It maps what this skill names, such as
+`AskUserQuestion`, to what Codex has. It lies in Kata's installed copy, whose folder is the `path` in the `codex` entry of
+`~/.kata-install/current.json`.
+
+**If you are a subagent, you cannot ask the operator.** Take an answer only from words of the operator that your brief quotes. Return every
+other open question to your caller, and never answer it yourself.
+
+`protocol/…`, `docs/…`, `adapters/…` and `tools/…` in Kata's skills are folders of Kata's installed copy, not of the project. It is the `path` in the entry
+of your host in `~/.kata-install/current.json`.
+
 **Before anything else, load `protocol/prime-directives.md`** — the standing behavioral contract
 (PD-1 never-silently-defer/stub/skip designed work; PD-2 absolute truthfulness — a stub reported as
 built IS DRIFT). It binds the conductor from its first action, not just the dispatched workers, and
 holds for the entire run. This is the front-door guarantee that **every** kata execution operates
 under the Prime Directives (workers additionally receive them at the orientation stable tier).
 
-Then invoke [[kata-readiness]]. On **BLOCK**, stop and surface the blocker. On **WARN**, surface and allow
+Then invoke [[kata-readiness]]. **If it reports an open run, start no initiation.** Ask what it tells you to ask. To go on
+with that run, use the resume flow in [[kata-orient]]. On any other **BLOCK**, stop and surface the blocker. On **WARN**, surface and allow
 proceed. Use the readiness verdict's priming-prompt richness score to pre-select a recommended
 grill depth for Phase 3 (the human always chooses).
 
@@ -92,16 +103,17 @@ is **not** — it runs on every initiation.
 ### Loop-back consumption (version-up re-entry only)
 
 **Detect a loop-back run:** this initiation was re-entered by the [[kata-loop]] conductor's loop-back Path A if a
-prior frozen `INTENT.md` **and** `.kata/understand.md` are present at the target. When detected, this is **not a
+prior frozen `INTENT.md` **and** an understand-map are present, in one of the places of the table below. When detected, this is **not a
 cold start** — consume the four named inputs the conductor carries (kata-loop's loop-back Path A is the
-authoritative contract for this payload):
+authoritative contract for this payload). Look in the newest run record first: `<run>` is
+`<common>/kata/runs/<run-id>/` of the newest run, as kata-loop explains. The second place counts only when the first has nothing:
 
 | Input | Read from | How to use it here |
 |---|---|---|
-| New green baseline SHA | `.kata/RESULT.json` → `resultSha` | The fork point; record as the version-up baseline. |
-| Understand-map | `.kata/understand.md` | Surface during Phase 1 ingest — it already says what changed; do not re-derive it. |
-| Lessons | `.planning/LESSONS-LEARNED.md` | Feed into Phase 5 as **known-resolved** grill branches — do not re-argue them. |
-| Prior `INTENT.md` | the frozen prior `INTENT.md` | The starting frame: prior goal/kind/target/grillDepth. The new `goal` is the *next* gap, set against this. |
+| New green baseline SHA | `<run>/RESULT.json` → `resultSha`; else `.kata/RESULT.json` | The fork point; record as the version-up baseline. |
+| Understand-map | `<run>/understand.md`; else `.kata/understand.md` | Surface during Phase 1 ingest — it already says what changed; do not re-derive it. |
+| Lessons | While the run's branch is not merged: `git show kata/<run-id>/integration:.planning/LESSONS-LEARNED.md`; else `.planning/LESSONS-LEARNED.md` | Feed into Phase 5 as **known-resolved** grill branches — do not re-argue them. |
+| Prior `INTENT.md` | `<run>/inputs/INTENT.md`; else the frozen prior `INTENT.md` | The starting frame: prior goal/kind/target/grillDepth. The new `goal` is the *next* gap, set against this. |
 
 A loop-back run pre-classifies as `version-up` (the prior INTENT proves a prior harness run). Carry the prior
 `target` config forward as the default (the user may change it). If no prior `INTENT.md`/understand-map exist,
@@ -126,7 +138,7 @@ to the classified run kind:
 | `lessons_path` | `.planning/LESSONS-LEARNED.md` |
 | `decisions_path` | `.planning/DECISIONS.md` |
 | `intent_path` | the prior frozen `INTENT.md` (loop-back only; omit on cold start) |
-| `understand_path` | `.kata/understand.md` (the understand-map, written by [[kata-understand]]) |
+| `understand_path` | `<run>/understand.md` of the newest run record; else `.kata/understand.md` (the understand-map, written by [[kata-understand]]) |
 | `misses_path` | `.planning/validation-misses.jsonl` |
 | `handled_path` | `.planning/recurrence-handled.jsonl` |
 | `feed_dir` | `engram.learnFeed.dir` when a `kata.config` sets it (the second-brain synthesis pages — config-gated 7th source). **First-run fallback (D155):** when NO `kata.config` exists yet (a fresh project — Phase 1b runs before bootstrap writes the config), fall back to `kata_settings.default_learn_feed_dir(settings)` so cross-project recall works from the very first grill. Both absent ⇒ omit. |
@@ -186,7 +198,7 @@ being closed, not the code change.
 | `kind` | "This looks like a [new build / structured research / improvement run]." |
 | `target.kind` + `target.path` | "I'd run it [on this project / on a new repo / on the harness itself] — [path if known]." |
 | `target.vault` | "I'd link your PokeVault / I'd skip the vault for this run / I'd aim at [path]." |
-| `target.platform` | "We're running on [Claude / Codex / …]." |
+| `target.platform` | "We're running on [Claude Code / Codex / …]." This is the host of this session: the run is conducted here. |
 | `roles` (multi-model routing) | **(Only when `confirmed_platforms()` (`tools/kata_settings.py:121`) returns a non-host platform AND the human opts in.)** "I'd route [coder=Claude · validator=Codex · researcher=Kiro / all roles on Claude]." Omit this line when single-host or when the human declined. |
 | `grillDepth` | "I'd suggest [skip / light / standard / full] planning depth, because [one-line rationale from Phase 0]." |
 | Dual-control execute | "After planning, you confirm before anything runs. That stays in your hands." |
@@ -271,8 +283,8 @@ carried through the infer-then-confirm gate like every other load-bearing value.
 
 | Option | When to infer it |
 |---|---|
-| `claude` | Claude Code (current default — infer unless told otherwise). |
-| `codex` | OpenAI Codex — uses the Codex adapter. |
+| `claude` | This session is Claude Code. |
+| `codex` | This session is Codex, in the app or the CLI. It conducts the run itself, with `adapters/codex/BINDINGS.md`. |
 | `kiro` | Amazon Kiro — uses the Kiro adapter (planned v0.3). |
 | `quick` | ACP desktop host — the integration seam for an external/work ACP host. |
 | `other` | Any additional host. |
@@ -303,6 +315,9 @@ chooses to work on a copy, also ask for a **destination folder**, then
 
 **Precondition:** call `confirmed_platforms()` (`tools/kata_settings.py:121`). If the result contains **only the host platform** (no non-host platform has been installed and confirmed), **skip this phase entirely** — do not surface the question, do not add `roles` to the mirror, and treat the run as single-host (BC1, `protocol/config.md:27` — absent `roles` ⇒ all roles on host).
 
+**When Codex conducts, skip this phase too,** whatever else is confirmed. In this version only Codex workers are offered there, and
+Kata refuses a role on any other platform. Tell the human so, and that all roles use the session's model.
+
 When at least one **non-host** platform is present in `confirmedPlatforms`, surface this question via `AskUserQuestion` after the rest of the Phase 2 setup:
 
 > "Your harness has [Codex / Kiro / …] confirmed. Do you want to route any roles to a different model? You can assign individual jobs — coder, validator, researcher, orchestrator, evaluator — to the platforms you have installed, or leave everything on the host."
@@ -314,12 +329,12 @@ When at least one **non-host** platform is present in `confirmedPlatforms`, surf
 | `coder` | host | The primary build agent (single sustained agent). |
 | `validator` | host | Red-team + anti-slop + grounding review. |
 | `researcher` | host | Research escalations (`kata-research`). |
-| `orchestrator` | host | Plan-guardian; **must remain host in v1** (`.planning/specs/multi-model-orchestration/DESIGN.md` LD11). |
+| `orchestrator` | host | Plan-guardian; **always the conducting host**, which is Claude Code or Codex (`.planning/specs/multi-model-orchestration/DESIGN.md` LD11). |
 | `evaluator` | host | Lightweight inline scorer. |
 
 Surface the confirmed assignment in the **Phase 2 mirror** as load-bearing value #8 (see the infer-then-confirm gate below). The `roles` mapping is carried to `kata-bootstrap` for writing to `kata.config` (`protocol/config.md:27`); it is NOT written to `INTENT.md` (`roles` is executable routing — a `kata.config` concern only).
 
-**Orchestrator constraint (v1):** the orchestrator role must remain on the host in v1 (`.planning/specs/multi-model-orchestration/DESIGN.md` LD11). If the human assigns orchestrator to a non-host platform, explain this constraint and reset it to host.
+**Host-only roles:** `orchestrator` and `evaluator` run on the conducting host, which is Claude Code or Codex (`.planning/specs/multi-model-orchestration/DESIGN.md` LD11). If the human assigns one of them to another platform, explain this and reset it to host. A human who wants Codex to conduct starts the run in a Codex session.
 
 **If the human declines or no non-host platforms are confirmed:** omit `roles` entirely — the run is single-host (BC1). `kata-bootstrap` writes no `roles` block to `kata.config` (`protocol/config.md:27`).
 
