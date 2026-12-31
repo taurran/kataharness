@@ -547,6 +547,7 @@ def test_a_recent_change_keeps_the_worktree(tmp_path, what):
     assert kit.do(now=lambda: LATER + timedelta(hours=2))["fresh"]["action"] == "remove"
 
 
+@posix  # Windows lists no working folders; there the next real test counts
 def test_a_program_in_the_worktree_keeps_it(tmp_path, nothing_runs):
     kit = Kit(tmp_path)
     nothing_runs.append(krun_process.Entry(99, 1, datetime.now(UTC), "editor", str(kit.add("open") / "src")))
@@ -578,6 +579,22 @@ def test_a_real_program_keeps_its_worktree(tmp_path, monkeypatch):
         assert kit.do()["open"]["reasons"] == ["maybe-in-use"] and path.exists()
         program.stdin.close()
     assert kit.do()["open"]["action"] == "remove"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows keeps a folder that is in use")
+@pytest.mark.parametrize("code", ["print(flush=True); input()", "file = open('lib.rs'); print(flush=True); input()"])
+def test_on_windows_a_real_program_keeps_its_worktree_whole(tmp_path, monkeypatch, code):
+    kit = Kit(tmp_path)
+    path = kit.add("open")
+    monkeypatch.setattr(krun_process, "can_inspect", lambda: False)
+    before = everything(path)
+    with subprocess.Popen([sys.executable, "-c", code], cwd=path / "src", stdin=subprocess.PIPE, stdout=subprocess.PIPE) as program:
+        program.stdout.readline()
+        done = kit.do()["open"]
+        assert done["reasons"] == ["maybe-in-use"] and "still in use" in done["why"]
+        assert everything(path) == before and kit.listed() == {"open"}
+        program.stdin.close()
+    assert kit.do()["open"]["action"] == "remove" and not path.exists()
 
 
 def test_when_programs_cannot_be_listed_every_worktree_stays(tmp_path, monkeypatch):
