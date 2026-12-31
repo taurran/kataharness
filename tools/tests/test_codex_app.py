@@ -125,14 +125,14 @@ def test_all_installs_each_host_and_says_what_came_of_it(user, monkeypatch, caps
     def one(argv):
         calls.append(argv)
         code, result = results[argv[-2]]
-        print(json.dumps(result))
+        print("NOTE: a file was skipped\n" + json.dumps(result))
         return code
     monkeypatch.setattr(ki, "_hosts_here", lambda: ["codex", "claude"])
     monkeypatch.setattr(ki, "main", one)
     assert main(["--platform", "all", "--git-sha", "a"]) == 5
     assert calls == [["--platform", "all", "--git-sha", "a", "--platform", name, "--json"] for name in ("codex", "claude")]
     out, err = capsys.readouterr()
-    assert "Codex: NOT INSTALLED" in out and "Claude Code: installed" in out and "altered: p" in err and "{" not in out
+    assert "Codex: NOT INSTALLED" in out and "Claude Code: installed" in out and "altered: p" in err and "{" not in out and "NOTE: a file" in err
     results["codex"] = (0, {"ok": True})
     assert main(["--platform", "all"]) == 0
     results["claude"] = (0, {"ok": True, "set": None})  # the skills without krun

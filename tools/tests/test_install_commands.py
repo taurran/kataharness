@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 from pathlib import Path
 
 import pytest
@@ -145,6 +146,32 @@ class TestLinkOrCopyFile:
 
         assert method in ("symlink", "copy"), "should succeed when replacing an owned symlink"
         assert dst.read_text(encoding="utf-8") == "v2"
+
+    def test_a_link_into_another_home_moves_to_this_one(self, tmp_path):
+        """After a move to another home the links into the old one are ours, also when it is gone. Any other link stays."""
+        home, old = tmp_path / "home", tmp_path / "old"
+        src, before = _make_src_in_home(home, "kata-foo.md", "new"), _make_src_in_home(old, "kata-foo.md", "old")
+        dst = tmp_path / "commands" / "kata-foo.md"
+        dst.parent.mkdir()
+
+        def link() -> None:
+            dst.unlink(missing_ok=True)
+            try:
+                os.symlink(before, dst)
+            except OSError:
+                pytest.skip("symlinks not supported on this platform")
+
+        link()  # not a home of Kata: there is no engine in it
+        assert ki._link_or_copy_file(src, dst, home, set()) is None
+        assert dst.read_text(encoding="utf-8") == "old"
+        (old / "tools").mkdir()
+        (old / "tools" / "kata_install.py").touch()
+        assert ki._link_or_copy_file(src, dst, home, set())
+        assert dst.read_text(encoding="utf-8") == "new"
+        shutil.rmtree(old)
+        link()
+        assert ki._link_or_copy_file(src, dst, home, set())
+        assert dst.read_text(encoding="utf-8") == "new"
 
     def test_replaces_file_recorded_in_managed_names(self, tmp_path):
         """A file whose name is in managed_names is replaced (policy a) even if it is a plain file."""

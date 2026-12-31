@@ -17,6 +17,7 @@ semver is tracked independently in each skill's frontmatter `version` field — 
 - **Changed:** without `--platform` the install and update scripts install for Claude Code and Codex, whichever the computer has (`--platform all`), not for Claude Code only.
 - **Added:** the install scripts make Kata's Python environment themselves, with a Python that all its packages support. Before, a new install for Codex failed
   until two more commands were run.
+- **Fixed:** after a move to another home, such as the first one-line install over a clone, Claude Code's `/kata` commands kept pointing to the old one.
 - **Added:** the folder of the Codex app's program is found and recorded without `--program-dir`, also after an update of the app moved it on Windows.
 
 ---
