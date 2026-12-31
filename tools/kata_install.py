@@ -202,6 +202,13 @@ def _link_or_copy(src_dir: Path, dst_dir: Path) -> str:
         return "copy"
 
 
+def _is_command_of_a_home(target: Path) -> bool:
+    """True for the place of a command in any home of Kata, also in one that is gone. Its links are ours after a move to another home."""
+    if target.parts[-4:-1] != ("adapters", "claude", "commands"):
+        return False
+    return not target.exists() or (target.parents[3] / "tools" / "kata_install.py").is_file()
+
+
 def _link_or_copy_file(
     src_file: Path,
     dst_file: Path,
@@ -217,7 +224,8 @@ def _link_or_copy_file(
     Collision policy (DESIGN §A2 — FROZEN)
     ----------------------------------------
     (a) **Replace only files we own** — a symlink whose resolved target is under
-        ``harness_home``, or a name already recorded in ``managed_names``.
+        ``harness_home`` or is a command in another home of Kata, or a file whose
+        name is already recorded in ``managed_names``.
     (b) **Skip (print NOTE) any real pre-existing file we did NOT write** — never
         clobber a user's own ``~/.claude/commands/<name>.md``.
 
@@ -250,7 +258,7 @@ def _link_or_copy_file(
                 f"skipping to avoid data loss"
             )
             return None
-        if resolved.is_relative_to(home_resolved):
+        if resolved.is_relative_to(home_resolved) or _is_command_of_a_home(resolved):
             dst_file.unlink()  # ours — safe to replace
         else:
             print(
@@ -1786,10 +1794,13 @@ def _install_all(argv: list[str]) -> int:
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             code = main([*argv, "--platform", platform, "--json"])  # of two --platform the last one counts
+        *notes, answer = out.getvalue().splitlines() or [""]
         try:
-            result = json.loads(out.getvalue())
+            result = json.loads(answer)
         except ValueError:
-            result = {}
+            notes, result = [*notes, answer], {}
+        for note in filter(None, notes):
+            print(note, file=sys.stderr)
         codes.append(code)
         came = "installed" if code == 0 else "NOT INSTALLED, see above"
         if code == 0 and "set" in result and result["set"] is None:
