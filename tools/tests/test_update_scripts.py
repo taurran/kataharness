@@ -322,7 +322,7 @@ def test_l30_the_powershell_scripts_decide_and_export_like_the_shell_scripts():
     sh, ps1 = (_function(TEXTS["install.sh"], "find_install_root"), _function(TEXTS["install.ps1"], "Get-KataInstallRoot"))
     verbs = re.search(r"(--dry-run\|.*?)\) return 1", sh).group(1).split("|")
     assert re.findall(r"'([^']+)'", re.search(r"@\((.*?)\) -contains \$_a", ps1).group(1)) == verbs
-    assert "'claude', 'codex'" in ps1 and "claude|codex)" in sh
+    assert "'all', 'claude', 'codex'" in ps1 and " all|claude|codex)" in sh
     assert "'.kata-install'" in ps1 and "/.kata-install" in sh
     for option in ("--platform", "--install-root"):
         assert f"'{option}'" in ps1 and f"'{option}=*'" in ps1 and f"{option})" in sh and f"{option}=*)" in sh
@@ -502,6 +502,7 @@ def test_a8_1_nothing_else_is_written_below_the_users_folder(installed):
 
 @posix_only
 def test_l37_a_plain_install_gives_claude_code_live_links_and_the_command(work):
+    (work.user / ".claude").mkdir()  # it installs for the hosts that are here
     done = work.run("install.sh")
     assert done.returncode == 0, done.stderr
     assert (work.user / ".claude/skills/kata-loop").resolve() == work.home / "skills/coordinate/kata-loop"

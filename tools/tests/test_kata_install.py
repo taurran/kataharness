@@ -30,6 +30,7 @@ from types import SimpleNamespace
 
 import pytest
 
+import codex_app
 import install_set
 import kata_dispatch
 import kata_host_settings
@@ -578,6 +579,7 @@ def kata(tmp_path, user_home, monkeypatch, capsys):
         return {"version": "3.13", "base": str(tools_python)}
 
     monkeypatch.setattr(install_set, "_make_environment", environment)
+    monkeypatch.setattr(codex_app, "folder", lambda: None)  # this computer may have the app
     home = _checkout(tmp_path / "checkout")
     source = shutil.copytree(home, tmp_path / "source")
     root = Path(os.path.realpath(user_home)) / ".kata-install"
@@ -953,6 +955,13 @@ def test_l31_program_folders_are_recorded_and_kept(kata):
     assert kata.current()["codex"]["programDirs"] == [folder]
     kata.run("--update", commit=OTHER)
     assert kata.current()["codex"]["programDirs"] == [folder]
+
+
+def test_l31_the_folder_of_the_codex_app_is_recorded_without_the_option(kata, tmp_path, monkeypatch):
+    app = str(Path(os.path.abspath(os.sep)))  # not a temporary folder, which is refused
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    monkeypatch.setattr(codex_app, "folder", lambda: app)
+    assert kata.run()[0] == 0 and kata.current()["codex"]["programDirs"] == [app]
 
 
 # Uninstall

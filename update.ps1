@@ -274,7 +274,7 @@ function Get-KataInstallRoot {
         elseif (@('--dry-run', '--confirm', '--uninstall', '--install-hooks', '--uninstall-hooks', '-h', '--help') -contains $_a) { return }
         $_previous = $_a
     }
-    if (@('claude', 'codex') -contains $_platform) { return $_root }
+    if (@('all', 'claude', 'codex') -contains $_platform) { return $_root }
 }
 
 # Puts the files of a commit into a new folder .source-* in the install root and

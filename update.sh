@@ -166,7 +166,7 @@ find_install_root() {
         _previous="${_arg}"
     done
     case "$(printf '%s' "${_platform}" | tr '[:upper:]' '[:lower:]')" in
-        claude|codex) return 0 ;;
+        all|claude|codex) return 0 ;;
         *) return 1 ;;
     esac
 }

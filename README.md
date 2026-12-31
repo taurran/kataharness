@@ -364,9 +364,9 @@ is the machine source of truth for what exists and at what version.
 ## Install
 
 **Prerequisites:** `git`, and either [`uv`](https://docs.astral.sh/uv/) **or** Python 3.12+. The installer clones
-KataHarness to `~/.kata-home` (`%USERPROFILE%\.kata-home` on Windows) and links (or copies) the skills into your
-agent host. Default platform is **`claude`**; `--platform` also accepts `codex` and `kiro`. Codex and worktrees need `uv` and one
-more step after a new clone: see [`docs/SETUP.md`](./docs/SETUP.md) (*Kata's installed copy and `krun`*).
+KataHarness to `~/.kata-home` (`%USERPROFILE%\.kata-home` on Windows) and installs it for **Claude Code and Codex**, whichever
+this computer has. Codex and worktrees need `uv`. **The same command updates:** it always brings the newest version, and stops
+with a message if `~/.kata-home` holds changes of your own. Run it once on each computer, then start new sessions.
 
 **Windows (PowerShell):**
 ```powershell
@@ -378,7 +378,7 @@ irm https://raw.githubusercontent.com/taurran/kataharness/master/install.ps1 | i
 curl -fsSL https://raw.githubusercontent.com/taurran/kataharness/master/install.sh | sh
 ```
 
-**Choose a platform** (download-then-run so you can pass a flag — and inspect the script first):
+**One platform only** (`claude`, `codex` or `kiro`; download-then-run so you can pass a flag — and inspect the script first):
 ```powershell
 # Windows
 irm https://raw.githubusercontent.com/taurran/kataharness/master/install.ps1 -OutFile install.ps1; .\install.ps1 --platform codex
