@@ -7,9 +7,10 @@ import os
 import subprocess
 from pathlib import Path
 
+import pytest
+
 import codex_app
 import kata_install as ki
-import pytest
 
 MAC = codex_app._MAC[0]
 
