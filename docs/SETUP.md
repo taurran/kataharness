@@ -25,8 +25,15 @@ irm https://raw.githubusercontent.com/taurran/kataharness/master/install.ps1 | i
 ```
 
 Both one-liners clone KataHarness to `~/.kata-home` (`%USERPROFILE%\.kata-home` on Windows) and
-invoke the installer. Default platform: **claude**.  Pass extra arguments via
-`sh -s -- --platform <p> --parent-dir <dir>` or as direct arguments to the `.ps1`.
+invoke the installer. Without `--platform` they install for Claude Code and Codex, whichever this computer has. Pass extra
+arguments via `sh -s -- --platform <p> --parent-dir <dir>` or as direct arguments to the `.ps1`. With `--json`, `--host-dir` or
+`--target-dir`, and for calls that install nothing, the default platform is **claude**.
+
+**The same one-liner updates.** If `~/.kata-home` is there already, it is brought to the newest version (`KATA_REF`, default `master`)
+first. It stops, and installs nothing, when that folder is no Git clone or cannot reach its origin, and when the move would touch changed
+files of your own or leave your commits without a branch; the message says how to keep them. With nothing new to bring, it installs again
+and says if there are changed files. A folder that you name with `KATA_HOME` or `KATA_SRC` is used as it is. Skills that Claude Code reads
+through links to `~/.kata-home` are new as soon as the folder is, also after `--platform codex`.
 
 **Honest security caveat — read before piping:** `curl … | sh` and `irm … | iex` execute bytes as
 they stream — there is nothing to hash until after execution.  A checksum protects the
@@ -61,7 +68,7 @@ involved at all.
 | Variable | Purpose |
 |---|---|
 | `KATA_HOME` | Reuse an existing harness home (skip the clone) |
-| `KATA_REF` | Pin the clone to a git tag / branch / SHA (default: `master`) |
+| `KATA_REF` | Pin the clone to a git tag / branch / SHA (default: `master`); an existing `~/.kata-home` is moved there |
 | `KATA_SRC` | Local path to use as harness home — skips all network fetches (for CI or offline use) |
 | `KATA_PARENT_DIR` | Default parent project folder (forwarded to the engine) |
 | `KATA_VAULT_DIR` | Vault location (forwarded to the engine) |
@@ -88,13 +95,17 @@ copy. It holds the Kata command, `krun`: the program that does a run's local Git
 no push. `krun` is not on your `PATH`; the conductor starts it from the copy. On Claude Code the skills stay linked to the harness home. On
 Codex they come from the copy.
 
-**Install.** The copy needs `uv` and the harness home's own Python environment, `tools/.venv`. A new clone does not have that
-environment yet, so the first install is not complete:
+**Install.** The copy needs `uv` and the harness home's own Python environment, `tools/.venv`. For `~/.kata-home` the install scripts
+make it, with Python 3.12 to 3.14 (`uv` downloads one if none is there). They leave a home that you name with `KATA_HOME` or `KATA_SRC`
+alone. Without that environment the install is not complete:
 
 - **Claude Code:** the skills are installed and the install succeeds, but its last note says that worktrees cannot be created yet.
 - **Codex:** nothing is installed, and the install fails with the first command below.
 
-Two commands complete it. For Claude Code write `claude` instead of `codex`:
+**The program `codex`.** Without a `codex` on `PATH`, Kata finds the one of the Codex app by itself and records its folder. On Windows an
+update of the app moves that folder, and Kata then asks for a new install: run the one-liner again. `--program-dir <folder>` names another one.
+
+Two commands complete an install by hand. For Claude Code write `claude` instead of `codex`:
 
 ```sh
 uv sync --frozen --project "$HOME/.kata-home/tools"
@@ -189,7 +200,7 @@ irm https://raw.githubusercontent.com/taurran/kataharness/master/update.ps1 | ie
 ```
 
 Both scripts fast-forward the home to the latest ref (`master` by default; set `KATA_REF` to pin a
-tag/branch/SHA), then invoke the engine (`kata_install.py --update --git-sha <sha>`) to re-link or
+tag/branch/SHA), then, for Claude Code and Codex, whichever is there (`--platform` names one), invoke the engine (`kata_install.py --update --git-sha <sha>`) to re-link or
 re-copy skills and write a version stamp. The engine's exit code propagates.
 
 **Check for an update without applying it:**

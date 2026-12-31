@@ -59,11 +59,6 @@ foreach ($a in $args) {
     else { $_engineArgs += $a }
 }
 
-# Default --platform to 'claude' when not supplied (mirror install.ps1).
-if ($_engineArgs -notcontains '--platform') {
-    $_engineArgs = @('--platform', 'claude') + $_engineArgs
-}
-
 # Pass the git ref through so the engine stamps the ACTUAL ref (not hardcoded
 # "master") into .kata-version - stamp-ref honesty (DESIGN B2 --ref).
 $_engineArgs += @('--ref', $_KataRef)
@@ -274,7 +269,14 @@ function Get-KataInstallRoot {
         elseif (@('--dry-run', '--confirm', '--uninstall', '--install-hooks', '--uninstall-hooks', '-h', '--help') -contains $_a) { return }
         $_previous = $_a
     }
-    if (@('claude', 'codex') -contains $_platform) { return $_root }
+    if (@('all', 'claude', 'codex') -contains $_platform) { return $_root }
+}
+
+# With --json stdout belongs to the engine, and Write-Host of powershell -File ends there too.
+$_KataJson = @($args) -contains '--json'
+function Write-KataNote {
+    param([string]$Text)
+    if ($_KataJson) { [Console]::Error.WriteLine($Text) } else { Write-Host $Text }
 }
 
 # Puts the files of a commit into a new folder .source-* in the install root and
@@ -293,15 +295,17 @@ function Export-KataCommit {
         $_zip = Join-Path $_folder '.kata.zip'
         # stderr must not end the script under Stop preference; the exit code decides.
         $ErrorActionPreference = 'Continue'
-        & git archive --format=zip "--output=$_zip" $Commit 2>&1 | ForEach-Object { Write-Host "$_" }
+        & git archive --format=zip "--output=$_zip" $Commit 2>&1 | ForEach-Object { Write-KataNote "$_" }
         $_code = $LASTEXITCODE
         $ErrorActionPreference = 'Stop'
         if ($_code -ne 0) { throw "git archive failed (exit $_code)" }
-        Expand-Archive -LiteralPath $_zip -DestinationPath $_folder
+        # Not Expand-Archive: Windows PowerShell that was started from PowerShell 7 finds the one of 7, which fails in it.
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [System.IO.Compression.ZipFile]::ExtractToDirectory($_zip, $_folder)
         Remove-Item -LiteralPath $_zip -Force
         return $_folder
     } catch {
-        Write-Host "kata-update: warning: could not export commit $Commit to ${InstallRoot}: $_"
+        Write-KataNote "kata-update: warning: could not export commit $Commit to ${InstallRoot}: $_"
         Remove-KataSource $_folder
     } finally {
         $ErrorActionPreference = $_prevEAP
@@ -311,6 +315,32 @@ function Export-KataCommit {
 function Remove-KataSource {
     param([string]$Folder)
     if ($Folder) { Remove-Item -LiteralPath $Folder -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
+# False for calls that install nothing (the list of Get-KataInstallRoot).
+function Test-KataWantsNewest {
+    param([string[]]$EngineArgs)
+    foreach ($_a in $EngineArgs) {
+        if (@('--dry-run', '--confirm', '--uninstall', '--install-hooks', '--uninstall-hooks', '-h', '--help') -contains $_a) { return $false }
+    }
+    return $true
+}
+
+# The arguments, with a platform in front when they name none: every host that is here,
+# when the call can mean that and the engine in $KataHome knows the word.
+function Add-KataPlatform {
+    param([string]$KataHome, [string[]]$EngineArgs)
+    if ($null -eq $EngineArgs) { $EngineArgs = @() }  # $args under `irm | iex`
+    $_default = 'all'
+    if (-not (Test-KataWantsNewest $EngineArgs) -or
+        -not (Select-String -Quiet -SimpleMatch '_hosts_here' -LiteralPath (Join-Path $KataHome 'tools\kata_install.py'))) {
+        $_default = 'claude'
+    }
+    foreach ($_a in $EngineArgs) {
+        if ($_a -eq '--platform' -or $_a -like '--platform=*') { return $EngineArgs }
+        if (@('--json', '--host-dir', '--target-dir') -contains $_a -or $_a -like '--host-dir=*' -or $_a -like '--target-dir=*') { $_default = 'claude' }
+    }
+    return @('--platform', $_default) + $EngineArgs
 }
 
 function Invoke-Engine {
@@ -403,6 +433,7 @@ if ($_factoryReset) {
             Assert-GitOk 'rev-parse HEAD'
         }
     }
+    $_engineArgs = @(Add-KataPlatform $_home $_engineArgs)
     Invoke-EngineWithCommit $_gitSha (@('--git-sha', $_gitSha) + $_engineArgs)
     # The engine call throws on failure and sets $global:LASTEXITCODE on success;
     # return here so the update path below does not execute after a factory reset.
@@ -484,6 +515,7 @@ if ($_newSha -ne $_remoteCommit) {
 $_nShort = $_newSha.Substring(0, [Math]::Min(12, $_newSha.Length))
 Write-Host "kata-update: advanced to $_nShort (ref: $_KataRef)"
 
+$_engineArgs = @(Add-KataPlatform $_home $_engineArgs)
 Invoke-EngineWithCommit $_newSha (@('--update', '--git-sha', $_newSha) + $_engineArgs)
 
 } finally {

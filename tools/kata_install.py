@@ -19,6 +19,7 @@ installer-interface taxonomy:
   testability caveat.)
 - ``quick`` — NO-OP. The work/ACP host brings its own installer (core defines only
   the contract, AGENTS.md:42-46).
+- ``all`` — command line only: ``claude`` and ``codex``, whichever is found on this computer.
 - unknown — generic manual-steps fallback.
 
 Public API
@@ -34,6 +35,8 @@ vault (PokeVault is LOCAL-ONLY). ``copy_project`` uses ``shutil`` only.
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import re
@@ -543,6 +546,13 @@ def _build_set(platform: str, home: Path, root: Path, commit: str | None, source
         raise install_set.SetError(
             f'the tool environment is missing; create it with: uv sync --frozen --project "{home.as_posix()}/tools"'
         )
+    if program_dirs is None:
+        import codex_app
+
+        recorded = (install_set.read_current(root).get(platform) or {}).get("programDirs") or []
+        program_dirs = codex_app.program_dirs(platform, list(recorded))
+        if program_dirs is not None:
+            print(f"note: krun looks for programs in {', '.join(program_dirs)} (before: {', '.join(recorded) or 'only on PATH'})", file=sys.stderr)
     return install_set.build(_safe_abs(source), commit, platform, python, root, program_dirs=program_dirs)
 
 
@@ -1752,6 +1762,45 @@ def _next_steps_banner(
     return "\n".join(lines)
 
 
+def _hosts_here() -> list[str]:
+    """The hosts of ``--platform all`` that this computer has. Claude Code when none is found, as without ``--platform`` before."""
+    import codex_app
+
+    home = Path.home()
+    found = {
+        "claude": shutil.which("claude") or (home / ".claude").is_dir(),
+        "codex": shutil.which("codex") or Path(os.environ.get("CODEX_HOME") or home / ".codex").is_dir() or codex_app.folder(),
+    }
+    return [name for name, there in found.items() if there] or ["claude"]
+
+
+def _install_all(argv: list[str]) -> int:
+    """Install for each host of this computer, one after the other, and say in one line each what came of it.
+
+    One that fails does not keep the others from being installed. The exit code is that of the first failure.
+    """
+    names, codes = {"claude": "Claude Code", "codex": "Codex"}, []
+    lines = []
+    for platform in _hosts_here():
+        print(f"\nInstalling Kata for {names[platform]} ...", flush=True)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = main([*argv, "--platform", platform, "--json"])  # of two --platform the last one counts
+        try:
+            result = json.loads(out.getvalue())
+        except ValueError:
+            result = {}
+        codes.append(code)
+        came = "installed" if code == 0 else "NOT INSTALLED, see above"
+        if code == 0 and "set" in result and result["set"] is None:
+            came = "skills installed, but not the command krun that a run needs, see above"
+        lines.append(f"  {names[platform]}: {came}")
+        for item in result.get("findings", ()):
+            print(f"  {item['kind']}: {item['path']}", file=sys.stderr)
+    print("\nKataHarness", *lines, "Start a new session in each of them; open ones keep the old skills.", sep="\n")
+    return next((code for code in codes if code), 0)
+
+
 def main(argv: list[str] | None = None) -> int:
     """Install (or uninstall) KataHarness into a platform; optionally record settings.
 
@@ -1779,7 +1828,7 @@ def main(argv: list[str] | None = None) -> int:
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("--platform", required=True, help="claude | codex | kiro | quick | other")
+    parser.add_argument("--platform", required=True, help="all (Claude Code and Codex, whichever is here) | claude | codex | kiro | quick | other")
     parser.add_argument("--home", default=None, help="harness home (default: $KATA_HOME or self-locate)")
     parser.add_argument("--host-dir", default=None,
                         help="host config root (default: ~/.claude for claude, the home folder for codex)")
@@ -1954,6 +2003,12 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
     args = parser.parse_args(argv)
+    if (args.platform or "").strip().casefold() == "all":
+        if one := next((option for option in ("--confirm", "--uninstall", "--install-hooks", "--uninstall-hooks", "--host-dir", "--target-dir", "--json", "--dry-run")
+                        if getattr(args, {"--json": "use_json"}.get(option, option[2:].replace("-", "_")))), None):
+            print(f"error: {one} needs one platform, not --platform all", file=sys.stderr)
+            return 2  # USAGE
+        return _install_all(sys.argv[1:] if argv is None else argv)
 
     use_json: bool = args.use_json
     # Non-interactive auto-engages when stdin is not a TTY (forward-compat assertion)

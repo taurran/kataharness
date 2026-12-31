@@ -105,12 +105,6 @@ while [ "${_i}" -lt "${_argc}" ]; do
     _i=$((_i + 1))
 done
 
-# Default --platform to 'claude' when not supplied (mirror install.sh)
-case " $* " in
-    *" --platform "*) ;;
-    *) set -- --platform claude "$@" ;;
-esac
-
 # Pass the git ref through so the engine stamps the ACTUAL ref (not hardcoded
 # "master") into .kata-version — stamp-ref honesty (DESIGN B2 --ref).
 set -- "$@" --ref "${KATA_REF}"
@@ -166,7 +160,7 @@ find_install_root() {
         _previous="${_arg}"
     done
     case "$(printf '%s' "${_platform}" | tr '[:upper:]' '[:lower:]')" in
-        claude|codex) return 0 ;;
+        all|claude|codex) return 0 ;;
         *) return 1 ;;
     esac
 }
@@ -196,6 +190,30 @@ trap remove_source EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
+
+# wants_newest <engine args>: fails for calls that install nothing (the list of find_install_root).
+wants_newest() {
+    for _arg in "$@"; do
+        case "${_arg}" in
+            --dry-run|--confirm|--uninstall|--install-hooks|--uninstall-hooks|-h|--help) return 1 ;;
+        esac
+    done
+}
+
+# choose_platform <engine args>: sets _default to the platform for a call that names none: every
+# host that is here, when the call can mean that and the engine in _kata_home knows the word.
+choose_platform() {
+    _default=all
+    if ! wants_newest "$@" || ! grep -q '_hosts_here' "${_kata_home}/tools/kata_install.py"; then
+        _default=claude
+    fi
+    for _arg in "$@"; do
+        case "${_arg}" in
+            --platform|--platform=*) _default="" ;;
+            --json|--host-dir|--host-dir=*|--target-dir|--target-dir=*) [ -z "${_default}" ] || _default=claude ;;
+        esac
+    done
+}
 
 # run_engine <engine args>: starts the engine and leaves with its exit code.  Not with
 # exec, because the exported files are removed afterwards.
@@ -371,6 +389,8 @@ if [ "${_factory_reset}" = "1" ]; then
     fi
 
     # Invoke engine: --factory-reset [--hard] --git-sha <sha> [--set-source <folder>] [engine-args]
+    choose_platform "$@"
+    if [ -n "${_default}" ]; then set -- --platform "${_default}" "$@"; fi
     if [ "${_git_sha}" != "unknown" ] && find_install_root "$@"; then
         export_commit "${_git_sha}"
     fi
@@ -490,6 +510,8 @@ printf 'kata-update: advanced to %.12s (ref: %s)\n' "${_new_sha}" "${KATA_REF}"
 # Step 6 — invoke engine --update --git-sha <sha> [--set-source <folder>]; propagate its exit code.
 # ALL git is done above; the engine stays git-free (DESIGN Invariant 3).
 # --------------------------------------------------------------------------
+choose_platform "$@"
+if [ -n "${_default}" ]; then set -- --platform "${_default}" "$@"; fi
 if find_install_root "$@"; then
     export_commit "${_new_sha}"
 fi
