@@ -799,11 +799,12 @@ def test_a12_6_a_proof_never_writes_into_an_installed_package(tmp_path, no_kata)
 def test_a12_6_links_are_removed_one_by_one_before_the_copy(tmp_path, no_kata):
     import mutation_run
     import package_links
+    import project_copy
 
     main, wt = _installed(tmp_path)
     no_kata.setenv("KATA_PACKAGE_SOURCE", str(main))
     removed, left = [], []
-    real_unlink, real_rmtree = package_links.unlink_tree, mutation_run.shutil.rmtree
+    real_unlink, real_rmtree = package_links.unlink_tree, project_copy.shutil.rmtree
 
     def unlink(target, links):
         removed.append(sorted(links))
@@ -814,7 +815,7 @@ def test_a12_6_links_are_removed_one_by_one_before_the_copy(tmp_path, no_kata):
         real_rmtree(path, **kwargs)
 
     no_kata.setattr(package_links, "unlink_tree", unlink)
-    no_kata.setattr(mutation_run.shutil, "rmtree", rmtree)
+    no_kata.setattr(project_copy.shutil, "rmtree", rmtree)
     mutation_run.prove_non_vacuous(str(wt / "packages/core/a.js"), "two", "x", runner=lambda *_: True)
     assert removed == [["node_modules/core", "node_modules/left"]] and left == []
 

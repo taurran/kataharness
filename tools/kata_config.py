@@ -31,6 +31,7 @@ Scope, stated exactly (GRILL-LEDGER Amendment 6):
   ``kata/module/<x>`` key and the schema example's short ``<x>`` — both
   normalize to the tag.
 * ``testRunners`` — present ⇒ :func:`validate_test_runners` (L43).
+* ``min_free_gb`` — present ⇒ a number of GB, 0 or more (bounded-disk B5).
 * ``rebuildable`` — present ⇒ a list of plain folder names (L20).
 * ``effort`` — EXPLICITLY OUT OF SCOPE: protocol/config.md disclaims its own
   ``reasoning`` enum ("indicative, not an API contract").  Not validated here.
@@ -165,6 +166,11 @@ def validate_core_config(
             )
 
     validate_test_runners(config)
+
+    # min_free_gb — how much room a drive keeps; 0 turns the check off (bounded-disk B5).
+    room = config.get("min_free_gb", 0)
+    if isinstance(room, bool) or not isinstance(room, (int, float)) or not 0 <= room < float("inf"):
+        raise ValueError(f"kata.config.min_free_gb must be a number of GB, 0 or more, got {room!r}")
 
     # rebuildable — plain folder names; the cleanup compares them with names.
     rebuildable = config.get("rebuildable", [])

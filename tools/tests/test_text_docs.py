@@ -59,7 +59,7 @@ def test_a11_5_config_documents_the_declared_test_runners():
 
 def test_a12_3_config_documents_rebuildable_folders():
     row = _row("protocol/config.md", "`rebuildable`")
-    assert "`string[]`" in row and "keeps the worktree" in row and "**Absent ⇒" in row
+    assert "`string[]`" in row and "keep the worktree" in row and "**Absent ⇒" in row
 
 
 def test_config_roles_row_has_the_rules_for_codex():

@@ -6,7 +6,7 @@ description: >-
   per task into isolated worktrees, gate every task default-FAIL, route escalations, and hold the no-drift
   line. Invoke when you have a frozen plan and need faithful distributed execution (not re-planning).
 license: Apache-2.0
-version: 0.20.0
+version: 0.20.1
 category: coordinate
 status: beta
 agnostic: true
@@ -492,8 +492,8 @@ sweep** as the board so the first dispatch starts from an empty roster.
 
 1. **Isolate.** Every task gets its own worktree on its own branch, also a task that runs alone ([[kata-worktree]]). `krun task-start --task <task>` makes
    both and returns the absolute path, the branch and the fields of the brief. A Codex worker of Claude Code: `krun task-start --task <task> --worker codex-exec`.
-   Add `--also-remove-finished` to remove worktrees that are merged and checked. Exit 2 with `no-free-slot`, `runs-alone`, `files-overlap` or
-   `dependency-not-done` is not a failure: the task starts later. After any other refusal remove its cause first. Start no worker without a worktree from this call.
+   It also removes worktrees that are merged and checked, and names in `kept` each one that has to stay. Exit 2 with `no-free-slot`, `runs-alone`, `files-overlap`,
+   `dependency-not-done` or, while a task is running, `disk-low` is not a failure: the task starts later. With `disk-low` and no running task, ask the operator with the ways on that the message names. After any other refusal remove its cause first. Start no worker without a worktree from this call.
 2. **Orient, then dispatch one worker subagent per task** via the host's subagent mechanism *(adapter binding:
    Claude → the `Agent` tool; Codex → `adapters/codex/BINDINGS.md` sections 3 and 5 — the capability is abstract, the binding is
    the adapter's job)*. **Before every dispatch run `krun status`.** If it says that a step comes first, do that step. Then `krun task-start` (step 1), then
@@ -1608,7 +1608,7 @@ From the fingerprint of the evaluator or the red team until its comparison, comm
    when production code changed (`production_changed`), and changed test files always run.
    **Full re-run** only when the toolchain, dependencies, lockfile or the check itself changed
    (`--global-input`), or the owner asks. Run independent checks in **parallel workers**
-   (`mutation_run.prove_many(workers=N, worker_env=…)`, one build cache per worker, e.g.
+   (`mutation_run.prove_many(workers=N)`; each worker keeps one copy with its build output, so set no
    `CARGO_TARGET_DIR`); run **load-sensitive** checks (live loopback, timing) **alone, after** the
    batch (`solo`). **State the expected wall time before starting any long run.** A selection that
    fails closed (unknown base, git error) means everything re-runs — never a guessed carry.
@@ -1621,7 +1621,7 @@ From the fingerprint of the evaluator or the red team until its comparison, comm
      `krun record-check --level integration --result <absolute path>/.kata/RESULT.json` and `krun record-check --level mutation --result <absolute path>/.kata/mutation.json`.
    - **The result that `krun` stored counts.** On Codex the `exitCode` in `RESULT.json` can be non-zero while the stored verdict is `PASS`, when only a test that is expected to fail failed.
 
-   **Collect the mutation records first:** gather each task's `prove_non_vacuous` verdicts (workers run them per
+   **Collect the mutation records first:** gather each task's `prove_many` verdicts (workers run them per
    [[kata-tdd]] and report them with their `DONE`); take their **union** and pass it as `mutation_records` so the
    integration `.kata/mutation.json` carries the proof the gate ([[kata-evaluate]] rubric item 1) requires for
    code-bearing work. The `gate_emit.py` CLI emits RESULT+footprint; **to include mutation records call the

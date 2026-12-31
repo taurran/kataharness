@@ -9,6 +9,7 @@ Contract: DESIGN L12, L13, L25, L26 (how a hook is started).
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import shlex
@@ -410,3 +411,62 @@ def prove_writable(repo: str | os.PathLike[str], token: str) -> None:
         done = git(repo, "update-ref", "-d", name, tree.out.strip(), check=False)
     if done.exit != 0:
         raise Refusal("git-not-writable", f"Git cannot be written from here. {_failure('update-ref', done)}", (name,), exit=4)
+
+
+# --------------------------------------------------------------------------- #
+# What only a linked worktree knows
+# --------------------------------------------------------------------------- #
+
+_REFLOG_LINE = re.compile(rb"([0-9a-f]{40,64}) ([0-9a-f]{40,64}) ")
+
+
+def history(log: Path, *, strict: bool = True) -> set[str]:
+    """Every commit that a history file (reflog) of Git names, old and new. A damaged line is refused, or passed over without ``strict``."""
+    try:
+        lines = log.read_bytes().split(b"\n")
+    except FileNotFoundError:
+        return set()
+    found: set[str] = set()
+    for line in filter(None, lines):
+        known = _REFLOG_LINE.match(line)
+        if known is None and strict:
+            raise Refusal("history-damaged", f"{log} is damaged", (str(log),))
+        if known:
+            found.update(known[number].decode() for number in (1, 2) if known[number].strip(b"0"))
+    return found
+
+
+def branch_histories(common: Path) -> set[str]:
+    """Every commit in the histories of the branches. They stay when a worktree goes. The stash is shared and says nothing here."""
+    top = common / "logs" / "refs"
+    return set().union(*(history(Path(folder, name), strict=False) for folder, _, names in os.walk(top) for name in names if (Path(folder), name) != (top, "stash")))
+
+
+def commits_only_here(repo: str | os.PathLike[str], entry: Path) -> list[str]:
+    """The commits that only the history of one worktree still knows. ``entry`` is Git's folder for it. Git deletes that history with the worktree."""
+    def missing(commits: Iterable[str], *known: str) -> list[str]:
+        given = "".join([*(f"{commit}\n" for commit in commits), *(f"^{commit}\n" for commit in known)])
+        return git(repo, "rev-list", "--ignore-missing", "--stdin", "--not", "--branches", "--tags", "--remotes", stdin=given).out.split()
+
+    own = history(entry / "logs" / "HEAD")
+    lost = missing(own) if own else []
+    return missing(lost, *branch_histories(common_dir(repo))) if lost else []
+
+
+def points_to(folder: Path, entry: Path) -> bool:
+    """True when the ``.git`` file of a folder names Git's folder of this worktree."""
+    try:
+        text = krun_env.read_in(folder, ".git").decode("utf-8", "surrogateescape").removesuffix("\n")
+    except (OSError, Refusal):
+        return False
+    there = os.path.join(folder, text.removeprefix("gitdir: "))
+    return text.startswith("gitdir: ") and os.path.normcase(os.path.normpath(there)) == os.path.normcase(os.path.normpath(entry))
+
+
+def moved_to(path: Path, entry: Path) -> str:
+    """The folder beside a missing worktree that says it is this worktree, or ""."""
+    with contextlib.suppress(OSError), os.scandir(path.parent) as entries:
+        for one in entries:
+            if one.is_dir(follow_symlinks=False) and not one.is_junction() and points_to(Path(one.path), entry):
+                return one.path
+    return ""

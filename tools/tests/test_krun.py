@@ -237,10 +237,10 @@ ARGS: dict[str, Example] = {
                       {"kind": "accept-main-change", "name": None, "scope": None, "reason": None, "shown": "ab", "answer": "yes"}),
     "save": Example(("--name", "understand.md", "--from", "notes/run.md"), {"name": "understand.md", "from": "notes/run.md"}),
     "task-start": Example(("--task", "T1", "--continue"), {
-        "task": "T1", "retry": False, "continue": True, "repair": None, "worker": None, "also_remove_finished": False}),
+        "task": "T1", "retry": False, "continue": True, "repair": None, "worker": None}),
     "task-stopped": Example(("--task", "T1", "--host-confirmed"), {"task": "T1", "host_confirmed": True}),
     "stop-check": Example(("--task", "T1", "--worker-replied", "yes"), {"task": "T1", "worker_replied": "yes"}),
-    "integrate": Example(("--task", "T1", "--also-remove-finished"), {"task": "T1", "also_remove_finished": True}),
+    "integrate": Example(("--task", "T1"), {"task": "T1"}),
     "restore-integration": Example(("--fingerprint", "1"), {"fingerprint": 1}),
     "fingerprint": Example(("--compare", "1"), {"role": None, "compare": 1}),
     "install-packages": Example(("--task", "T1", "--approved", "yes"), {"task": "T1", "approved": "yes"}),
@@ -265,7 +265,7 @@ ARGS: dict[str, Example] = {
     "record-commit": Example(("--kind", "task", "--commit", "a" * 40, "--task", "T1"), {"kind": "task", "commit": "a" * 40, "task": "T1"}),
 }
 #: The operations that need no run.
-WITHOUT_RUN = {"verify-install", "preflight", "begin"}
+WITHOUT_RUN = {"verify-install", "preflight", "begin", "reclaim"}
 #: The table of L32, and which of them change nothing.
 OPERATIONS = {*ARGS, *WITHOUT_RUN}
 READ_ONLY = {"verify-install", "preflight", "status"}
@@ -637,7 +637,7 @@ def test_l32_every_outcome_is_one_object_and_one_line(kit, monkeypatch, name):
 def test_l32_a_refusal_before_the_operation_is_logged_with_its_arguments(kit):
     kit.move()
     [line] = kit.krun("integrate", "--task", "T1").lines
-    assert (line["op"], line["exit"], line["args"]) == ("integrate", 2, {"task": "T1", "also_remove_finished": False})
+    assert (line["op"], line["exit"], line["args"]) == ("integrate", 2, {"task": "T1"})
 
 
 def test_l32_what_cannot_be_logged_is_still_one_object(kit):
@@ -728,6 +728,24 @@ def test_l12_an_identity_that_kata_would_not_use_is_named_before_the_run(fresh, 
     assert (answer.exit, answer.code) == (2, "git-variables") and name in answer.text and "other@example.com" not in answer.text
     monkeypatch.delenv(name)
     assert fresh.begin().exit == 0
+
+
+def test_b7_b9_preflight_counts_old_worktrees_and_reclaim_needs_no_run_and_changes_nothing_by_itself(fresh):
+    old = fresh.repo.parent / "old"
+    plain_git(fresh.repo, "worktree", "add", "-q", "-b", "old", str(old))
+    seen = fresh.main("preflight", "--repo", str(fresh.repo), "--host", fresh.host)
+    assert seen.json["data"]["oldWorktrees"] == 1 and seen.json["data"]["free"] > 0
+    assert any("krun reclaim" in note for note in seen.json["notes"])
+    check = fresh.repo.parent / "checks" / "run-1" / "1"
+    plain_git(fresh.repo, "worktree", "add", "-q", "--detach", str(check))
+    assert (krun._old_worktrees(fresh.repo, ["run-1"]), krun._old_worktrees(fresh.repo, [])) == (1, 2)
+    plain_git(fresh.repo, "worktree", "remove", str(check))
+    answer = fresh.main("reclaim", "--repo", str(fresh.repo))
+    assert answer.exit == 0, answer.text
+    listed, = answer.json["data"]["worktrees"]
+    assert answer.exit == 0 and (listed["path"], listed["action"]) == (str(old), "skip") and "unpushed" in listed["reasons"]
+    answer = fresh.main("reclaim", "--repo", str(fresh.repo), "--operator-confirms", "yes, remove them")
+    assert answer.exit == 0 and answer.json["data"]["worktrees"][0]["action"] == "skip" and (old / ".git").exists()
 
 
 def test_l12_variables_that_change_nothing_do_not_stop_a_run(fresh, monkeypatch):
@@ -1237,7 +1255,7 @@ def codex_run(kit: Fresh, done: set[str]) -> None:
     do("install-packages", "--task", "T1", "--approved", "yes", exit=2, code="nothing-to-install")
     made = do("task-commit", "--task", "T1", "--file", "app.py", *MESSAGE)
     assert made.lines[0]["commit"] == made.json["data"]["commit"] != frozen.json["data"]["commit"] and made.lines[0]["files"] == ["app.py"]
-    do("integrate", "--task", "T1", "--also-remove-finished")
+    do("integrate", "--task", "T1")
     do("integration-check")
     do("register-copy", "--purpose", "mutation")
     judged = do("fingerprint", "--role", "evaluator").json["data"]["fingerprint"]

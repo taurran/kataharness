@@ -26,9 +26,11 @@ from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, M
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from fnmatch import fnmatchcase
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 
 from fs_atomic import patiently
+from project_copy import is_tagged_cache
 
 # --------------------------------------------------------------------------- #
 # Results and refusals
@@ -518,6 +520,40 @@ REBUILDABLE_DIRS = ("node_modules", "__pycache__", ".pytest_cache", ".ruff_cache
 REBUILDABLE_IF_IGNORED = ("dist", "build", "coverage", ".next")
 
 
+@dataclass(frozen=True)
+class _Made:
+    """What a build tool puts into its own folder. ``beside`` are its project files, one of which lies next to the folder.
+
+    ``files`` and ``folders`` are the names that may lie directly in it. Anything else there was put in by somebody, and keeps the folder.
+    """
+
+    beside: tuple[str, ...]
+    files: tuple[str, ...] = ()
+    folders: tuple[str, ...] = ("*",)
+    tagged: bool = False  # the tool also leaves a CACHEDIR.TAG
+
+
+_NET = ("*.csproj", "*.fsproj", "*.vbproj")
+_NET_FOLDERS = ("Debug", "Release", "x64", "x86", "ARM64")
+_GRADLE = ("settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts")
+#: Rebuildable when Git ignores the folder and it is as its tool makes it (bounded-disk B1). No plan has to declare it.
+BUILD_FOLDERS = {
+    "target": (
+        _Made(("Cargo.toml",), ("CACHEDIR.TAG", ".rustc_info.json", ".rustdoc_fingerprint.json", ".future-incompat-report.json"), tagged=True),
+        _Made(("pom.xml",), ("*.jar", "*.jar.original", "*.war"), (
+            "classes", "test-classes", "generated-sources", "generated-test-sources", "maven-archiver", "maven-status", "surefire-reports", "failsafe-reports")),
+    ),
+    "build": (_Made(_GRADLE, folders=(
+        "classes", "distributions", "docs", "generated", "install", "intermediates", "kotlin", "libs", "outputs", "reports", "resources", "scripts", "test-results", "tmp")),),
+    ".gradle": (_Made(_GRADLE, ("*.lock", "*.probe")),),
+    ".godot": (_Made(("project.godot",), (".gdignore", "*.cfg", "*.cache", "*.bin")),),
+    "bin": (_Made(_NET, folders=_NET_FOLDERS),),
+    "obj": (_Made(_NET, ("project.assets.json", "project.nuget.cache", "*.nuget.g.props", "*.nuget.g.targets", "*.nuget.dgspec.json"), _NET_FOLDERS),),
+}
+#: What the operating system puts into folders by itself.
+_SYSTEM_FILES = (".DS_Store", "Thumbs.db", "desktop.ini")
+
+
 def is_rebuildable(
     rel: str | os.PathLike[str],
     root: str | os.PathLike[str],
@@ -525,13 +561,15 @@ def is_rebuildable(
     ignored: Collection[str],
     declared: Iterable[str] | None = None,
     extra: Collection[str] = (),
+    tree: Collection[str] = (),
 ) -> bool:
     """True when ``rel`` is, or lies in, a folder that can be made again.
 
     ``ignored`` holds the paths that Git lists as ignored, whole folders as one entry
     (``git ls-files --others --ignored --exclude-standard --directory``). ``declared`` is the task's
     ``build_outputs`` when ``rel`` lies in its owned set, otherwise None. ``extra`` holds the folder
-    names of ``rebuildable`` in the run's copy of ``kata.config``. A link never counts as a folder.
+    names of ``rebuildable`` in the run's copy of ``kata.config``. ``tree`` names files of the commit, for a checkout
+    that has lost some. A link never counts as a folder.
     """
     if isinstance(ignored, str) or isinstance(extra, str) or isinstance(declared, str):
         raise TypeError("ignored, declared and extra are collections of names, not one name")
@@ -549,11 +587,39 @@ def is_rebuildable(
             return False
         if name in REBUILDABLE_DIRS or name in extra or os.path.isfile(folder / "pyvenv.cfg"):
             return True
+        above = {"/".join(parts[:n]) for n in range(1, count + 1)}
+        if above & hidden and is_build_output(root, "/".join(parts[:count]), tree):
+            return True
         if name in REBUILDABLE_IF_IGNORED:
-            above = {"/".join(parts[:n]) for n in range(1, count + 1)}
             if above & hidden and (outputs is None or above & outputs):
                 return True
     return False
+
+
+def is_build_output(root: str | os.PathLike[str], rel: str, tree: Collection[str] = ()) -> bool:
+    """True for a folder that a build tool makes from the source alone, without a network, and that holds only what it makes (bounded-disk B1).
+
+    The caller makes sure that Git ignores it.
+    """
+    folder, above = Path(root, rel), PurePosixPath(rel).parent.as_posix()
+    return any(_lies_beside(folder, "" if above == "." else above, made.beside, tree) and _looks_made(folder, made) for made in BUILD_FOLDERS.get(folder.name, ()))
+
+
+def _looks_made(folder: Path, made: _Made) -> bool:
+    if made.tagged and not is_tagged_cache(folder):
+        return False
+    with os.scandir(folder) as entries:
+        return all(entry.name in _SYSTEM_FILES or any(
+            fnmatchcase(entry.name, name) for name in (made.folders if entry.is_dir(follow_symlinks=False) else made.files)) for entry in entries)
+
+
+def _lies_beside(folder: Path, above: str, patterns: tuple[str, ...], tree: Collection[str]) -> bool:
+    """True when a file that fits one of ``patterns`` lies in the same folder as ``folder``, on the disk or in the commit."""
+    with os.scandir(folder.parent) as entries:
+        if any(fnmatchcase(entry.name, pattern) and entry.is_file(follow_symlinks=False) for entry in entries for pattern in patterns):
+            return True
+    start = f"{above}/" if above else ""
+    return any(name.startswith(start) and "/" not in name[len(start):] and fnmatchcase(name[len(start):], pattern) for name in tree for pattern in patterns)
 
 
 # --------------------------------------------------------------------------- #

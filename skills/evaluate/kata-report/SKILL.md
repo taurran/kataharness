@@ -7,7 +7,7 @@ description: >-
   they steer, or standalone after any gated run. It REPORTS; it does not gate (kata-evaluate owns the
   default-FAIL gate) — so a one-shot run can reuse it too. Voice: protocol/persona.md.
 license: Apache-2.0
-version: 0.2.0
+version: 0.2.1
 category: evaluate
 status: beta
 agnostic: true
@@ -92,7 +92,7 @@ If there is none, write "none"; never drop the row. The *kept verdict* is the fi
 | Host and approval | `record.json`: `surface`; `approval` | The surface and the `codexVersion` that were used, and whether approval was `automatic` or `on-the-spot`. If its `status` is `operator-stated`, say that Kata could not check it |
 | Push block | `record.json`: `pushBlock` with its `state` | Whether one was active during the run |
 | Commands | `<run>/actions.jsonl`, up to the report's own commit | One line for each, at the end of `CLOSEOUT.md`: `at`, `op`, the task, `exit`, `commit`. Not `args`: they hold paths of this machine and answers. On Claude Code the log holds only `krun` calls, no ordinary Git commands; say so |
-| Kept and removed things | `<run>/sweep.json`; for worktrees removed on the way, `removed` in the answers of `krun task-start` and `krun integrate` with `--also-remove-finished` | The Markdown says where `sweep.json` is, because the sweep comes after its commit. It lists each removed `undeclared` folder known so far: the record does not keep those of `--also-remove-finished`, so the conductor notes them when they appear. Everything `kept`, with reason and size, goes into the closing message in chat |
+| Kept and removed things | `<run>/sweep.json`; for worktrees removed on the way, `removed` in the answers of `krun integration-check`, `krun record-check`, `krun task-start` and `krun integrate` | The Markdown says where `sweep.json` is, because the sweep comes after its commit. It lists each removed `undeclared` folder known so far: the record does not keep those removed on the way, so the conductor notes them when they appear. Everything `kept`, with reason and size, and the line that begins with *Freed*, go into the closing message in chat |
 
 - Quote the operator only for a skipped test, a skipped hook, a test expected to be fixed and an accepted change. Other answers (`beginAnswers`, `questions`) stay in the record.
 - A non-zero `exitCode` in `RESULT.json` can stand beside a passed check ([[kata-evaluate]], *How to read a result*). Then report both, and name the test that failed.

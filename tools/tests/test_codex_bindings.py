@@ -96,7 +96,7 @@ def test_l3_the_scan_reaches_the_texts():
     names = {path.relative_to(ROOT).as_posix() for path in _texts()}
     assert {"adapters/codex/BINDINGS.md", "skills/coordinate/kata-orchestrate/SKILL.md"} <= names and any(name.startswith("modules/") for name in names)
     named = {call.op for call in calls(_read(BINDINGS))}
-    assert set(krun.operations()) - named <= {"verify-install"}
+    assert set(krun.operations()) - named <= {"reclaim", "verify-install"}
     assert set(loose_options(_read(BINDINGS))) >= {"--scan", "--from-main", "--add-ignore-line"}
 
 
@@ -119,7 +119,7 @@ def test_l3_the_examples_in_the_bindings_can_be_copied():
         if not call.options:
             continue
         words = shlex.split(re.sub(r"<[^>]*>", "1", call.text))
-        fixed = ["--repo", "x"] + ([] if call.op in ("begin", "preflight", "verify-install") else ["--run", "x"])
+        fixed = ["--repo", "x"] + ([] if call.op in ("begin", "preflight", "reclaim", "verify-install") else ["--run", "x"])
         try:
             parser.parse_args([words[0], *([] if "--repo" in words else fixed), *words[1:]])
         except Refusal as refusal:

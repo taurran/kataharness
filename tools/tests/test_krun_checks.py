@@ -380,7 +380,7 @@ class Kit:
         return json.loads((self.dir / "fingerprints" / f"{number}.json").read_text(encoding="utf-8"))
 
     def start(self, task: str = "T1", worker: str | None = None) -> Path:
-        args = {"task": task, "retry": False, "continue": False, "repair": None, "worker": worker, "also_remove_finished": False}
+        args = {"task": task, "retry": False, "continue": False, "repair": None, "worker": worker}
         return Path(self.do(krun_worktree.op_task_start, Namespace(**args)).data["path"])
 
     def task_check(self, task: str = "T1") -> kc.CheckResult:
@@ -1007,7 +1007,7 @@ def test_the_whole_way_with_every_real_module(tmp_path):
         for state in ("unverified", "verified-uncommitted", "committed"):
             krun_record.move(run, "T1", state)
     kit.do(committed)
-    kit.do(krun_worktree.op_integrate, Namespace(task="T1", also_remove_finished=False))
+    kit.do(krun_worktree.op_integrate, Namespace(task="T1"))
     assert kit.state() == "merged-check-pending"
     assert kit.integration_check().data["tasks"] == {"T1": "merged-and-checked"}
 
@@ -1323,6 +1323,27 @@ def test_c_b2_a_proof_that_shows_nothing_fails_and_is_recorded(tmp_path):
 
 
 @posix
+def test_b5_a_proof_without_room_for_its_copy_is_no_failed_proof_and_older_evidence_stays(tmp_path, monkeypatch):
+    kit = Kit(tmp_path)
+    assert kit.check("mutation", select=[specs(kit, {})]).exit == 0
+    before, results = (kit.integration / ".kata" / "mutation.json").read_bytes(), kit.results
+    write(kit.dir / "inputs" / "kata.config", json.dumps({"mode": "essential", "min_free_gb": 10**9}))
+    monkeypatch.setattr(krun_worktree, "make_room", lambda *args, **more: {"removed": [], "kept": []})  # there was room when the check began
+    with pytest.raises(Refusal) as caught:
+        kit.check("mutation", select=[specs(kit, {})])
+    assert caught.value.code == "disk-low" and kit.results == results and kit.throwaways == []
+    assert (kit.integration / ".kata" / "mutation.json").read_bytes() == before
+
+
+def test_b10_a_check_that_builds_once_keeps_nothing_for_a_second_build(tmp_path):
+    kit = Kit(tmp_path)
+
+    def setting(run: Run, once: bool) -> str | None:
+        return kc._Checker(run, kit.integration, [], [], builds_once=once).env(None).get("CARGO_INCREMENTAL")
+    assert kit.do(lambda run: (setting(run, True), setting(run, False))) == ("0", None)
+
+
+@posix
 def test_l21_a_proof_whose_test_fails_already_says_so(tmp_path):
     """Then the test says nothing about the line, and often the paths of test_cmd are wrong. Nobody should strengthen a good test for that."""
     kit = Kit(tmp_path)
@@ -1469,7 +1490,7 @@ def test_c_b1_a_claude_run_reaches_pass_without_codex(tmp_path):
     assert attempt["tree"] == plain_git(path, "rev-parse", "HEAD^{tree}") == kit.results[-1]["tree"] and attempt["result"] == kit.results[-1]["id"]
     kit.do(lambda run: (run.record["tasks"]["T1"]["attempts"][-1].update(tip=plain_git(path, "rev-parse", "HEAD")),
                         krun_record.move(run, "T1", "committed")))
-    kit.do(krun_worktree.op_integrate, Namespace(task="T1", also_remove_finished=False))
+    kit.do(krun_worktree.op_integrate, Namespace(task="T1"))
 
     done = kit.register("integration", emitted(kit, kit.integration / ".kata"))
     stored = kit.results[-1]

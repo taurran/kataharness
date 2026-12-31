@@ -191,7 +191,8 @@ def _unmerged(kit: Kit) -> None:
 @pytest.mark.parametrize(("spoil", "words"), [
     (_dirty, "T1.txt"), (_untracked, "new.txt"), (_ignored, ".env.local"), (_unmerged, "not merged"),
 ])
-def test_a12_2_a_worktree_in_doubt_is_kept_and_explained(tmp_path, spoil, words):
+def test_a12_2_a_worktree_in_doubt_is_kept_and_explained(tmp_path, monkeypatch, spoil, words):
+    monkeypatch.setattr(kw, "SAVED_AT_MOST", 0)  # with more than Kata saves in the record
     kit = Kit(tmp_path, ONE, landed=("T1",), files=IGNORE)
     spoil(kit)
     path, before = kit.path(), everything(kit.path())
@@ -219,7 +220,8 @@ def test_a12_2_files_in_a_submodule_folder_keep_a_worktree(tmp_path):
     assert (kit.path() / "vendor" / "sub" / "lost.txt").exists()
 
 
-def test_a12_3_undeclared_build_output_goes_by_name_and_owned_output_must_be_declared(tmp_path):
+def test_a12_3_undeclared_build_output_goes_by_name_and_owned_output_must_be_declared(tmp_path, monkeypatch):
+    monkeypatch.setattr(kw, "SAVED_AT_MOST", 0)  # with more than Kata saves in the record
     tasks = {"T1": {"ownership": ["web/"], "build_outputs": ["web/dist/"]}, "T2": ["api/"], "T3": ["c.txt"]}
     kit = Kit(tmp_path, tasks, landed=("T1", "T2", "T3"), files=IGNORE)
     write(kit.path("T1") / "web" / "dist" / "out.js", "x")
@@ -230,7 +232,8 @@ def test_a12_3_undeclared_build_output_goes_by_name_and_owned_output_must_be_dec
     assert "api/dist" in why(data["kept"], kit.path("T2")) and (kit.path("T2") / "api" / "dist" / "out.js").exists()
 
 
-def test_b_b6_a_name_added_to_the_live_settings_deletes_nothing(tmp_path):
+def test_b_b6_a_name_added_to_the_live_settings_deletes_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr(kw, "SAVED_AT_MOST", 0)  # with more than Kata saves in the record
     files = {".gitignore": IGNORE[".gitignore"] + "out/\n"}
     kit = Kit(tmp_path, ONE, landed=("T1",), files=files)
     write(kit.path() / "out" / "work.txt", "only copy\n")

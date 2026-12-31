@@ -218,9 +218,10 @@ def test_a1_1_a_then_b_then_c_with_d_beside_them_and_a12_1_nothing_left(conduct)
     kit.finish(first, kit.work(first, code("a", 1)))
     kit.do("integrate", "--task", "A")
     kit.refused("task-start", "--task", "B", code="dependency-not-done")
-    assert kit.do("integration-check")["tasks"] == {"A": "merged-and-checked"}
-    second = kit.do("task-start", "--task", "B", "--also-remove-finished")
-    assert [one["path"] for one in second["removed"]] == [first["path"]] and not Path(first["path"]).exists()
+    checked = kit.do("integration-check")
+    assert checked["tasks"] == {"A": "merged-and-checked"} and [one["path"] for one in checked["removed"]] == [first["path"]]
+    assert not Path(first["path"]).exists() and Path(beside["path"]).exists()  # D is not finished
+    second = kit.do("task-start", "--task", "B")
     kit.finish(second, kit.work(second, code("b", 2)))
     kit.finish(beside, kit.work(beside, code("d", 4)))
     kit.do("integrate", "--task", "B")
@@ -497,7 +498,7 @@ class Walk(Shelf):
         step("start-checks again", "start-checks", "--plan", PLAN_PATH)
         step("freeze", "commit", "--kind", "freeze", "--from-main", PLAN_PATH, "--message", FREEZE)
         kit.build("A", WORK["A"])
-        brief = step("start", "task-start", "--task", "B", "--also-remove-finished")
+        brief = step("start", "task-start", "--task", "B")
         kit.workers.append(brief["path"])
         kit.work(brief, WORK["B"])
         step("stopped", "task-stopped", "--task", "B")
@@ -828,7 +829,7 @@ def test_l17_a_contract_commit_resets_the_task_that_builds_on_it(conduct):
     states = {task: one["state"] for task, one in kit.do("status")["tasks"].items()}
     assert states["A"] == "not-started" and states["B"] in ("merged-and-checked", "merged-check-pending"), states
     brief = kit.build("A", {"a.txt": "with tax\n"})
-    assert (Path(brief["path"]) / API).read_text(encoding="utf-8") == PRICES[1] and brief["attempt"] == 2
+    assert plain_git(kit.repo, "show", f"{brief['branch']}:{API}") == PRICES[1].strip() and brief["attempt"] == 2
     assert kit.evaluate().json["data"]["verdict"] == "PASS"
     kit.close_out()
     assert kit.merges() == ["A", "B", "A"]
@@ -996,7 +997,7 @@ def test_c_b1_and_bc_13_a_claude_run_without_codex_walks_every_step(ground, inst
     write(place / PLAN_PATH, (kit.repo / PLAN_PATH).read_text(encoding="utf-8"))
     kit.commit(place, "freeze", [PLAN_PATH], FREEZE)
     kit.build("A", code("a", 1))
-    kit.build("B", code("b", 2), "--also-remove-finished")
+    kit.build("B", code("b", 2))
 
     value = pin(ground / "pin", PRICES[1])
     write(place / API, PRICES[1])

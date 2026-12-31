@@ -10,6 +10,25 @@ semver is tracked independently in each skill's frontmatter `version` field — 
 
 ## [Unreleased]
 
+Nothing yet.
+
+---
+
+## [0.5.0] — 2026-12-31 — Codex as a host, and a run that keeps the drive free
+
+Everything between v0.4.0 and this line ships as **v0.5.0**: Codex conducts complete Kata runs (PR #81), a run record that another session can go on with,
+the delta gate (PR #71), and a fix for the worktrees, copies and build output that filled drives.
+
+### Fixed — Kata no longer fills the drive (2026-12-31)
+
+- **Fixed:** a finished task's worktree goes right after the integration check, not at the end of the run. A dirty one, or one with work that is not merged, is
+  kept and listed. Nothing is removed by force. `--also-remove-finished` is gone, because it is what always happens.
+- **Fixed:** mutation proofs copy the project once for each worker instead of once for each proof, leave out Cargo's build output, and clear the copies of programs that crashed.
+- **Added:** `disk-low`: Kata makes room or refuses before a drive is full (`min_free_gb` in `kata.config`).
+- **Added:** `krun reclaim` lists the worktrees that older runs left. It removes only what is clean, on a remote and not in use, and only with the operator's answer.
+- **Changed:** build folders of Cargo, Maven, .NET, Gradle and Godot count as build output when they hold only what the tool makes. A clean worktree that has to stay loses them.
+- **Changed:** `krun close` says what was freed and what is left, and puts the logs of the run into one archive.
+
 ### Added — Codex can conduct a Kata run (2026-12-27)
 
 Verified on macOS in small trials: Codex conducted complete runs from start to closeout in the CLI, in `codex exec` and in the app. Not on Windows or Linux. What was seen: `adapters/codex/README.md`.

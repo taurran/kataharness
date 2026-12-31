@@ -652,7 +652,7 @@ satisfy L20; and the process check of L36 finds nothing using it. Git's merged l
   `<install-root>/checks/<repo-key>/<run-id>/<n>`, in a folder of the same kind as the package folder (L28). Test tools also read settings from the folders above the one
   they run in, and a worker can write in `<main>/.kata/`. After a crash, `resume` and `sweep` remove a leftover one. The integration worktree is removed when it is clean, at its recorded
   commit, and its evidence is in the record.
-- A task worktree goes with the next request after its integration check passes (`--also-remove-finished` on `task-start` and
+- A task worktree goes with the next request after its integration check passes (AM-115; before, `--also-remove-finished` on `task-start` and
   `integrate`). Kata's own files in it are saved to the record first.
 - Package links are removed one by one, without touching their targets, before the folder is removed.
 - **End order:** evaluate, copy evidence to the record, write and commit the closeout report, sweep, append the sweep result to
@@ -1017,11 +1017,11 @@ All operations take `--repo <main>` and, except `preflight`, `verify-install` an
 | `start-checks` | `--plan F [--scan "<command>"]` (the frozen plan in `<main>`, and the project's own security scan) | L22 proof, L24 starting check, L25 signing, L27 hooks, L29 origins, in recorded throwaway worktrees |
 | `choice` | `--kind skip-test\|expect-fix\|skip-hook\|unsigned\|accept-main-change\|accept-inputs --name --scope [--reason fix-limit\|sandbox-refused] [--shown <hash>] --answer "<quote>"` | Records one operator choice, within the limits of L24 and L27 |
 | `question`, `answer` | `--scope run\|task --task --text --option...`; `--id --answer` | L2 |
-| `task-start` | `--task [--retry\|--continue\|--repair "<reason>"] [--worker codex-native\|codex-exec\|claude-native] [--also-remove-finished]` | Branch, worktree, links, scan; returns the path and brief fields. `--continue` returns the existing ones (L7, L10) |
+| `task-start` | `--task [--retry\|--continue\|--repair "<reason>"] [--worker codex-native\|codex-exec\|claude-native]` | Branch, worktree, links, scan; returns the path and brief fields. `--continue` returns the existing ones (L7, L10) |
 | `task-stopped` | `--task [--host-confirmed]` | Records that the worker reported and ended its turn, or that Claude Code confirmed the stop of its own worker (L36) |
 | `stop-check` | `--task [--worker-replied yes\|no]` | L36 |
 | `task-commit` | `--task --file... --message` | L16 |
-| `integrate` | `--task [--also-remove-finished]` | L14 |
+| `integrate` | `--task` | L14 |
 | `integration-check` | | L21 at integration level |
 | `restore-integration` | `[--fingerprint N]` | L14 |
 | `check` | `--level evaluation\|mutation [--fingerprint N] [--select ...]` | L21 |
@@ -1675,4 +1675,5 @@ offline experiment before it was written.
 | AM-112 | L32 | `preflight` names `INTENT.md` and `kata.config` when they do not exist yet, because `begin` copies them. A real run began too early, noticed it, closed the empty run and began again. |
 | AM-113 | L17 | A refused freeze commit names every wrong file at once and says where the documents belong; every text that writes one of them into the main tree names the place too. A real run needed four attempts, because it had put design, plan and decisions into the top folder and heard only that they do not belong there. |
 | AM-114 | L17, L23, L43 | Found by the first real debug run. The before/after comparison kept no test whose name holds a value such as `[07:60]` or `[two words]`, so a change of it was never compared; now it does. Debug findings whose repairs touch one file share a task, and the plan rules no longer say that two tasks may own a file one after another: `krun` refuses that, and the run had split a module only to satisfy it. |
+| AM-115 | L19, L20, L23, L32 | Kata filled a drive. Finished worktrees go right after the integration check that finishes them, so `--also-remove-finished` is gone; up to 10 MB of unknown ignored files are saved in the record instead of keeping the worktree; build folders of Cargo, Maven, .NET, Gradle and Godot are rebuildable when they hold only what the tool makes; proofs reuse one copy per worker; Kata refuses with `disk-low` before a drive is full; a closed run keeps its logs in one archive; `krun reclaim` lists old worktrees and removes those that are clean, on a remote and not in use. The decisions are in `.planning/specs/bounded-disk/DESIGN.md`. |
 | AM-38 | Front text, sections 6 and 13 | Stale text corrected | Consistency | C-m7 |

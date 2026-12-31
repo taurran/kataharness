@@ -87,7 +87,7 @@ def _table(text: str) -> dict[str, list[str]]:
 # --- Both files ---------------------------------------------------------------
 
 
-@pytest.mark.parametrize("rel, old, new", [(ORCHESTRATE, "0.19.0", "0.20.0"), (WORKTREE, "0.2.0", "0.3.0")])
+@pytest.mark.parametrize("rel, old, new", [(ORCHESTRATE, "0.20.0", "0.20.1"), (WORKTREE, "0.3.0", "0.3.1")])
 def test_the_versions_rose(rel, old, new):
     assert f"\nversion: {new}\n" in _text(rel) and f"version: {old}" not in _text(rel)
 
@@ -99,7 +99,7 @@ def test_l32_every_call_is_taken_by_the_parser_as_it_is_written(rel):
     assert problems(_text(rel)) == []
     for call in calls(_text(rel)):
         words = shlex.split(re.sub(r"<[^>]*>", "1", call.text.replace("<host>", "claude")))
-        fixed = ["--repo", "x"] + ([] if call.op in ("begin", "preflight", "verify-install") else ["--run", "x"])
+        fixed = ["--repo", "x"] + ([] if call.op in ("begin", "preflight", "reclaim", "verify-install") else ["--run", "x"])
         try:
             parser.parse_args([words[0], *([] if "--repo" in words else fixed), *words[1:]])
         except Refusal as refusal:
@@ -109,7 +109,7 @@ def test_l32_every_call_is_taken_by_the_parser_as_it_is_written(rel):
             whole.add(call.op)
     if rel == ORCHESTRATE:
         assert set(short) <= whole, {op: text for op, text in short.items() if op not in whole}
-        assert set(krun.operations()) - whole <= {"verify-install"}
+        assert set(krun.operations()) - whole <= {"reclaim", "verify-install"}
 
 
 @pytest.mark.parametrize("rel", [ORCHESTRATE, WORKTREE])
@@ -432,7 +432,7 @@ def test_l19_removal_rules():
     text = _flat(_section("## Removing worktrees", WORKTREE))
     for wanted in ("merged", "integration check passed", "uncommitted", "still uses", "deletes no branch", "never forced"):
         assert wanted in text, wanted
-    assert "--also-remove-finished" in text and "Never delete" in text
+    assert "right after the integration check" in text and "git status --porcelain" in text and "Never delete" in text
 
 
 def test_am_114_findings_that_share_a_file_share_a_task():

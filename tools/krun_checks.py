@@ -27,6 +27,7 @@ from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path, PurePosixPath
 
+import disk_space
 import krun_env
 import krun_fingerprint
 import krun_record
@@ -187,7 +188,7 @@ def _since(level: str, name: str, start: Mapping) -> str:
 
 
 @contextmanager
-def prepared(run: Run, name: str, commit: str, *, notes: list[str] | None = None) -> Iterator[Path]:
+def prepared(run: Run, name: str, commit: str, *, notes: list[str] | None = None, mutants: int = 0) -> Iterator[Path]:
     """A throwaway worktree of ``commit`` with package links, and the sandbox proved for it.
 
     It is gone after the block, also after an error; read results before. ``name`` says in the record what it is for. The
@@ -195,7 +196,7 @@ def prepared(run: Run, name: str, commit: str, *, notes: list[str] | None = None
     """
     copies = None
     try:
-        with krun_worktree.throwaway(run, name, commit) as root:
+        with krun_worktree.throwaway(run, name, commit, copies=mutants) as root:
             krun_sandbox.ensure_proved(run, root, notes=notes)
             copies = _plan_copies(run, root, name)
             yield root
@@ -272,8 +273,8 @@ class _Ran:
 class _Checker:
     """Runs commands in one prepared folder."""
 
-    def __init__(self, run: Run, root: Path, history: Sequence[Mapping], notes: list[str]) -> None:
-        self.run, self.root, self.notes = run, root, notes
+    def __init__(self, run: Run, root: Path, history: Sequence[Mapping], notes: list[str], *, builds_once: bool = False) -> None:
+        self.run, self.root, self.notes, self.builds_once = run, root, notes, builds_once
         self.known = _known_runners(run, history)
 
     def start(self, part: _Part, command: list[str] | str, cwd: str | None, env: Mapping[str, str]) -> None:
@@ -284,7 +285,12 @@ class _Checker:
         part.output += f"$ {shlex.join(argv)}\n{done.out}{done.err}\n[kata] {ended}\n"
 
     def env(self, runner: Mapping | None) -> dict[str, str]:
-        return krun_env.check_env(self.run.record, self.root, runner, environ=self.run.deps.environ)
+        env = krun_env.check_env(self.run.record, self.root, runner, environ=self.run.deps.environ)
+        if self.builds_once:  # what Cargo keeps for a second build would double its output (bounded-disk B10)
+            env.setdefault("CARGO_INCREMENTAL", "0")
+        if (room := krun_record.config(self.run).get("min_free_gb")) is not None:
+            env[disk_space.VARIABLE] = str(room)
+        return env
 
     def command(self, text: str) -> _Part:
         """A command whose exit code decides."""
@@ -534,7 +540,7 @@ def _check(
         plan, records = _plan(run), None
         facts = _tested(run, commit)
         specs = _read_specs(select) if level == "mutation" else None
-        with prepared(run, f"{level} check", commit, notes=notes) as path:
+        with prepared(run, f"{level} check", commit, notes=notes, mutants=int(level == "mutation")) as path:
             if specs is None:
                 ran = _in_folder(run, level, None, plan, path, select, history, notes)
             else:
@@ -550,7 +556,7 @@ def _in_folder(
         entries = _for_task(run, plan, task, root)
     else:
         entries = _declared(run) if select is None else _selected(run, select, root)
-    return _run_all(_Checker(run, root, history, notes), level, task, plan, entries, history)
+    return _run_all(_Checker(run, root, history, notes, builds_once=level != "task"), level, task, plan, entries, history)
 
 
 def _tested(run: Run, commit: str) -> dict:
@@ -742,6 +748,9 @@ def _prove(checker: _Checker, specs: Sequence[dict]) -> tuple[_Ran, list[dict] |
         given, out = f".kata/mutation-specs-{count}.json", f".kata/mutation-records-{count}.json"
         write_in(checker.root, given, json.dumps([kept[number] for number in numbers]).encode())
         checker.start(part, [sys.executable, "-I", "-B", str(program), "--specs", given, "--out", out], None, dict(env))
+        if part.commands[-1]["exit"] == disk_space.EXIT:
+            raise Refusal("disk-low", "the drive has too little room for the copy that the proofs need. Nothing was judged, and older proofs stay. krun sweep removes what "
+                          "is finished, and krun reclaim shows what old worktrees of this repository take", ("mutation copy",))
         found = _read_records(checker.root, out, len(numbers), part.commands[-1])
         if found is None:
             part.problems.append(f"mutation_run.py gave no usable records (exit code {part.commands[-1]['exit']})")
@@ -865,7 +874,8 @@ def _refuse_claude(run: Run, op: str) -> None:
 def op_integration_check(run: Run, args: Namespace) -> OpResult:
     """Runs every declared runner on the recorded integration commit. One result moves every merged, unchecked task.
 
-    Writes ``RESULT.json`` and ``footprint.json`` into the integration worktree. ``data``: ``result`` (without the tests), ``tasks`` (task to state).
+    Writes ``RESULT.json`` and ``footprint.json`` into the integration worktree. ``data``: ``result`` (without the tests), ``tasks`` (task to state),
+    and ``removed`` and ``kept``: the worktrees that this check finished.
     """
     _refuse_claude(run, "integration-check")
     notes: list[str] = []
@@ -875,7 +885,7 @@ def op_integration_check(run: Run, args: Namespace) -> OpResult:
     if not footprint["withinFootprint"]:
         notes.append(f"Changed outside every task's files: {', '.join(footprint['outOfFootprint'])}")
     files = [_write_evidence(folder, "RESULT.json", _result_json(run, result, ran)), _write_evidence(folder, "footprint.json", footprint)]
-    return _finished(result, notes, files, tasks=_after_integration(run, result))
+    return _finished(result, notes, files, tasks=_after_integration(run, result), **krun_worktree.remove_finished(run))
 
 
 def _after_integration(run: Run, result: CheckResult) -> dict[str, str]:
@@ -887,6 +897,7 @@ def _after_integration(run: Run, result: CheckResult) -> dict[str, str]:
         if entry["state"] in _MERGED_UNCHECKED:
             moved[task] = "merged-and-checked" if passed else "merged-check-failed"
             krun_record.move(run, task, moved[task])
+    run.save()  # removing the finished worktrees takes a while, and whatever happens there, this result stands
     return moved
 
 
@@ -1003,7 +1014,7 @@ def op_record_check(run: Run, args: Namespace) -> OpResult:
         notes.append(f"Not made at the integration commit without other changes, or they do not say so: {', '.join(elsewhere)}. "
                      "Compare the file and line that each one names.")
     if level == "integration":
-        return _finished(result, notes, tasks=_after_integration(run, result))
+        return _finished(result, notes, tasks=_after_integration(run, result), **krun_worktree.remove_finished(run))
     if level == "task":
         return _finished(result, notes, tasks={task: _after_task(run, task, result)})
     return _finished(result, notes)

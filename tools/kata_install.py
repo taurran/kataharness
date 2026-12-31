@@ -137,15 +137,8 @@ def iter_shared_base_dirs(harness_home: str | Path) -> list[Path]:
 def _suite_version(home: Path) -> str:
     """Best-effort suite version (README line or a default); never fails the install."""
     readme = home / "README.md"
-    if readme.exists():
-        for line in readme.read_text(encoding="utf-8", errors="ignore").splitlines():
-            low = line.lower()
-            if "v0." in low or "version" in low:
-                for tok in line.replace("`", " ").split():
-                    t = tok.lstrip("v")
-                    if t[:2].isdigit() or (t[:1].isdigit() and "." in t):
-                        return t
-                break
+    if readme.exists() and (found := re.search(r"\bv(\d+\.\d+\.\d+)\b", readme.read_text(encoding="utf-8", errors="ignore"))):
+        return found[1]
     return "0.1.0"
 
 

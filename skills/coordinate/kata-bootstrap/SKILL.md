@@ -6,7 +6,7 @@ description: >-
   and how often to check in, then write kata.config and launch the loop. Re-entrant — reads an existing
   config to reconfigure. Invoke to start or reconfigure any kata run.
 license: Apache-2.0
-version: 0.8.0
+version: 0.8.1
 category: coordinate
 status: beta
 agnostic: true
@@ -292,6 +292,7 @@ runner in `verify`. For example:
 - The runner must be installed already. Kata never installs a runner.
 - `rebuildable` names ignored folders that the project can make again. Kata may delete them with a finished worktree, so ask
   about each one.
+- `min_free_gb` changes how much room Kata leaves on the drive. Write it only when the operator asks.
 - When Codex conducts, the checks of the whole project need `testRunners` or `target.baselineGate`. With neither, they are refused.
 - Write the file before `krun begin`. The run reads only the copy that `begin` takes.
 

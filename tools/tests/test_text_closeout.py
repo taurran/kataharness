@@ -91,7 +91,7 @@ def _ops(section: str) -> list[Call]:
 
 
 @pytest.mark.parametrize("rel, version", [
-    (EVALUATE, "0.5.0"), (REPORT, "0.2.0"), (CLOSEOUT, "0.3.0"), (UNDERSTAND, "0.1.2"), (DEFER, "0.1.1"), (HANDOFF, "0.2.1"),
+    (EVALUATE, "0.5.0"), (REPORT, "0.2.1"), (CLOSEOUT, "0.3.1"), (UNDERSTAND, "0.1.2"), (DEFER, "0.1.1"), (HANDOFF, "0.2.1"),
 ])
 def test_versions(rel, version):
     assert validate_skills.parse_frontmatter(_text(rel))[0]["version"] == version
@@ -281,7 +281,7 @@ def test_l24_every_state_of_the_scan_is_in_the_list():
 
 @pytest.mark.parametrize("words", [
     "`<run>/actions.jsonl`", "`notRun`", "`skippedTests`", "`unverified`", "`undeclared`", "`kept`", "`outOfFootprint`", "`sweep.json`", "`beginAnswers`",
-    "`--also-remove-finished`", "expected to be fixed", "parked",
+    "`krun integration-check`", "expected to be fixed", "parked",
 ])
 def test_pd_2_the_list_leaves_nothing_out(words):
     assert words in _section(REPORT, LIST)
