@@ -701,7 +701,7 @@ def _can_be_made_again(top: Path, rel: str) -> bool:
     Only the ignored folder itself is judged. One with such a name inside another ignored folder can be anybody's.
     """
     folder = top / rel
-    if folder.name in krun_env.REBUILDABLE_DIRS or os.path.isfile(folder / "pyvenv.cfg") or krun_env.is_build_output(top, rel):
+    if folder.name in krun_env.REBUILDABLE_DIRS or os.path.isfile(folder / "pyvenv.cfg") or ((made := krun_env.made_in(top, rel)) and not made[1]):
         return True
     if folder.name not in _PACKED or not any(os.path.isfile(folder.parent / name) for name in _PACKED_BESIDE):
         return False

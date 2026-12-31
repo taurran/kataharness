@@ -30,7 +30,6 @@ from fnmatch import fnmatchcase
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 
 from fs_atomic import patiently
-from project_copy import is_tagged_cache
 
 # --------------------------------------------------------------------------- #
 # Results and refusals
@@ -525,22 +524,23 @@ REBUILDABLE_IF_IGNORED = ("dist", "build", "coverage", ".next")
 class _Made:
     """What a build tool puts into its own folder. ``beside`` are its project files, one of which lies next to the folder.
 
-    ``files`` and ``folders`` are the names that may lie directly in it. Anything else there was put in by somebody, and keeps the folder.
+    ``files`` and ``folders`` are the names that the tool gives to what lies directly in it. ``inside`` names a folder that shows the same for a
+    folder with another name. Anything else was put there by somebody.
     """
 
     beside: tuple[str, ...]
     files: tuple[str, ...] = ()
     folders: tuple[str, ...] = ("*",)
-    tagged: bool = False  # the tool also leaves a CACHEDIR.TAG
+    inside: str = ""
 
 
 _NET = ("*.csproj", "*.fsproj", "*.vbproj")
 _NET_FOLDERS = ("Debug", "Release", "x64", "x86", "ARM64")
 _GRADLE = ("settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts")
-#: Rebuildable when Git ignores the folder and it is as its tool makes it (bounded-disk B1). No plan has to declare it.
+#: In these folders everything that the tool made is rebuildable when Git ignores the folder (bounded-disk B1). No plan has to declare it.
 BUILD_FOLDERS = {
     "target": (
-        _Made(("Cargo.toml",), ("CACHEDIR.TAG", ".rustc_info.json", ".rustdoc_fingerprint.json", ".future-incompat-report.json"), tagged=True),
+        _Made(("Cargo.toml",), ("CACHEDIR.TAG", ".rustc_info.json", ".rustdoc_fingerprint.json", ".future-incompat-report.json"), ("debug", "release", "doc", "tmp", "package"), ".fingerprint"),
         _Made(("pom.xml",), ("*.jar", "*.jar.original", "*.war"), (
             "classes", "test-classes", "generated-sources", "generated-test-sources", "maven-archiver", "maven-status", "surefire-reports", "failsafe-reports")),
     ),
@@ -589,29 +589,35 @@ def is_rebuildable(
         if name in REBUILDABLE_DIRS or name in extra or os.path.isfile(folder / "pyvenv.cfg"):
             return True
         above = {"/".join(parts[:n]) for n in range(1, count + 1)}
-        if above & hidden and is_build_output(root, "/".join(parts[:count]), tree):
-            return True
+        if above & hidden and (made := made_in(root, "/".join(parts[:count]), tree)) is not None:
+            return parts[count] in made[0] if len(parts) > count else not made[1]
         if name in REBUILDABLE_IF_IGNORED:
             if above & hidden and (outputs is None or above & outputs):
                 return True
     return False
 
 
-def is_build_output(root: str | os.PathLike[str], rel: str, tree: Collection[str] = ()) -> bool:
-    """True for a folder that a build tool makes from the source alone, without a network, and that holds only what it makes (bounded-disk B1).
+def made_in(root: str | os.PathLike[str], rel: str, tree: Collection[str] = ()) -> tuple[list[str], list[str]] | None:
+    """What lies directly in the output folder of a build tool: the names that the tool made, and the others. None for any other folder.
 
-    The caller makes sure that Git ignores it.
+    The tool makes the first ones from the source alone, without a network (bounded-disk B1). The caller makes sure that Git ignores the folder.
     """
     folder, above = Path(root, rel), PurePosixPath(rel).parent.as_posix()
-    return any(_lies_beside(folder, "" if above == "." else above, made.beside, tree) and _looks_made(folder, made) for made in BUILD_FOLDERS.get(folder.name, ()))
+    for made in BUILD_FOLDERS.get(folder.name, ()):
+        if _lies_beside(folder, "" if above == "." else above, made.beside, tree):
+            with os.scandir(folder) as entries:
+                known = {entry.name: _is_made(entry, made) for entry in entries}
+            return sorted(name for name, is_made in known.items() if is_made), sorted(name for name, is_made in known.items() if not is_made)
+    return None
 
 
-def _looks_made(folder: Path, made: _Made) -> bool:
-    if made.tagged and not is_tagged_cache(folder):
-        return False
-    with os.scandir(folder) as entries:
-        return all(entry.name in _SYSTEM_FILES or any(
-            fnmatchcase(entry.name, name) for name in (made.folders if entry.is_dir(follow_symlinks=False) else made.files)) for entry in entries)
+def _is_made(entry: os.DirEntry, made: _Made) -> bool:
+    if not entry.is_dir(follow_symlinks=False):
+        return entry.is_file(follow_symlinks=False) and any(fnmatchcase(entry.name, name) for name in (*made.files, *_SYSTEM_FILES))
+    if any(fnmatchcase(entry.name, name) for name in made.folders):
+        return True
+    # Cargo's folder for another profile, or for another platform with the profiles in it
+    return bool(made.inside) and any(os.path.isdir(os.path.join(entry.path, *between, made.inside)) for between in ((), ("debug",), ("release",)))
 
 
 def _lies_beside(folder: Path, above: str, patterns: tuple[str, ...], tree: Collection[str]) -> bool:

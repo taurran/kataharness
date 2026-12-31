@@ -37,7 +37,16 @@ import package_links
 from fs_atomic import WAITS
 from kata_trail import snapshot_board
 from krun_env import OpResult, Refusal, read_in, remove_in, write_in
-from krun_git import commits_only_here, git, match_worktree, moved_to, refs, scan_nested, submodule_files, worktrees
+from krun_git import (
+    commits_only_here,
+    git,
+    match_worktree,
+    moved_to,
+    refs,
+    scan_nested,
+    submodule_files,
+    worktrees,
+)
 from krun_plan import Plan
 from krun_record import BadMove, Run, move, plan_item, set_item
 
@@ -685,7 +694,8 @@ def _ignored(run: Run, task: str | None, path: Path) -> tuple[list[str], tuple[s
         # Without its plan entry nobody knows what a task owned, so everything counts as owned and undeclared.
         inside = not known_task or any(_overlap(name, entry) for entry in owned)
         if not krun_env.is_rebuildable(name, path, ignored=ignored, declared=outputs if inside else None, extra=extra):
-            unknown.append(name)
+            made = krun_env.made_in(path, name.rstrip("/")) if name.endswith("/") else None
+            unknown += [f"{name}{other}" for other in made[1]] if made else [name]  # what a person put into a build folder keeps only itself
         elif (folder := _build_folder(name)) and not any(_overlap(folder, output) for output in everywhere):
             undeclared.append(folder)
     return unknown, tuple(dict.fromkeys(undeclared))

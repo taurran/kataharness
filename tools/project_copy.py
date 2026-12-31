@@ -59,8 +59,9 @@ def is_tagged_cache(folder: str | os.PathLike[str]) -> bool:
 
 
 def _is_cargo_output(folder: str | os.PathLike[str], name: str) -> bool:
-    """True for Cargo's ``target``. Another folder with such a tag can be a part of the project that a test needs."""
-    return name.startswith("target") and is_tagged_cache(os.path.join(folder, name))
+    """True for Cargo's ``target``. Cargo leaves no tag when somebody else made the folder. Another folder with a tag can be a part of the project that a test needs."""
+    place = os.path.join(folder, name)
+    return name.startswith("target") and (is_tagged_cache(place) or os.path.isfile(os.path.join(place, ".rustc_info.json")))
 
 
 def long_path(path: str | os.PathLike[str], os_name: str = os.name) -> str:

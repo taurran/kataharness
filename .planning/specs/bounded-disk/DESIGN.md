@@ -33,8 +33,9 @@ Windows comes first: it refuses to delete open files, it cannot be asked who use
 Two reviewers attacked the first version with experiments. Section 6 says what they found and what became of it.
 
 **B1. What can be built again.** `target`, `obj`, `bin`, `build`, `.gradle` and `.godot` are rebuildable when Git ignores them and the project file of their tool lies
-beside them (`Cargo.toml` or `pom.xml`, a .NET project file, a Gradle file, `project.godot`), and when each entry directly in them has a name that this tool uses. Cargo's `target` also
-needs its valid `CACHEDIR.TAG`. No plan has to declare them. One other file in such a folder, for example a script in `bin/`, was put there by somebody: then nothing in the folder counts as rebuildable. A tag alone counts for nothing.
+beside them (`Cargo.toml` or `pom.xml`, a .NET project file, a Gradle file, `project.godot`). No plan has to declare them. Each entry directly in them is judged by itself: what the tool made goes,
+which its name shows or, for Cargo's folders of other profiles and platforms, the `.fingerprint` in it. A script in `bin/` or a note in `target/` was put there by somebody. It is treated like every other ignored file
+that nobody knows, and does not keep the output beside it. A `CACHEDIR.TAG` counts for nothing.
 
 **B2. Finished worktrees go at once.** The check that moves a task to `merged-and-checked` saves its result and then removes the worktree: `integration-check` on
 Codex, `record-check --level integration` on Claude Code. `task-start` and `integrate` do the same for what was left, so
@@ -128,7 +129,7 @@ Two more reviewers attacked the finished code. All of this was seen in experimen
 
 | Found | Now |
 |---|---|
-| A script in an ignored `bin/`, or a file beside a `CACHEDIR.TAG`, was deleted as build output | B1 looks at what is in the folder |
+| A script in an ignored `bin/`, or a file beside a `CACHEDIR.TAG`, was deleted as build output | B1 looks at each entry of the folder |
 | A commit made on no branch, a moved worktree and a file written during the removal were lost or taken for removed | B2 |
 | Python ran the compiled old file, so a good proof looked empty; a mutant's leftovers made the next proof red | B3 |
 | A build that found no room made an empty proof look good | B3 |
@@ -137,5 +138,6 @@ Two more reviewers attacked the finished code. All of this was seen in experimen
 | One locked file kept a whole copy, and its lock file went first, so nobody took it for dead for a day | the others go, and the lock file goes last |
 | A stop between the two renames on Windows left a worktree under a hidden name | the next request gives it its name again |
 | Each request measured every kept worktree again | only what goes is measured |
+| In the first real run with Rust a worker had put two small files into `target`, and 28 MB of output stayed because of them | B1 judges each entry by itself |
 
 Known and accepted: a program that a test started and left running can still write into a copy that the next proof uses. A red baseline is caught; a change that stays green is not.

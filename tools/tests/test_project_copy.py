@@ -10,10 +10,11 @@ import threading
 import time
 from pathlib import Path
 
+import pytest
+
 import disk_space
 import mutation_run
 import project_copy
-import pytest
 
 TAG = b"Signature: 8a477f597d28d172789f06886806bc55\n"
 posix = pytest.mark.skipif(os.name == "nt", reason="needs POSIX")

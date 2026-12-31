@@ -26,13 +26,13 @@ the delta gate (PR #71), and a fix for the worktrees, copies and build output th
 - **Fixed:** mutation proofs copy the project once for each worker instead of once for each proof, leave out Cargo's build output, and clear the copies of programs that crashed.
 - **Added:** `disk-low`: Kata makes room or refuses before a drive is full (`min_free_gb` in `kata.config`).
 - **Added:** `krun reclaim` lists the worktrees that older runs left. It removes only what is clean, on a remote and not in use, and only with the operator's answer.
-- **Changed:** build folders of Cargo, Maven, .NET, Gradle and Godot count as build output when they hold only what the tool makes. A clean worktree that has to stay loses them.
+- **Changed:** build folders of Cargo, Maven, .NET, Gradle and Godot count as build output, except what somebody else put there. A clean worktree that has to stay loses them.
 - **Changed:** each Git call of Kata resolves the project's folders once, which is three times as fast with 300 worktrees.
 - **Changed:** `krun close` says what was freed and what is left, and puts the logs of the run into one archive.
 
 ### Added — Codex can conduct a Kata run (2026-12-27)
 
-Verified on macOS in small trials: Codex conducted complete runs from start to closeout in the CLI, in `codex exec` and in the app. Not on Windows or Linux. What was seen: `adapters/codex/README.md`.
+Verified on macOS in small trials: Codex conducted complete runs from start to closeout in the CLI, in `codex exec` and in the app. On Windows one complete run with `codex exec` was seen, on Linux none. What was seen: `adapters/codex/README.md`.
 
 - **Added:** `krun` (`tools/krun.py` and the `krun_*` modules), one command for the steps that must not depend on a session's memory: begin,
   starting checks, task worktrees, commits, integration, checks, evaluation, resume, sweep and close. A run has a record in the common Git

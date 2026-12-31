@@ -67,9 +67,9 @@ def _holds_repository(folder: Path) -> bool:
 
 
 def build_output(repo: Path, worktree: Path) -> list[str]:
-    """The folders of build output in a worktree, relative to it. A folder that holds a repository or cannot be read is not named.
+    """What build tools made in a worktree: whole folders, or the entries of one in which somebody put something else. Relative to it.
 
-    Git names a folder as a whole only when it ignores all of it, so none of these holds a file of the commit.
+    A folder that holds a repository or cannot be read is not named. Git names a folder as a whole only when it ignores all of it, so none of these holds a file of the commit.
     """
     listing = git(repo, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z", worktree=worktree).out
     found = []
@@ -79,8 +79,9 @@ def build_output(repo: Path, worktree: Path) -> list[str]:
             continue
         try:
             place = krun_env.contained(worktree, rel)
-            if not place.is_symlink() and not place.is_junction() and krun_env.is_build_output(worktree, rel) and not _holds_repository(place):
-                found.append(rel)
+            made = None if place.is_symlink() or place.is_junction() else krun_env.made_in(worktree, rel)
+            if made and not _holds_repository(place):
+                found += [f"{rel}/{one}" for one in made[0]] if made[1] else [rel]
         except (OSError, Refusal):
             continue
     return found

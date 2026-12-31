@@ -135,6 +135,30 @@ def test_b1_a_file_of_a_person_in_a_folder_with_a_common_name_stays_or_is_saved(
     assert (path / name).read_text() == "by hand"
 
 
+def test_b1_a_stray_file_beside_build_output_keeps_only_itself(tmp_path, monkeypatch):
+    """Seen in a real run: a worker put two small files into Cargo's folder, and the whole output stayed."""
+    monkeypatch.setattr(kw, "SAVED_AT_MOST", 500)
+    kit = Kit(tmp_path / "gone", TWO, landed=("T1",), files=BUILDS)
+    path, saved = kit.path("T1"), kit.dir / "diffs" / f"worktree-{kit.item(kit.path('T1'))['id']}"
+    build(path)
+    write(path / "target" / "x86_64-any" / "release" / ".fingerprint" / "a", "x" * 1000)
+    write(path / "target" / "notes" / "old.txt", "by hand")
+    assert kit.start("T2", tidy=True)["removed"][0]["saved"] == ["target/notes/old.txt"] and (saved / "target" / "notes" / "old.txt").exists()
+    assert not path.exists()
+
+    kit = Kit(tmp_path / "kept", ONE, files=BUILDS)
+    kit.start()
+    path = kit.path()
+    write(path / "a.txt", "work\n")
+    plain_git(path, "add", "a.txt")
+    plain_git(path, "commit", "-q", "-m", "work")
+    build(path)
+    write(path / "target" / "old.txt", "by hand")
+    kit.stop_check()
+    entry = next(entry for entry in close(kit).data["kept"] if entry["name"] == str(path))
+    assert entry["deleted"] == ["target/CACHEDIR.TAG", "target/debug"] and [one.name for one in (path / "target").iterdir()] == ["old.txt"]
+
+
 def test_b2_an_ignored_file_that_changes_after_it_was_saved_keeps_the_worktree(tmp_path, monkeypatch):
     kit = Kit(tmp_path, TWO, landed=("T1",), files=IGNORE)
     path, real = kit.path("T1"), kw._remove_own_files
