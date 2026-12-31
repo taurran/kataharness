@@ -272,6 +272,13 @@ function Get-KataInstallRoot {
     if (@('all', 'claude', 'codex') -contains $_platform) { return $_root }
 }
 
+# With --json stdout belongs to the engine, and Write-Host of powershell -File ends there too.
+$_KataJson = @($args) -contains '--json'
+function Write-KataNote {
+    param([string]$Text)
+    if ($_KataJson) { [Console]::Error.WriteLine($Text) } else { Write-Host $Text }
+}
+
 # Puts the files of a commit into a new folder .source-* in the install root and
 # returns it. Not in a temporary folder, because a sandboxed Codex worker can write
 # there (AM-48). Returns nothing when that fails; the engine then says what cannot
@@ -288,15 +295,17 @@ function Export-KataCommit {
         $_zip = Join-Path $_folder '.kata.zip'
         # stderr must not end the script under Stop preference; the exit code decides.
         $ErrorActionPreference = 'Continue'
-        & git archive --format=zip "--output=$_zip" $Commit 2>&1 | ForEach-Object { Write-Host "$_" }
+        & git archive --format=zip "--output=$_zip" $Commit 2>&1 | ForEach-Object { Write-KataNote "$_" }
         $_code = $LASTEXITCODE
         $ErrorActionPreference = 'Stop'
         if ($_code -ne 0) { throw "git archive failed (exit $_code)" }
-        Expand-Archive -LiteralPath $_zip -DestinationPath $_folder
+        # Not Expand-Archive: Windows PowerShell that was started from PowerShell 7 finds the one of 7, which fails in it.
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [System.IO.Compression.ZipFile]::ExtractToDirectory($_zip, $_folder)
         Remove-Item -LiteralPath $_zip -Force
         return $_folder
     } catch {
-        Write-Host "kata-update: warning: could not export commit $Commit to ${InstallRoot}: $_"
+        Write-KataNote "kata-update: warning: could not export commit $Commit to ${InstallRoot}: $_"
         Remove-KataSource $_folder
     } finally {
         $ErrorActionPreference = $_prevEAP

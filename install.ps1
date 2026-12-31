@@ -312,15 +312,17 @@ function Export-KataCommit {
         $_zip = Join-Path $_folder '.kata.zip'
         # stderr must not end the script under Stop preference; the exit code decides.
         $ErrorActionPreference = 'Continue'
-        & git archive --format=zip "--output=$_zip" $Commit 2>&1 | ForEach-Object { Write-Host "$_" }
+        & git archive --format=zip "--output=$_zip" $Commit 2>&1 | ForEach-Object { Write-KataNote "$_" }
         $_code = $LASTEXITCODE
         $ErrorActionPreference = 'Stop'
         if ($_code -ne 0) { throw "git archive failed (exit $_code)" }
-        Expand-Archive -LiteralPath $_zip -DestinationPath $_folder
+        # Not Expand-Archive: Windows PowerShell that was started from PowerShell 7 finds the one of 7, which fails in it.
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [System.IO.Compression.ZipFile]::ExtractToDirectory($_zip, $_folder)
         Remove-Item -LiteralPath $_zip -Force
         return $_folder
     } catch {
-        Write-Host "kata-install: warning: could not export commit $Commit to ${InstallRoot}: $_"
+        Write-KataNote "kata-install: warning: could not export commit $Commit to ${InstallRoot}: $_"
         Remove-KataSource $_folder
     } finally {
         $ErrorActionPreference = $_prevEAP
@@ -357,7 +359,7 @@ try {
             $_Source = Export-KataCommit $_GitSha $_InstallRoot
         } else {
             $_GitSha = 'unknown'
-            Write-Host "kata-install: warning: $_KataHome is not a Git checkout with a commit, so no copy of a commit can be installed."
+            Write-KataNote "kata-install: warning: $_KataHome is not a Git checkout with a commit, so no copy of a commit can be installed."
         }
         $_PassArgs = @('--git-sha', $_GitSha) + $_PassArgs
         if ($_Source) { $_PassArgs = @('--set-source', $_Source) + $_PassArgs }

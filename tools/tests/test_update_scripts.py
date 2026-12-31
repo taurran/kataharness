@@ -311,7 +311,7 @@ def _function(text: str, name: str) -> str:
 
 @pytest.mark.parametrize(("one", "other", "names"), [
     ("install.sh", "update.sh", ("find_install_root", "export_commit", "remove_source", "run_engine", "wants_newest", "choose_platform")),
-    ("install.ps1", "update.ps1", ("Get-KataInstallRoot", "Export-KataCommit", "Remove-KataSource", "Test-KataWantsNewest", "Add-KataPlatform")),
+    ("install.ps1", "update.ps1", ("Get-KataInstallRoot", "Export-KataCommit", "Remove-KataSource", "Test-KataWantsNewest", "Add-KataPlatform", "Write-KataNote")),
 ])
 def test_l30_install_and_update_share_the_same_functions(one, other, names):
     for name in names:
@@ -327,7 +327,7 @@ def test_l30_the_powershell_scripts_decide_and_export_like_the_shell_scripts():
     for option in ("--platform", "--install-root"):
         assert f"'{option}'" in ps1 and f"'{option}=*'" in ps1 and f"{option})" in sh and f"{option}=*)" in sh
     export = _function(TEXTS["install.ps1"], "Export-KataCommit")
-    assert "& git archive --format=zip" in export and "'.source-'" in export and "Expand-Archive" in export
+    assert "& git archive --format=zip" in export and "'.source-'" in export and "::ExtractToDirectory($_zip, $_folder)" in export
     assert "$LASTEXITCODE" in export and "Remove-KataSource $_folder" in export
     for name in ("install.sh", "install.ps1", "update.sh", "update.ps1"):
         assert not re.search(r"TMPDIR|/tmp|\$env:TE?MP|GetTempPath|mktemp -d\)", TEXTS[name]), f"{name} uses a temporary folder"

@@ -25,7 +25,10 @@ URL = "https://github.com/taurran/kataharness.git"
 ENGINE = """\
 import json, os, sys
 from pathlib import Path
-# _hosts_here --set-source
+# _hosts_here
+if "--set-source" in sys.argv:  # the exported files of the commit
+    source = Path(sys.argv[sys.argv.index("--set-source") + 1])
+    assert (source / "tools" / "kata_install.py").is_file() and not list(source.glob(".kata.*"))
 with open(os.environ["LOG"], "a", encoding="utf-8") as log:
     log.write(json.dumps([Path("VERSION").read_text(encoding="utf-8").strip(), *sys.argv[1:]]) + "\\n")
 """
@@ -102,6 +105,7 @@ def installed(world: SimpleNamespace, *args: str, **more: object) -> list[str]:
     """Install, and give what the engine was called with, without the commit and the exported files."""
     done = world.run(*args, **more)
     assert done.returncode == 0, done.stdout + done.stderr
+    assert "could not export" not in done.stdout + done.stderr
     (call,) = world.calls()
     for option in ("--set-source", "--git-sha"):
         if option in call:
@@ -203,7 +207,7 @@ def test_the_updater_works_after_a_home_that_was_cloned_from_a_tag(world):
     done = world.run(script="update")
     assert done.returncode == 0, done.stdout + done.stderr
     (call,) = world.calls()
-    assert world.head() == newest and call[0] == "2" and call[call.index("--platform") + 1] == "all"
+    assert world.head() == newest and call[0] == "2" and call[call.index("--platform") + 1] == "all" and "--set-source" in call
 
 
 def test_another_branch_of_the_home_keeps_its_commits(world):
@@ -265,7 +269,7 @@ def test_a_platform_that_is_given_is_kept(world, args):
 def test_an_older_engine_gets_only_what_it_knows(world):
     installed(world)
     engine = world.github / "tools" / "kata_install.py"
-    engine.write_text(ENGINE.replace("# _hosts_here --set-source\n", ""), encoding="utf-8")
+    engine.write_text(ENGINE.replace("_hosts_here", "").replace("--set-source", "--other"), encoding="utf-8")
     plain_git(world.github, "commit", "-qam", "older")
     done = world.run()
     assert done.returncode == 0 and world.calls() == [["1", "--platform", "claude"]]
@@ -274,7 +278,7 @@ def test_an_older_engine_gets_only_what_it_knows(world):
 def test_with_json_only_the_engine_writes_to_stdout(world):
     for _ in ("new", "again"):
         done = world.run("--json")
-        assert done.returncode == 0 and done.stdout == "" and "kata-install" in done.stderr
+        assert done.returncode == 0 and done.stdout == "" and "kata-install" in done.stderr and "could not export" not in done.stderr
 
 
 def test_a_failed_uv_sync_is_said_and_the_engine_decides(world):
