@@ -249,6 +249,21 @@ def test_b4_a_new_copy_that_another_start_takes_for_a_dead_one_is_made_again(pro
     assert copy.remove()
 
 
+def test_b10_a_path_of_more_than_260_characters_is_copied_measured_restored_and_deleted(project):
+    deep = project / "/".join(["a-folder-with-a-rather-long-name-for-a-test"] * 6)
+    os.makedirs(project_copy.long_path(deep))
+    with open(project_copy.long_path(deep / "file.txt"), "w") as file:
+        file.write("x" * 5000)
+    copy = make(project)
+    there = project_copy.long_path(copy.root / deep.relative_to(project) / "file.txt")
+    assert len(there) > 260 and os.path.getsize(there) == 5000 and project_copy.size(copy.holder) > 5000
+    with open(there, "w") as file:
+        file.write("changed")
+    assert copy.restore() and os.path.getsize(there) == 5000
+    assert copy.remove() and copies(project) == []
+    assert project_copy.delete_folder(project / "a-folder-with-a-rather-long-name-for-a-test")
+
+
 # copies of dead processes
 
 HOLD = """

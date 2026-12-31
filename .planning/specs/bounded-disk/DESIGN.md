@@ -141,3 +141,17 @@ Two more reviewers attacked the finished code. All of this was seen in experimen
 | In the first real run with Rust a worker had put two small files into `target`, and 28 MB of output stayed because of them | B1 judges each entry by itself |
 
 Known and accepted: a program that a test started and left running can still write into a copy that the next proof uses. A red baseline is caught; a change that stays green is not.
+
+## 7. Measured in real runs
+
+macOS, `codex exec`, unattended, one message each, three projects of four tasks with up to three at once. A program listed all folders of the runs every three seconds.
+
+| | Rust, first build | Python | Rust, after the fix for stray files |
+|---|---|---|---|
+| Most folders at once (tasks, integration and checks) | 4 | 3 | 4 |
+| Most bytes in them | 110 MB | 0.1 MB | 38 MB |
+| Checks in a folder of their own, never two at once | 8 | 15 | 8 |
+| Worktrees, check folders and copies after `krun close` | 1 worktree, 28 MB | none | none |
+| Record of the run | 688 KB | 272 KB | 620 KB |
+
+The folders of the first three tasks were gone before the fourth one began. Not measured: a project with gigabytes of build output, and Windows.

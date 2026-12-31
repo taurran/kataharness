@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import errno
 import json
+import os
 import shutil
 import tarfile
 from pathlib import Path
@@ -33,6 +34,7 @@ import krun_worktree as kw
 from krun_env import Refusal
 
 GB = disk_space.GB
+windows = pytest.mark.skipif(os.name != "nt", reason="only Windows keeps open files")
 TAG = "Signature: 8a477f597d28d172789f06886806bc55\n"
 BUILDS = {".gitignore": IGNORE[".gitignore"] + "target/\n", "Cargo.toml": "[package]\n"}
 
@@ -210,6 +212,29 @@ def test_b10_windows_a_stop_between_the_two_renames_is_taken_back(tmp_path, monk
     path.rename(krun_disk._aside(path))
     removed = kit.start("T2", tidy=True)["removed"]
     assert removed[0]["path"] == str(path) and not path.exists() and not krun_disk._aside(path).exists()
+
+
+@windows
+def test_b10_windows_an_open_file_keeps_the_whole_worktree_until_it_is_closed(tmp_path):
+    kit = Kit(tmp_path, TWO, landed=("T1",))
+    path = kit.path("T1")
+    before = everything(path)
+    with open(path / "T1.txt", "rb"):
+        kept = kit.start("T2", tidy=True)["kept"]
+        assert kept[0]["path"] == str(path) and "still in use" in kept[0]["why"]
+    assert everything(path) == before
+    kit.do(lambda run: kw.remove_finished(run))
+    assert not path.exists() and str(path) not in kit.listed()
+
+
+@windows
+def test_b10_windows_an_open_file_keeps_its_build_folder_whole(tmp_path):
+    kit = Kit(tmp_path, ONE, files=BUILDS)
+    build(kit.repo)
+    with open(kit.repo / "target" / "debug" / "big", "rb"):
+        shrunk = krun_disk.shrink(kit.repo, kit.repo, token=kit.deps.token)
+        assert shrunk.folders == () and "still in use" in shrunk.why and (kit.repo / "target" / "CACHEDIR.TAG").exists()
+    assert krun_disk.shrink(kit.repo, kit.repo, token=kit.deps.token).folders == ("target",) and not (kit.repo / "target").exists()
 
 
 def test_b2_an_error_while_removing_is_a_reason_and_the_request_goes_on(tmp_path, monkeypatch):

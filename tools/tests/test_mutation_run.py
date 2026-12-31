@@ -887,6 +887,7 @@ def test_bc_9_without_the_variables_nothing_is_different(tmp_path, no_kata):
 
     expected_env = {k: v for k, v in os.environ.items() if k != "PYTEST_ADDOPTS"}
     expected_env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
+    expected_env["PYTHONDONTWRITEBYTECODE"] = "1"  # bounded-disk B3
     assert len(calls) == 2
     for cmd, kwargs, names in calls:
         copy = Path(kwargs.pop("cwd"))
