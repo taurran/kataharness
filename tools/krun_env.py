@@ -303,22 +303,23 @@ def _parts(rel: str | os.PathLike[str], os_name: str = os.name) -> tuple[str, ..
     return pure.parts
 
 
-def lies_in(path: str | os.PathLike[str], folders: Iterable[str | os.PathLike[str]]) -> bool:
+class Places:
+    """Folders with their links resolved once, for many questions to ``lies_in``. A repository can have hundreds of worktrees."""
+
+    def __init__(self, folders: Iterable[str | os.PathLike[str]]) -> None:
+        self.names = {os.path.realpath(folder) for folder in folders}
+        self.identities = {_identity(real) for real in self.names} - {None}
+
+
+def lies_in(path: str | os.PathLike[str], folders: Iterable[str | os.PathLike[str]] | Places) -> bool:
     """True when ``path``, with links resolved, is one of ``folders`` or below one.
 
     Folders are also compared by identity, because a file system may accept another spelling of the
     same name (letter case, Unicode form).
     """
-    names, identities = set(), set()
-    for folder in folders:
-        real = os.path.realpath(folder)
-        names.add(real)
-        identities.add(_identity(real))
+    places = folders if isinstance(folders, Places) else Places(folders)
     real_path = Path(os.path.realpath(path))
-    identities.discard(None)
-    return any(
-        str(level) in names or _identity(level) in identities for level in (real_path, *real_path.parents)
-    )
+    return any(str(level) in places.names or _identity(level) in places.identities for level in (real_path, *real_path.parents))
 
 
 def _identity(path: str | os.PathLike[str]) -> tuple[int, int] | None:
@@ -718,7 +719,7 @@ def program_path(record: Mapping, *, environ: Mapping[str, str] | None = None) -
     entry that leads into the project. The operator named the first ones, so they win (AM-91).
     """
     inherited = (os.environ if environ is None else environ).get("PATH", "")
-    folders = project_folders(record["main"]["path"], record)
+    folders = Places(project_folders(record["main"]["path"], record))
     entries = [*(record.get("programDirs") or ()), *inherited.split(os.pathsep)]
     kept = [entry for entry in dict.fromkeys(entries) if os.path.isabs(entry) and not lies_in(entry, folders)]
     if not kept:  # an empty PATH would mean the current folder
@@ -733,7 +734,7 @@ def find_program(
     if name in ("", ".", "..") or set(name) & set('/\\:'):
         raise ValueError(f"not a plain program name: {name!r}")
     environ = os.environ if environ is None else environ
-    folders = project_folders(record["main"]["path"], record)
+    folders = Places(project_folders(record["main"]["path"], record))
     endings = [""]
     if os_name == "nt" and not PureWindowsPath(name).suffix:
         endings = [end for end in environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";") if end]

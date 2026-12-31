@@ -496,6 +496,22 @@ def test_a_damaged_history_keeps_only_its_own_worktree(tmp_path):
     assert found["damaged"]["reasons"] == ["unreadable"] and kit.listed() == {"damaged"}
 
 
+def test_a_history_with_a_hole_does_not_speak_for_the_others(tmp_path):
+    """All histories are asked together. When that fails, each is asked by itself."""
+    kit = Kit(tmp_path)
+    reset, holed, fine = kit.add("a-reset"), kit.add("b-holed"), kit.add("c-fine")
+    for path in (reset, fine):
+        kit.commit(path, f"{path.name}.txt")
+        plain_git(path, "reset", "-q", "--hard", "HEAD~1")
+    plain_git(kit.repo, "branch", "known", plain_git(fine, "rev-parse", "HEAD@{1}"))
+    text = plain_git(kit.repo, "cat-file", "commit", "HEAD").replace("author", f"parent {'12' * 20}\nauthor", 1)
+    (kit.top / "commit").write_text(text + "\n", encoding="utf-8", newline="\n")
+    broken = plain_git(kit.repo, "hash-object", "-t", "commit", "-w", "--literally", str(kit.top / "commit"))
+    with open(kit.common / "worktrees" / "b-holed" / "logs" / "HEAD", "a", encoding="utf-8", newline="\n") as file:
+        file.write(f"{broken} {plain_git(holed, 'rev-parse', 'HEAD')} Test <test@example.invalid> 1767323045 +0000\treset\n")
+    assert {name: one["reasons"] for name, one in kit.plan().items()} == {"a-reset": ["history"], "b-holed": ["unreadable"], "c-fine": []}
+
+
 def test_a_head_that_cannot_be_read_keeps_only_its_own_worktree(tmp_path):
     kit = Kit(tmp_path)
     for name in ("broken", "missing", "fine"):
