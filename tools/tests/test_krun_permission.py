@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import sys
+import time
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
@@ -91,6 +93,10 @@ def test_c2_preflight_says_which_way_is_possible_before_anything_is_chosen(fresh
     assert answer.json["data"]["stages"] == {"installed": True, "repoReady": True, "compatible": True, "authorized": False, "started": False, "completed": False}
     assert [way["reviewedBy"] for way in answer.json["data"]["permissions"] if way["compatible"]] == ["nobody", "nobody"]
     answer, possible = ways(policy="never")  # never asks, and has a sandbox: nothing fits
+    write(fresh.repo / "kata.config", "{")
+    assert ways()[0].json["data"]["stages"]["repoReady"] is False
+    (fresh.repo / "kata.config").unlink()
+    answer, possible = ways(policy="never")
     assert possible == [] and answer.json["data"]["stages"]["compatible"] is False
     assert answer.json["notes"][0].startswith("No run can start in this session as it is.") and "Approve for me" in answer.json["notes"][0]
 
@@ -120,6 +126,10 @@ def test_c3_a_codex_that_does_not_answer_is_stopped_and_counts_as_not_read(fresh
     monkeypatch.setattr(krun_permission, "LIMITS_WAIT", 0.3)
     program = write(fresh.top / "silent", "#!/bin/sh\nexec sleep 60\n", 0o755)
     assert krun_permission.read_limits(str(program), fresh.top, dict(os.environ), "posix") == Limits()
+    held = write(fresh.top / "held", f"#!{sys.executable}\nimport subprocess, sys\nsubprocess.Popen(['sleep', '20'], start_new_session=True)\nsys.stdin.read()\n", 0o755)
+    monkeypatch.setattr(krun_env, "STOP_WAIT", 0.3)
+    before = time.monotonic()
+    assert krun_permission.read_limits(str(held), fresh.top, dict(os.environ), "posix") == Limits() and time.monotonic() - before < 10
     assert krun_permission.read_limits(str(fresh.top / "absent"), fresh.top, dict(os.environ), "posix") == Limits()
 
 
@@ -184,6 +194,34 @@ def test_c4_an_answer_counts_only_for_what_was_shown(fresh, change):
     again = refused_begin(fresh, "launch", 3, deps=deps, **{**SCOPE, **change}, accept="launch=yes", shown=shown)
     assert again.json["question"]["items"] != [shown] and "does not count" in again.json["question"]["text"]
     refused_begin(fresh, "launch", 3, deps=deps, **SCOPE, accept="launch=yes")  # without what was shown
+
+
+@pytest.mark.parametrize("answer", ["no", "No.", "stop.", "don\u2019t start", "please do not start it", "not yet", "I'd rather wait"])
+def test_c4_words_that_refuse_start_nothing(fresh, answer):
+    shown, = refused_begin(fresh, "launch", 3, ask_once="").json["question"]["items"]
+    refused_begin(fresh, "operator-stopped", ask_once="", accept=f"launch={answer}", shown=shown)
+
+
+@pytest.mark.parametrize("answer", ["yes", "Yes, but do not push", "ok", "Start it", "go, no stops", "looks good"])
+def test_c4_a_yes_with_a_condition_is_a_yes(answer):
+    assert not krun_permission.declines(answer)
+
+
+def test_c4_one_answer_starts_one_run(fresh):
+    deps = session_record(fresh, **FULL)
+    shown, = refused_begin(fresh, "launch", 3, deps=deps, **SCOPE).json["question"]["items"]
+    assert fresh.begin(deps=deps, **SCOPE, accept="launch=yes", shown=shown).exit == 0
+    assert fresh.krun("close", deps=deps).exit == 0
+    again = fresh.main("begin", *fresh.options(**SCOPE, accept="launch=yes", shown=shown), deps=deps)
+    assert (again.exit, again.code) == (3, "launch")
+
+
+def test_c4_the_commands_of_the_tests_are_shown_and_bound(fresh):
+    write(fresh.repo / "kata.config", json.dumps({"testRunners": [PYTEST]}))
+    asked = refused_begin(fresh, "launch", 3, ask_once="")
+    assert "py: " in asked.json["question"]["text"] and "-m pytest" in asked.json["question"]["text"]
+    write(fresh.repo / "kata.config", json.dumps({"testRunners": [{**PYTEST, "command": ["sh", "-c", "something else"]}]}))
+    refused_begin(fresh, "launch", 3, ask_once="", accept="launch=yes", shown=asked.json["question"]["items"][0])
 
 
 def test_c4_an_edit_in_between_does_not_ask_again(fresh):
@@ -278,6 +316,43 @@ def test_c5_workers_and_starts_are_held_and_the_operator_can_add(going):
     assert run("status").json["data"]["scope"]["used"]["tasks"] == 2
 
 
+def test_c5_a_repeat_and_a_continue_count(going):
+    run = going(max_tasks="2").frozen()
+    for more in ((), ("--continue",)):
+        run("task-start", "--task", "T1", *more)
+        run("task-stopped", "--task", "T1")
+    assert run("status").json["data"]["scope"]["used"]["tasks"] == 2
+    run("task-start", "--task", "T1", "--continue", exit=2, code="budget-used")
+
+
+def test_c5_the_number_of_workers_holds_on_claude_code_too(tmp_path, installed, capsys):  # noqa: F811
+    kit = Fresh(tmp_path, installed, capsys, host="claude", files=PROJECT)
+    write(kit.repo / PLAN_PATH, plan_text(TWO))
+    write(kit.repo / "kata.config", json.dumps({"testRunners": [PYTEST]}))
+    launched(kit, ask_once="", workers="1", goal_paused=None)
+    integration = Path(kit.record["integration"]["path"])
+    write(integration / PLAN_PATH, plan_text(TWO))
+    checked = kit.krun("start-checks", "--plan", PLAN_PATH)
+    assert checked.exit == 0, checked.text
+    plain_git(integration, "add", "-f", PLAN_PATH)
+    plain_git(integration, "commit", "-q", "-m", f"freeze\n\nKata-Run: {kit.run_id}\nKata-Kind: freeze")
+    assert kit.krun("record-commit", "--kind", "freeze", "--commit", plain_git(integration, "rev-parse", "HEAD")).exit == 0
+    assert kit.krun("task-start", "--task", "T1").exit == 0
+    assert kit.krun("task-start", "--task", "T2").code == "no-free-slot"
+
+
+def test_c5_contracts_and_seeds_lie_in_the_paths_too(going):
+    run = going()
+    run("start-checks", "--plan", PLAN_PATH)
+    integration = Path(run.kit.record["integration"]["path"])
+    for name in ("other/package.json", "contracts/c/x.py", "lib/package.json"):
+        write(integration / name, "{}\n")
+    for name in ("other/package.json", "contracts/c/x.py"):
+        run("commit", "--kind", "freeze", "--from-main", PLAN_PATH, "--file", name, *MESSAGE, exit=2, code="not-in-kind")
+        (integration / name).unlink()
+    run("commit", "--kind", "freeze", "--from-main", PLAN_PATH, "--file", "lib/package.json", *MESSAGE)
+
+
 def test_c5_the_hours_are_held(going):
     run = going(max_tasks=None, max_hours="2").frozen()
     run.deps = replace(run.deps, now=lambda: NOW + timedelta(hours=2))
@@ -317,6 +392,21 @@ def test_c6_a_sandbox_that_was_opened_during_the_run_is_noticed(tmp_path, instal
     shown = kit.krun("status", deps=opened).json["data"]["permission"]["shown"]
     assert kit.krun("choice", "--kind", "permission", "--name", "automatic", "--shown", shown, "--answer", "I know", deps=opened).exit == 0
     assert kit.krun("status", deps=opened).json["data"]["permission"]["fits"]
+
+
+def test_c6_a_network_that_was_opened_during_the_run_is_noticed(tmp_path, installed, capsys):  # noqa: F811
+    kit = Fresh(tmp_path, installed, capsys, files=PROJECT)
+    deps = session_record(kit)
+    assert kit.begin(deps=deps).exit == 0
+    kit.edit(lambda record: record["approval"].update(network="allowed"))
+    assert kit.krun("status", deps=deps).json["data"]["permission"]["fits"]
+    kit.edit(lambda record: record["approval"].update(network="blocked"))
+    path, = (kit.top / "codex" / "sessions").rglob("*.jsonl")
+    write(path, path.read_text().replace('"type": "workspace-write"', '"type": "workspace-write", "network_access": true'))
+    seen = kit.krun("status", deps=deps).json["data"]["permission"]
+    assert [one["code"] for one in seen["problems"]] == ["network-opened"]
+    assert kit.krun("choice", "--kind", "permission", "--name", "automatic", "--shown", seen["shown"], "--answer", "I opened it", deps=deps).exit == 0
+    assert kit.krun("status", deps=deps).json["data"]["permission"]["fits"]
 
 
 def test_c6_nobody_accepts_a_change_in_an_unattended_run(going):

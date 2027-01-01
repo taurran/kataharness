@@ -93,7 +93,7 @@ Kata reads each Markdown file itself. Write these rules into the brief of each t
 - A task that depends on another repeats each open point of it in its own `Uncertainty`, or marks it there as `resolved:` with the reason. So no doubt disappears on the way to the synthesis.
 - A link to another file of the project leads to a file that exists.
 
-Files that steer agents (`AGENTS.md`, `CLAUDE.md`, `SKILL.md`) are not documents here. Whether a source really says what the text claims stays with the evaluator.
+Each file that a task owns is named in its entry, also an image or a table. Files that steer agents or builds (`AGENTS.md`, `CLAUDE.md`, `SKILL.md`, folders that begin with a dot, `requirements.txt`) are not documents here. Whether a source really says what the text claims stays with the evaluator.
 
 **Files of Git hooks, when Codex builds.** A task may own the hook files themselves, but not other files in the hook folder that
 they call: the plan is refused otherwise. The run uses the hooks as they were at its start, so no task can rely on a hook that this run changes.

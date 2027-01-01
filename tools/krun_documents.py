@@ -29,11 +29,15 @@ TEXTS = (".md", ".markdown")
 OTHERS = (".rst", ".adoc", ".txt", ".csv", ".bib", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".pdf")
 #: These steer agents, so they are never only a document.
 INSTRUCTIONS = ("agents.md", "agents.override.md", "claude.md", "claude.local.md", "gemini.md", "skill.md")
+#: Text files that decide what is installed, built or crawled.
+_BUILD = re.compile(r"(.*requirements.*|.*constraints.*|cmakelists|robots)\.txt")
 
 _HEADING = re.compile(r" {0,3}(#{1,6})[ \t]+(.*?)[ \t#]*$")
 _FENCE = re.compile(r" {0,3}(```+|~~~+)")
-_SOURCE = re.compile(r"\[(S[A-Za-z0-9._-]*)\]")
-_DEFINED = re.compile(r"[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+|\|[ \t]*)?\[(S[A-Za-z0-9._-]*)\](?!\()[:|\s]*(.*)")
+_SOURCE = re.compile(r"\[(S[A-Za-z0-9._-]*)\](?!\()")
+_LINKED = re.compile(r"\[(S[A-Za-z0-9._-]*)\]\(")
+_DEFINED = re.compile(r"[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+|\|[ \t]*)?(?:\*\*|__)?\[(S[A-Za-z0-9._-]*)\](?:\*\*|__)?[:|\s]*(.*)")
+_CODE = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")
 _OPEN = re.compile(r"\[(U-[A-Za-z0-9._-]+)\]")
 _LINK = re.compile(r"\]\(\s*(?:<([^>]*)>|([^)\s]+))")
 
@@ -47,7 +51,7 @@ def refuse_unusable(plan: Plan) -> None:
     other = [task for task, entries in plan.verify.items() if not entries or any("documents" not in one for one in entries)]
     if other:
         raise Refusal("documents-only", f"this run starts no test or build, so verify of each task is a list of documents: {', '.join(other)}", other)
-    missed = [entry for task in plan.tasks for entry in plan.ownership[task] if entry.endswith(TEXTS) and entry not in checked(plan, [task])]
+    missed = [entry for task in plan.tasks for entry in plan.ownership[task] if entry not in checked(plan, [task])]
     if missed:
         raise Refusal("documents-only", f"verify must name every document that a task owns. Missing: {', '.join(missed)}", missed)
     if plan.installs:
@@ -56,7 +60,12 @@ def refuse_unusable(plan: Plan) -> None:
 
 def _is_document(entry: str) -> bool:
     path = PurePosixPath(entry)
-    return not entry.endswith("/") and path.suffix.lower() in (*TEXTS, *OTHERS) and path.name.lower() not in INSTRUCTIONS and not path.parts[0].startswith(".git")
+    steers = any(part.startswith(".") and part != ".planning" for part in path.parts) or path.name.lower() in INSTRUCTIONS or _BUILD.fullmatch(path.name.lower())
+    return not entry.endswith("/") and path.suffix.lower() in (*TEXTS, *OTHERS) and not steers
+
+
+def _is_text(path: str) -> bool:
+    return path.lower().endswith(TEXTS)
 
 
 def checked(plan: Plan, tasks: Iterable[str]) -> list[str]:
@@ -85,7 +94,7 @@ def _read(root: Path, path: str) -> str | None:
 
 
 def _document(root: Path, plan: Plan, task: str, path: str, text: Callable[[str], str | None]) -> list[str]:
-    if not path.endswith(TEXTS):
+    if not _is_text(path):
         try:
             return [] if krun_env.read_in(root, path) else ["it is empty"]
         except (OSError, Refusal):
@@ -96,21 +105,31 @@ def _document(root: Path, plan: Plan, task: str, path: str, text: Callable[[str]
     if not content.strip():
         return ["it is empty"]
     body, sections = _split(content)
-    return [*_sources(body, sections.get("sources")), *_uncertainty(plan, task, sections, text), *_links(root, path, content)]
+    return [*_sources(body, sections.get("sources")), *_uncertainty(plan, task, sections, text), *_links(root, path, _prose(content))]
 
 
-def _split(text: str) -> tuple[str, dict[str, str]]:
-    """The text outside the two sections, and each of them. A heading in a code block is none."""
-    sections: dict[str, list[str]] = {}
-    body: list[str] = []
-    name, level, fence = None, 0, ""
+def _prose(text: str) -> str:
+    """The text without code blocks and code in a line."""
+    kept, fence = [], ""
     for line in text.split("\n"):
         mark = _FENCE.match(line)
         if mark and not fence:
             fence = mark[1]
-        elif mark and mark[1].startswith(fence):
-            fence = ""
-        heading = None if fence or mark else _HEADING.match(line)
+        elif fence:
+            if mark and mark[1].startswith(fence) and not line[mark.end():].strip():
+                fence = ""
+        else:
+            kept.append(_CODE.sub("", line))
+    return "\n".join(kept)
+
+
+def _split(text: str) -> tuple[str, dict[str, str]]:
+    """The prose outside the two sections, and each of them. Code is left out: what it holds is no heading, source or open point."""
+    sections: dict[str, list[str]] = {}
+    body: list[str] = []
+    name, level = None, 0
+    for line in _prose(text).split("\n"):
+        heading = _HEADING.match(line)
         if heading and (name is None or len(heading[1]) <= level):
             word = re.sub(r"^[\d.)\s]+", "", heading[2]).strip(" *_:").casefold()
             name = {"source": "sources", "uncertainties": "uncertainty"}.get(word, word)
@@ -126,7 +145,7 @@ def _sources(body: str, section: str | None) -> list[str]:
     if section is None:
         return ["it has no section Sources"]
     defined = {found[1]: found[2].strip(" |") for line in section.split("\n") if (found := _DEFINED.match(line))}
-    cited = set(_SOURCE.findall(body))
+    cited = {*_SOURCE.findall(body), *(name for name in _LINKED.findall(body) if name in defined)}  # [Setup](a.md) is only a link
     found = [f"the source {name} says nothing about where it is" for name, where in defined.items() if not where]
     if unknown := sorted(cited - set(defined)):
         found.append(f"it cites {', '.join(unknown)}, which Sources does not list")
@@ -142,9 +161,9 @@ def _uncertainty(plan: Plan, task: str, sections: Mapping[str, str], text: Calla
     if not section.strip():
         return ["its section Uncertainty is empty. Say what is not certain, or that nothing is open"]
     here = set(_OPEN.findall(section))
-    before = {name: other for other in plan.depends_on[task] for path in checked(plan, [other]) if path.endswith(TEXTS) for name in open_points(text(path) or "")}
+    before = {name: other for other in plan.depends_on[task] for path in checked(plan, [other]) if _is_text(path) for name in open_points(text(path) or "")}
     # Every document of the task may carry a part of them.
-    carried = here.union(*(_OPEN.findall(_split(text(path) or "")[1].get("uncertainty", "")) for path in checked(plan, [task]) if path.endswith(TEXTS)))
+    carried = here.union(*(_OPEN.findall(_split(text(path) or "")[1].get("uncertainty", "")) for path in checked(plan, [task]) if _is_text(path)))
     found = [f"the open point {name} of {other} is gone. Carry it on in Uncertainty, or say there how it was resolved" for name, other in sorted(before.items()) if name not in carried]
     foreign = sorted(name for name in here if name not in before and not name.startswith(f"U-{task}-"))
     if foreign:

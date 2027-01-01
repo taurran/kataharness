@@ -452,7 +452,7 @@ Do these in this order. Preconditions 0 to 2 and 4 come first; the steps below s
    It also says that the chat must not have an active `/goal` or persistent mode, which could restart work past a stop. The yes covers that.
 
    - `--approval`: `automatic` (the host decides about requests), `on-the-spot` (the operator does) or `full-access` (Codex only: nobody reviews and there is no sandbox). Take `full-access`
-     only if the operator wants it. It needs `--path` for each file or folder that the plan owns, and `--max-tasks` or `--max-hours`: for example the number of tasks plus one repeat for each three.
+     only if the operator wants it. It needs `--path` for each file or folder that the plan owns, and `--max-tasks` or `--max-hours`: each start counts, also a repeat or `--continue`, so name about twice the number of tasks. Contracts and package seeds of the freeze commit must lie in the paths too.
    - `--unattended` instead of `--attended` only if the operator said that they will be away; `--push-block no` only if they want none. `--workers <n>` if fewer should run at once.
    - `--work documents` if every task writes only documents (Codex only, `kata-plan` § *Documents*). No project test or build runs then.
    - The absolute folder for `--worktree-root` belongs to this run alone, because `integration` and the tasks lie directly in it: for example `<main>/.kata/worktrees/<name>`.

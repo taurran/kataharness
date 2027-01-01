@@ -798,8 +798,9 @@ def preflight(repo: Path, known: Mapping, args: argparse.Namespace, deps: Deps) 
             notes.append(_unprotected(info.sandbox_mode))
     try:
         config = krun_record.config_in(repo)
+        readable = True
     except Refusal as refusal:
-        config = {}
+        config, readable = {}, False
         notes.append(f"{refusal.message}. Until then begin is refused.")
     ways = krun_permission.ways(args.host, info, krun_permission.limits_for(info, known, krun_env.common_dir(repo), deps), config)
     possible = [way for way in ways if way["compatible"]]
@@ -836,7 +837,7 @@ def preflight(repo: Path, known: Mapping, args: argparse.Namespace, deps: Deps) 
         "codexVersion": version, "approvals": APPROVALS, "free": free, "oldWorktrees": old, "permissions": ways,
         "stages": {
             "installed": True, "compatible": bool(possible),
-            "repoReady": not (args.host == "codex" and (hidden or version is None)) and not any("codex" in (args.host, run["host"]) for run in runs),
+            "repoReady": readable and not (args.host == "codex" and (hidden or version is None)) and not any("codex" in (args.host, run["host"]) for run in runs),
             "authorized": False, "started": any(run["thisSession"] for run in runs), "completed": False,
         },
     }, notes=(*notes, *LIMITS, *(CODEX_LIMITS if args.host == "codex" else ())))
@@ -995,7 +996,9 @@ def _launch(repo: Path, args: argparse.Namespace, session: str | None, start: Ma
             ignored: bool, obstacle: krun_env.Problem | None, state: krun_fingerprint.MainState) -> krun_permission.Launch:
     """Everything that the operator decides at the start, from the same facts that begin uses (continuous-runs C4)."""
     wanted = args.push_block == "yes"
-    one = krun_permission.Launch([args.host, session, args.slug, bool(args.codex_builds), args.worktree_root])
+    # An answer starts one run: the next one finds another list of runs. And what the checks start may not change behind the text.
+    runs = sorted(folder.name for folder in krun_record._run_folders(krun_env.common_dir(repo)))
+    one = krun_permission.Launch([args.host, session, args.slug, bool(args.codex_builds), args.worktree_root, runs, config])
     one.add(f"Project: {repo}, from {start['ref'] or 'commit'} at {start['commit'][:12]}.", f"{repo} {start['commit']}")
     krun_permission.describe(one, host=args.host, way=args.approval, attended=args.attended, info=info, scope=scope, config=config,
                              push_block=wanted and obstacle is None)
@@ -1015,6 +1018,8 @@ def _ask_once(answers: Mapping[str, str], launch: krun_permission.Launch, shown:
         again = "Something in it is not as it was when the operator answered, so the answer does not count for this. " if shown else ""
         raise Question("launch", f"{again}{launch.text}", ("start", "stop"), (launch.shown,))
     _ask(answers, "launch", launch.text, ("start", "stop"), (launch.shown,))
+    if krun_permission.declines(answers["launch"]):
+        raise Refusal("operator-stopped", f"the operator's answer is {answers['launch']!r}, so no run was started. If that was a yes, ask again", ("launch",))
 
 
 def _start_from(repo: Path, given: str) -> dict:

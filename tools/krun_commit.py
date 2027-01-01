@@ -31,6 +31,7 @@ import krun_checks
 import krun_env
 import krun_fingerprint
 import krun_hooks
+import krun_permission
 import krun_plan
 import krun_record
 import krun_resume
@@ -75,7 +76,7 @@ _SEEDS = frozenset({
 })
 #: The same as ``FILES["freeze"]``, for whoever put a document elsewhere.
 _FREEZE_PLACES = (". The design and the plan belong in .planning/specs/<name>/, the decisions in .planning/DECISIONS.md, the glossary in CONTEXT.md, "
-                  "decision records in docs/adr/, contracts in contracts/")
+                  "decision records in docs/adr/, contracts in contracts/. In a run with set paths, contracts and package files must lie in those; a documents run has none")
 _KATA_LINES = (".kata", ".kata/", "/.kata", "/.kata/")
 _SUPERSEDE = re.compile(r"([A-Za-z0-9._-]+)@([0-9a-f]{8,64})")
 #: The folder with the installed copy of Kata, or its checkout.
@@ -659,11 +660,14 @@ def _kind_files(run: Run, kind: str, parent: str, contract: str | None) -> Calla
     is_new = (krun_record.config(run).get("target") or {}).get("kind", "greenfield") == "greenfield"
 
     def allowed(name: str) -> bool:
+        last = name.rpartition("/")[2]
+        if name.startswith("contracts/") or last in _SEEDS or last in krun_fingerprint.LOCKFILES:  # code, not a document of Kata
+            if krun_permission.writes_documents(run) or not krun_permission.within(run, name):
+                return False
         if any(pattern.fullmatch(name) for pattern in patterns) or name == ".gitignore":
             return True
         if name == "AGENTS.md":  # only one that the grill of this run created
             return name not in start
-        last = name.rpartition("/")[2]
         return is_new and name not in before and (last in _SEEDS or last in krun_fingerprint.LOCKFILES)
     return allowed
 

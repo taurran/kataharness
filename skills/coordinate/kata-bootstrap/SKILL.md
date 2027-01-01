@@ -3,7 +3,7 @@ name: kata-bootstrap
 description: >-
   Pre-loop configurator and on-ramp: evaluate readiness (via kata-readiness), infer run-shape + mode +
   grill-depth + delivery from the goal, state the plan in plain language, surface one dial for how careful
-  and how often to check in, then write kata.config and launch the loop. Re-entrant — reads an existing
+  to be, then write kata.config and launch the loop. Re-entrant — reads an existing
   config to reconfigure. Invoke to start or reconfigure any kata run.
 license: Apache-2.0
 version: 0.9.0
@@ -109,11 +109,11 @@ confirms, corrects, or continues — not reads a config form.
 **Do not present a config form.** State the inferred plan as outcomes. The human edits it in plain language;
 the configuration follows from the edit.
 
-## Phase 1.5 — the one dial: how careful / how often (WS-3 L5)
+## Phase 1.5 — the one dial: how careful (WS-3 L5)
 
 Surface **exactly one** plain question:
 
-> *"How careful and how often should I check in with you?"*
+> *"How careful should I be? I work through to the end either way. Tell me if you want to look at it after each wave or sprint."*
 
 Offer **three named positions** (recommendation highlighted based on the inferred plan):
 

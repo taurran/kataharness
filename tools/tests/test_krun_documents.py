@@ -43,6 +43,8 @@ def found(tmp_path: Path, text: str | bytes, task: str = "a", tasks=CHAIN) -> li
     study("A", open_points="- [U-a-1] the number in [S1] is from 2019"),
     study("A").replace("## Sources", "### 7. Sources").replace("## Uncertainty", "## Uncertainties"),
     study("A") + "\n## Next\n\nMore [S1].\n",
+    study("A", "It holds [S1]. [Setup](../docs/a.md) is a link, and `[S9]` and `[x](gone.md)` are code.\n\n```\n[S8] [x](gone.md)\n```"),
+    study("A", "It holds [S1](#sources) and [S2].", "- [S1](https://example.com) a page\n- **[S2]** a book"),
     study("A", "It holds [S1], see [b](../docs/a.md#part), [web](https://example.com/x) and [here](#sources)."),
 ])
 def test_c7_a_document_with_sources_and_uncertainty_passes(tmp_path, text):
@@ -83,6 +85,8 @@ def test_c7_an_open_point_is_carried_on_until_it_is_resolved(tmp_path):
     ({"ownership": ["AGENTS.md"], "verify": [{"documents": ["AGENTS.md"]}]}, "not-a-document"),
     ({"ownership": ["x/SKILL.md"], "verify": [{"documents": ["x/SKILL.md"]}]}, "not-a-document"),
     ({"ownership": [".github/a.md"], "verify": [{"documents": [".github/a.md"]}]}, "not-a-document"),
+    *[({"ownership": [name], "verify": [{"documents": [name]}]}, "not-a-document") for name in ("requirements-dev.txt", "x/CMakeLists.txt", ".claude/agents/x.md", "x/.cursor/rules/y.md")],
+    ({"ownership": ["a.md", "b.csv"], "verify": [{"documents": ["a.md"]}]}, "documents-only"),
     ({"ownership": ["a.md"], "verify": [{"command": "true"}]}, "documents-only"),
     ({"ownership": ["a.md", "b.md"], "verify": [{"documents": ["a.md"]}]}, "documents-only"),
     ({"ownership": ["a.md"], "verify": [{"documents": ["a.md"]}], "installs": True}, "documents-only"),
@@ -91,6 +95,12 @@ def test_c7_a_documents_run_takes_no_other_work(task, code):
     with pytest.raises(Refusal) as refusal:
         krun_documents.refuse_unusable(krun_plan.parse_plan(plan_text({"T1": task}), PLAN_PATH))
     assert refusal.value.code == code
+
+
+def test_c7_the_ending_counts_in_any_case(tmp_path):
+    tasks = {"a": {"ownership": ["docs/A.MD"], "verify": [{"documents": ["docs/A.MD"]}]}}
+    write(tmp_path / "docs" / "A.MD", "x")
+    assert len(krun_documents.problems(tmp_path, krun_plan.parse_plan(plan_text(tasks), PLAN_PATH), ["a"])) == 2
 
 
 @pytest.mark.parametrize("entry", [{"documents": []}, {"documents": ["../a.md"]}, {"documents": ["a.md"], "command": "x"}, {"documents": "a.md"}])
@@ -154,4 +164,4 @@ def test_c7_three_studies_a_synthesis_and_a_handoff_from_one_answer_to_close(tmp
     do("sweep")
     do("close")
     status = do("status")
-    assert status["stages"]["completed"] is True and status["scope"]["used"]["tasks"] == 5 and status["open"] is False
+    assert status["stages"]["completed"] is True and status["scope"]["used"]["tasks"] == 6 and status["open"] is False

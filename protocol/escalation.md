@@ -37,7 +37,7 @@ frontier: the failing worker writes an escalation payload (kind per the usual cl
 `orchestrator-resolvable`, or `human-required` if the frontier is truly blocked), and the existing async
 park/drain/hard-wait path (D51/D52) applies. **Never** present a red sprint as a clean boundary stop: the
 boundary protocol assumes a green gate as its precondition (sprint-cadence §10 T4). Only once the sprint is
-green does `kata-sprint` compose the report + boundary handoff and stop.
+green does `kata-sprint` compose the report + boundary handoff, and then go on or, if the operator asked for stops, stop.
 
 ## Thrash → re-plan-candidate routing (fix-loop-hardening, L3/L6)
 

@@ -13,6 +13,7 @@ import ctypes
 import errno
 import hashlib
 import os
+import queue
 import re
 import secrets
 import shlex
@@ -198,27 +199,38 @@ def converse(argv: Iterable[str | os.PathLike[str]], first: bytes, reply: Callab
     """Start a program that answers line by line, and stop it with its group at the end.
 
     ``first`` is sent at once. ``reply`` gets each line of its output and returns what to send, or None when it has heard enough. The input stays
-    open until then, because some programs leave without an answer when it closes. After ``timeout`` the program is stopped, and its output ends.
+    open until then, because some programs leave without an answer when it closes. It never takes much longer than ``timeout``.
     """
     proc = subprocess.Popen([os.fspath(part) for part in argv], cwd=cwd, env=dict(env), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.DEVNULL, **group_kwargs(os_name))
-    late = threading.Timer(timeout, stop_group, (proc, os_name))
-    late.daemon = True
-    late.start()
+    lines: queue.SimpleQueue[bytes] = queue.SimpleQueue()
+
+    def read() -> None:
+        with suppress(OSError, ValueError):
+            for line in proc.stdout:
+                lines.put(line)
+        lines.put(b"")
+
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
+    deadline = time.monotonic() + timeout
     try:
         _send(proc, first)
-        for line in proc.stdout:
+        while line := lines.get(timeout=max(0.0, deadline - time.monotonic())):
             answer = reply(line)
             if answer is None:
                 return
             _send(proc, answer)
+    except queue.Empty:
+        return
     finally:
-        late.cancel()
         stop_group(proc, os_name)
         with suppress(OSError):
             proc.stdin.close()
-        proc.stdout.close()
         proc.wait()
+        reader.join(STOP_WAIT)
+        if not reader.is_alive():  # a program that left the group may still hold the pipe, and closing would wait for it
+            proc.stdout.close()
 
 
 def _send(proc: subprocess.Popen, data: bytes) -> None:

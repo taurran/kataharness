@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -164,8 +165,10 @@ def _look(run: Run) -> tuple[dict, SessionInfo, Limits | None]:
         problems = judge(host, chosen["chosen"], run.record["attended"], info, limits, krun_record.config(run))[1]
         if chosen["chosen"] != FULL and info.sandbox_mode == FULL_ACCESS != chosen["sandboxMode"]:
             problems.append(Problem("sandbox-opened", "The session has no sandbox now. It had one, or Kata could not read it, when this was decided.", ("sandbox_mode",)))
+        if (chosen.get("network"), info.network) == ("blocked", "allowed"):
+            problems.append(Problem("network-opened", "The session allows network connections now. It did not when this was decided.", ("network_access",)))
     seen = {"chosen": chosen["chosen"], "reviewedBy": REVIEWED_BY.get(chosen["chosen"]), "then": {name: chosen.get(name, UNKNOWN) for name in now}, "now": now,
-            "fits": not problems, "problems": [{"code": one.code, "message": one.message} for one in problems], "shown": _hash([run.dir.name, run.session, now])}
+            "fits": not problems, "problems": [{"code": one.code, "message": one.message} for one in problems], "attended": run.record["attended"], "shown": _hash([run.dir.name, run.session, now])}
     return seen, info, limits
 
 
@@ -178,6 +181,9 @@ def require(run: Run) -> None:
 
 
 def _way_on(seen: Mapping) -> str:
+    if not seen["attended"]:
+        return (f"The run was started with {seen['chosen']}, unattended, so nobody can accept another way. Nothing new starts until the operator switches the chat back. "
+                "Stopping, saving, sweeping and closing still work.")
     return (f"The run was started with {seen['chosen']}. Nothing new starts until the operator switches the chat back, or accepts another way: "
             f"krun choice --kind permission --name automatic|on-the-spot --shown {seen['shown']} --answer \"<the operator's own words>\". "
             "Stopping, saving, sweeping and closing still work.")
@@ -227,6 +233,16 @@ def scope(run: Run) -> dict:
     return run.record.get("scope") or {}
 
 
+_YES = re.compile(r"(yes|yep|yeah|y|ok|okay|start|go|sure|approved?|ja)\b")
+_NO = re.compile(r"\b(no|nope|stop|cancel|abort|don't|dont|do not|not|never|wait|nein|nicht)\b")
+
+
+def declines(answer: str) -> bool:
+    """True for words that refuse, or that do not begin with a yes and hold a no. Any other words count as the operator's yes."""
+    words = answer.casefold().replace("\u2019", "'").strip(" .!,'\"")
+    return bool(_NO.search(words)) and not _YES.match(words)
+
+
 def writes_documents(run: Run) -> bool:
     return scope(run).get("work") == "documents"
 
@@ -234,17 +250,19 @@ def writes_documents(run: Run) -> bool:
 def used(run: Run) -> dict:
     """How much of the budget is gone. Kata cannot read what a session costs."""
     started = datetime.fromisoformat(run.record["sessions"][0]["from"])
-    return {"tasks": sum(len(task["attempts"]) for task in run.record["tasks"].values()), "hours": round((run.deps.now() - started).total_seconds() / 3600, 2)}
+    attempts = [attempt for task in run.record["tasks"].values() for attempt in task["attempts"]]
+    return {"tasks": len(attempts) + sum(attempt.get("continued", 0) for attempt in attempts), "hours": round((run.deps.now() - started).total_seconds() / 3600, 2)}
 
 
-def require_budget(run: Run, *, new_attempt: bool) -> None:
+def require_budget(run: Run) -> None:
     """Refuse a start that the budget does not cover. Work that runs already is not stopped."""
     limit, gone = scope(run), used(run)
-    spent = [f"{gone['tasks']} of {limit['maxTasks']} task starts"] if new_attempt and limit.get("maxTasks") and gone["tasks"] >= limit["maxTasks"] else []
+    spent = [f"{gone['tasks']} of {limit['maxTasks']} task starts"] if limit.get("maxTasks") and gone["tasks"] >= limit["maxTasks"] else []
     spent += [f"{gone['hours']:g} of {limit['maxHours']:g} hours"] if limit.get("maxHours") and gone["hours"] >= limit["maxHours"] else []
     if spent:
-        raise Refusal("budget-used", f"the budget of this run is used up: {', '.join(spent)}. Ask the operator for more, then krun choice --kind budget "
-                      "--name tasks=<new total> or hours=<new total>. Otherwise finish what runs, and close", spent)
+        more = ("Ask the operator for more, then krun choice --kind budget --name tasks=<new total> or hours=<new total>. Otherwise finish what runs, and close" if run.record["attended"]
+                else "Nobody can raise it in an unattended run. Finish what runs, then krun close --incomplete; the operator can begin another run from its branch")
+        raise Refusal("budget-used", f"the budget of this run is used up: {', '.join(spent)}. {more}", spent)
 
 
 def extend(run: Run, name: str | None) -> None:
@@ -261,20 +279,18 @@ def extend(run: Run, name: str | None) -> None:
     run.record["scope"] = {**scope(run), place[0]: total}
 
 
+def within(run: Run, name: str) -> bool:
+    """Whether a path lies in the paths that the operator allowed. True when nothing was set."""
+    allowed = [path.rstrip("/").split("/") for path in scope(run).get("paths") or ()]
+    return not allowed or any(name.rstrip("/").split("/")[: len(path)] == path for path in allowed)
+
+
 def refuse_outside(run: Run, plan: Plan) -> None:
     """Every file of the plan must lie in the paths that the operator allowed."""
-    allowed = [path.rstrip("/").split("/") for path in scope(run).get("paths") or ()]
-    if not allowed:
-        return
-    outside = sorted(entry for owned in plan.ownership.values() for entry in owned
-                     if not any(entry.rstrip("/").split("/")[: len(path)] == path for path in allowed))
+    outside = sorted(entry for owned in plan.ownership.values() for entry in owned if not within(run, entry))
     if outside:
         raise Refusal("outside-scope", f"the plan gives tasks files outside the paths of this run ({', '.join(scope(run)['paths'])}): {', '.join(outside)}. "
                       "Change the plan, or close this run and begin one with other paths", outside)
-
-
-def workers(run: Run, usual: int) -> int:
-    return min(scope(run).get("workers") or usual, usual)
 
 
 def advisory(run: Run) -> list[str]:
@@ -344,7 +360,7 @@ def describe(launch: Launch, *, host: str, way: str, attended: bool, info: Sessi
         "as this session allows it." if way != FULL else "open. Workers are told to use it only for what the task needs."))
     for one in _advisory(info.sandbox_mode, paths, push_block):
         launch.add(f"Not enforced: {one}")
-    limits = [f"{scope['maxTasks']} task starts" if scope["maxTasks"] else "", f"{scope['maxHours']:g} hours" if scope["maxHours"] else ""]
+    limits = [f"{scope['maxTasks']} task starts, counting each repeat" if scope["maxTasks"] else "", f"{scope['maxHours']:g} hours" if scope["maxHours"] else ""]
     budget = " and ".join(one for one in limits if one)
     most = f"At most {scope['workers']} workers at once" if scope["workers"] else "As many workers at once as the host allows"
     launch.add(f"{most}. Budget: {budget or 'none set'}. Kata cannot read what the session costs.")
@@ -361,12 +377,16 @@ def _continuation(config: Mapping) -> str:
             "that is yours, a changed permission, a used-up budget or a security gate.")
 
 
+def _command(given: object) -> str:
+    return " ".join(map(str, given)) if isinstance(given, list) else str(given)
+
+
 def _checks(work: str, config: Mapping) -> str:
     scan = f"Security scan: {config.get('securityScan', 'when-available')}."
     hooks = "The project's commit hooks run, and one that fails stops its commit."
     if work == "documents":
         return f"Only documents: no project test, build or mutation proof runs. Kata checks sources, open uncertainties and links in each document. {scan} {hooks}"
     target = config.get("target")
-    names = [str(runner.get("id")) for runner in config.get("testRunners") or () if isinstance(runner, dict)]
+    names = [f"{runner.get('id')}: {_command(runner.get('command'))}" for runner in config.get("testRunners") or () if isinstance(runner, dict)]
     gate = target.get("baselineGate") if isinstance(target, dict) else None
     return f"Tests: {', '.join(names) or gate or 'none declared in kata.config yet'}. {scan} {hooks}"

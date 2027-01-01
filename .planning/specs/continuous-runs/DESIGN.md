@@ -37,28 +37,28 @@ Anything unread or different is a refusal that names the setting and the nearest
 way by itself. Full Access is never recorded as automatic review. The older ways are unchanged, also Full Access with `on-request`.
 
 **C4. One question before execution.** `begin --ask-once` puts every run-start question into one text and exits 3 with the code `launch` and a hash. The operator answers once, and
-`begin` is called again with `--accept launch="<words>" --shown <hash>`. The hash covers every line, so a change of the session, the commit, a hook or the scope in between asks
-again and says so. Full Access always uses this way. The separate questions stay for callers that do not use it.
+`begin` is called again with `--accept launch="<words>" --shown <hash>`. The hash covers every line, `kata.config` and the runs that exist, so a change of the session, the commit, a hook, a test command or the scope
+in between asks again and says so, and one answer starts one run. An answer that refuses starts nothing. Full Access always uses this way. The separate questions stay for callers that do not use it.
 
 **C5. The scope of a run.** `--path`, `--workers`, `--max-tasks`, `--max-hours` and `--work` are stored in the record as `scope`. Full Access needs `--path` and one of the two budgets.
 
 | Part | Held by |
 |---|---|
-| Allowed paths | Enforced for what reaches a commit: a plan or task that owns a file outside is refused, and `task-commit` takes only owned files. Advisory for the disk: with Full Access a program can write anywhere |
-| Workers, tasks, hours | Enforced by `task-start`. Each start counts, also a repeat. Kata cannot read what a session costs |
+| Allowed paths | Enforced for what reaches a commit: a plan or task that owns a file outside is refused, `task-commit` takes only owned files, and contracts and package seeds of a freeze must lie inside. Kata's own plan, design and report files are free. Advisory for the disk: with Full Access a program can write anywhere |
+| Workers, tasks, hours | Enforced by `task-start`. Each start counts, also a repeat and `--continue`. Kata cannot read what a session costs |
 | No push | Enforced by the push block if it is active, otherwise advisory |
 | Network, credentials, other folders | Advisory. The brief of each worker says it |
 
-The summary shows which is which. A larger budget needs the operator: `choice --kind budget`.
+The summary shows which is which. A larger budget needs the operator: `choice --kind budget`. Unattended nobody can raise it, so the run is closed with what it has.
 
-**C6. The permission is looked at again** before work starts or project code runs, and in `resume` and `status`. When it no longer fits, or the sandbox was opened since `begin`, new
+**C6. The permission is looked at again** before work starts or project code runs, and in `resume` and `status`. When it no longer fits, or the sandbox or the network was opened since `begin`, new
 work is refused with `permission-changed`; stopping, saving, sweeping and closing still work. The operator switches back, or accepts another way with `choice --kind permission`. A
 run never changes *to* `full-access`; that needs a new launch. Unattended nobody can accept, so the run waits.
 
 **C7. Document runs.** `--work documents` (Codex): every task owns only documents and has a `documents` entry in `verify`. No project test, build or mutation proof runs, and the
 summary says so. Kata reads the documents itself and starts no program for that. A document needs text, a section `Sources` in which every cited `[id]` is defined, and a section
 `Uncertainty`. An uncertainty with an id must be carried on, or marked as resolved, in the section `Uncertainty` of each task that depends on it. Instruction files (`AGENTS.md`,
-`CLAUDE.md`, `SKILL.md`) are not documents. Worktrees, hooks, scan, evaluation and closeout stay as they are. Whether a source says what the text claims is for the evaluator.
+`CLAUDE.md`, `SKILL.md`, folders that begin with a dot) and build files are not documents. Worktrees, hooks, scan, evaluation and closeout stay as they are. Whether a source says what the text claims is for the evaluator.
 
 **C8. What does not change.** Worktrees, ownership, provenance, review, one run at a time on Codex, no retry on Windows while a worker may still run, foreign hooks.
 

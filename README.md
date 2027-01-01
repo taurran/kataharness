@@ -14,9 +14,8 @@ output worth shipping is the output that's been proven right. The name *is* the 
 **Improvement Kata** — *every loop sharpens the loop.*
 
 **Easy to start.** One command installs it into the agent host you already use. *"Start a KataHarness
-run on my project"* is the whole interface — the harness asks you one plain question (*how careful,
-and how often should I check in?*) and tunes the entire run's depth, checkpoints, and cost from your
-answer. No config safari required.
+run on my project"* is the whole interface — the harness asks you one plain question (*how careful
+should I be?*), tunes the entire run's depth, checks, and cost from your answer, and then works until closeout. No config safari required.
 
 **Easy on the bill.** The loop spends models the way a good engineering lead spends senior time:
 premium judgment reserved for the hard moments — and only inside a budget you approve up front —
