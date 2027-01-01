@@ -343,6 +343,8 @@ def test_l10_task_start_returns_the_path_and_the_brief(tmp_path):
     kit = Kit(tmp_path, tasks)
     data = kit.start()
     path = kit.repo / ".kata" / "worktrees" / RUN_ID / "T1"
+    scope = data.pop("scope")
+    assert scope["advisory"] == ["Nothing blocks a push by mistake."] and "credentials" in scope["askedEachTime"]
     assert data == {
         "task": "T1", "attempt": 1, "mode": "start", "state": "running", "worker": "codex-native", "path": str(path),
         "branch": f"kata/{RUN_ID}/task/T1", "base": kit.plan_commit, "repair": None, "ownedFiles": ["a.txt", "src/"],

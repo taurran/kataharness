@@ -30,6 +30,7 @@ from pathlib import Path, PurePosixPath
 import disk_space
 import krun_disk
 import krun_env
+import krun_permission
 import krun_plan
 import krun_process
 import krun_record
@@ -936,7 +937,7 @@ def op_task_start(run: Run, args: Namespace) -> OpResult:
 
     ``data`` holds the brief: ``task``, ``attempt``, ``mode``, ``state``, ``worker``, the absolute ``path``,
     ``branch``, ``base``, ``repair``, ``ownedFiles``, ``verify``, ``buildOutputs``, ``fixesTests``, ``buildsAgainst``,
-    ``dependsOn``, ``installs``, ``planPath``, ``planCommit``; and ``removed`` and ``kept``, each a list of ``{path, why, size}``.
+    ``dependsOn``, ``installs``, ``planPath``, ``planCommit``, ``scope``; and ``removed`` and ``kept``, each a list of ``{path, why, size}``.
     A start refused with ``no-free-slot`` or ``runs-alone`` is not a failure: it can be made when another task ends.
     """
     krun_record.require_open_for_work(run)
@@ -949,6 +950,7 @@ def op_task_start(run: Run, args: Namespace) -> OpResult:
         raise BadMove(task, entry["state"], "running", f"{mode} is only for {' or '.join(_FROM[mode])}")
     last = entry["attempts"][-1] if entry["attempts"] else None
     worker = _worker(run, args.worker, last if mode == "continue" else None)
+    krun_permission.require_budget(run, new_attempt=mode != "continue")
     failed = run.record["integration"]["check"] == "failed"
     reason = args.repair if mode == "repair" else last["repair"]["reason"] if mode == "retry" and last["repair"] else None
     again = is_built_again(entry)
@@ -977,7 +979,7 @@ def op_task_start(run: Run, args: Namespace) -> OpResult:
         run.save()
     attempt = _entry(run, task)["attempts"][-1]
     own = next(one for one in _plans(run) if task in one.tasks)  # the plan of the task's own sprint
-    return OpResult({**_brief(own, task, attempt), "mode": mode, "state": "running", "commit": None, "files": [], **finished}, notes=tuple(notes))
+    return OpResult({**_brief(own, task, attempt), "scope": krun_permission.brief(run), "mode": mode, "state": "running", "commit": None, "files": [], **finished}, notes=tuple(notes))
 
 
 def unfinished(run: Run) -> list[str]:
@@ -1083,8 +1085,9 @@ def _running(run: Run, task: str) -> list[str]:
 
 def _refuse_no_slot(run: Run, task: str) -> None:
     busy = [other for other in _running(run, task) if run.record["tasks"][other]["attempts"][-1]["worker"].startswith("codex-")]
-    if len(busy) >= CODEX_SLOTS:
-        raise Refusal("no-free-slot", f"{CODEX_SLOTS} Codex workers are running: {', '.join(busy)}", busy)
+    slots = krun_permission.workers(run, CODEX_SLOTS)
+    if len(busy) >= slots:
+        raise Refusal("no-free-slot", f"{slots} Codex worker{'s are' if slots > 1 else ' is'} running: {', '.join(busy)}", busy)
 
 
 def _new_attempt(run: Run, task: str, root: Path, commit: str, worker: str, repair: dict | None) -> None:

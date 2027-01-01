@@ -149,6 +149,7 @@ import krun_fingerprint  # noqa: E402
 import krun_git  # noqa: E402
 import krun_hooks  # noqa: E402
 import krun_packages  # noqa: E402
+import krun_permission  # noqa: E402
 import krun_pushblock  # noqa: E402
 import krun_reclaim  # noqa: E402
 import krun_record  # noqa: E402
@@ -242,14 +243,20 @@ def _parser() -> tuple[_Parser, dict[str, argparse.ArgumentParser]]:
     one.add_argument("--host", required=True, choices=krun_record.HOSTS)
     one.add_argument("--slug", required=True)
     one.add_argument("--start-commit", required=True)
-    one.add_argument("--approval", required=True, choices=("automatic", "on-the-spot"))
+    one.add_argument("--approval", required=True, choices=codex_session.WAYS)
     attended = one.add_mutually_exclusive_group(required=True)
     attended.add_argument("--attended", action="store_true", dest="attended", default=None)
     attended.add_argument("--unattended", action="store_false", dest="attended", default=None)
     one.add_argument("--goal-paused")
     one.add_argument("--push-block", required=True, choices=("yes", "no"))
-    flag(one, "--codex-builds", "--add-ignore-line")
+    flag(one, "--codex-builds", "--add-ignore-line", "--ask-once")
     one.add_argument("--worktree-root")
+    several(one, "--path")
+    one.add_argument("--workers", type=int)
+    one.add_argument("--max-tasks", type=int)
+    one.add_argument("--max-hours", type=float)
+    one.add_argument("--work", choices=krun_permission.WORK, default="code")
+    one.add_argument("--shown")
     one.add_argument("--accept", action="append")
 
     one = operation("start-checks")
@@ -553,6 +560,8 @@ def _do_in_run(call: _Call, repo: Path, deps: Deps) -> OpResult:
             krun_record.open_run(repo, run_id, session, write=op not in READ_ONLY, op=op, deps=deps) as run:
         if op not in READ_ONLY:
             call.notes += guard(run, repo, op, call.args, deps)
+        if op in krun_permission.NEEDS_PERMISSION:
+            krun_permission.require(run)
         if op == "task-start":
             krun_resume.require_agreement(run)
         return getattr(module, name)(run, argparse.Namespace(**call.args))
@@ -746,13 +755,6 @@ def _is_ignored(repo: Path, deps: Deps) -> bool:
     return name in krun_sweep._ignored_names(asker, [name])
 
 
-def _session_info(host: str, deps: Deps) -> codex_session.SessionInfo:
-    """What Codex recorded about this session (L35). Claude Code has no such record."""
-    if host != "codex":
-        return codex_session.SessionInfo()
-    return codex_session.read_session(krun_record.session_id(host, deps.environ), deps.environ.get("CODEX_HOME") or deps.home / ".codex")
-
-
 def _codex_version(repo: Path, known: Mapping, deps: Deps) -> str:
     asker = SimpleNamespace(record=known, common=krun_env.common_dir(repo))
     return krun_sandbox._version(asker, krun_sandbox._codex(asker, deps), deps)
@@ -768,13 +770,14 @@ def preflight(repo: Path, known: Mapping, args: argparse.Namespace, deps: Deps) 
 
     ``data``: ``schema``, ``session`` (what the host recorded), ``start`` (``ref``, ``commit``, ``lastFetched``), ``main`` (``branch``, ``commit``),
     ``openRuns``, ``lastRun`` (the newest closed run, if its branch is not merged), ``kataIgnored``, ``codexVersion``, ``approvals``,
-    ``free`` (bytes on the drive) and ``oldWorktrees`` (the number of linked worktrees that no open run made).
+    ``free`` (bytes on the drive), ``oldWorktrees`` (the number of linked worktrees that no open run made), ``permissions`` (each way to approve, whether
+    it is possible in this session, and why not) and ``stages``. Success here means that Kata could look, not that a run can start: ``stages`` says that.
     """
     krun_git.prove_writable(repo, deps.token(4))
     if args.host == "codex":
         _refuse_altered("codex", deps)
     head = _require_checkout(repo, args.host)
-    info, start, branch = _session_info(args.host, deps), _starting_point(repo), _branch(repo)
+    info, start, branch = krun_permission.session_info(args.host, deps), _starting_point(repo), _branch(repo)
     session = krun_record.session_id(args.host, deps.environ)
     hidden = _hidden_identity(repo)
     notes = [f"A run asks for {APPROVALS} approvals. Questions and repairs add more."]
@@ -793,6 +796,16 @@ def preflight(repo: Path, known: Mapping, args: argparse.Namespace, deps: Deps) 
             notes.append(f"{refusal.message}. Without it begin is refused.")
         if info.sandbox_mode not in ("workspace-write", codex_session.UNKNOWN):
             notes.append(_unprotected(info.sandbox_mode))
+    try:
+        config = krun_record.config_in(repo)
+    except Refusal as refusal:
+        config = {}
+        notes.append(f"{refusal.message}. Until then begin is refused.")
+    ways = krun_permission.ways(args.host, info, krun_permission.limits_for(info, known, krun_env.common_dir(repo), deps), config)
+    possible = [way for way in ways if way["compatible"]]
+    if not possible:
+        why = dict.fromkeys(problem["message"] for way in ways if way["attended"] for problem in way["problems"])
+        notes.insert(0, f"No run can start in this session as it is. {' '.join(why)}")
     runs = [{"runId": lock["runId"], "host": lock["host"], "openedAt": lock["openedAt"], "thisSession": session is not None and lock["session"] == session}
             for lock in krun_record.locks(repo)]
     if runs:
@@ -820,7 +833,12 @@ def preflight(repo: Path, known: Mapping, args: argparse.Namespace, deps: Deps) 
         "session": {"surface": info.surface, "approvalPolicy": info.approval_policy, "approvalReviewer": info.approval_reviewer, "sandboxMode": info.sandbox_mode,
                     "network": info.network},
         "start": start, "main": {"branch": branch, "commit": head}, "openRuns": runs, "lastRun": last, "kataIgnored": ignored,
-        "codexVersion": version, "approvals": APPROVALS, "free": free, "oldWorktrees": old,
+        "codexVersion": version, "approvals": APPROVALS, "free": free, "oldWorktrees": old, "permissions": ways,
+        "stages": {
+            "installed": True, "compatible": bool(possible),
+            "repoReady": not (args.host == "codex" and (hidden or version is None)) and not any("codex" in (args.host, run["host"]) for run in runs),
+            "authorized": False, "started": any(run["thisSession"] for run in runs), "completed": False,
+        },
     }, notes=(*notes, *LIMITS, *(CODEX_LIMITS if args.host == "codex" else ())))
 
 
@@ -865,7 +883,7 @@ def _unmerged_last_run(repo: Path, open_runs: set[str], merged_into: Sequence[st
 # --------------------------------------------------------------------------- #
 
 #: What only the operator can answer before there is a record. ``--accept <code>=<answer>`` gives the answer.
-QUESTIONS = ("copy-size", "uncovered-folder", "sandbox-mode", "push-hook")
+QUESTIONS = ("copy-size", "uncovered-folder", "sandbox-mode", "push-hook", "launch")
 _IGNORE = ".gitignore"
 
 
@@ -875,24 +893,30 @@ def begin(repo: Path, known: Mapping, args: argparse.Namespace, deps: Deps, call
     When anything fails, everything that was made is taken back. When that fails too, the run stays open, so that ``close`` or
     ``close-old`` can finish it, and a note says so. After a kill, ``resume``, ``close-old`` or the next ``begin`` find what is left.
 
-    ``data``: ``integration`` (``branch``, ``path``, ``commit``), ``start``, ``approval``, ``surface``, ``codexVersion``, ``pushBlock``, ``files``.
+    With ``--ask-once`` every question is in one text, and one answer with its hash (``--shown``) is enough.
+
+    ``data``: ``integration`` (``branch``, ``path``, ``commit``), ``start``, ``approval``, ``scope``, ``attended``, ``surface``, ``codexVersion``, ``pushBlock``, ``files``.
     """
     host, builds, session = args.host, _codex_builds(vars(args)), krun_record.session_id(args.host, deps.environ)
     if host == "codex":
         _refuse_altered("codex", deps)
-        if not (args.goal_paused or "").strip():
+        if not (args.goal_paused or "").strip() and not args.ask_once:
             raise Refusal("goal-not-paused", "on Codex a goal or persistent mode must be paused before a run. Ask the operator, and give the answer with --goal-paused", ("--goal-paused",))
         if args.worktree_root is not None:
             raise Refusal("worktree-root-on-codex", "on Codex the worktrees lie in .kata/worktrees, so --worktree-root is not used", ("--worktree-root",))
-    answers = _accepted(args.accept)
+    answers, scope = _accepted(args.accept), krun_permission.scope_from(args, host)
+    if args.approval == codex_session.FULL and not (args.ask_once and scope["paths"] and (scope["maxTasks"] or scope["maxHours"])):
+        raise Refusal("full-access-needs-scope", "with full-access nobody reviews and nothing confines the run, so the operator decides once about all of it: use --ask-once, "
+                      "--path for what may change, and --max-tasks or --max-hours", ("--ask-once", "--path", "--max-tasks", "--max-hours"))
     if args.goal_paused:
         answers["goal-paused"] = args.goal_paused
     _require_checkout(repo, host)
     if open_runs := [lock["runId"] for lock in krun_record.locks(repo) if "codex" in (host, lock["host"])]:
         # create_run decides this. Said here as well, because the open run's own push block would otherwise be asked about first.
         raise Refusal("run-open", f"another run is open in this repository: {', '.join(open_runs)}. Resume it, or close it", open_runs)
-    info = _session_info(host, deps)
-    status, problems = codex_session.approval_status(args.approval, args.attended, info)
+    info, config = krun_permission.session_info(host, deps), krun_record.config_in(repo)
+    limits = krun_permission.limits_for(info, known, krun_env.common_dir(repo), deps) if args.approval == codex_session.FULL else None
+    status, problems = krun_permission.judge(host, args.approval, args.attended, info, limits, config)
     if problems:
         raise Refusal(problems[0].code, " ".join(problem.message for problem in problems), [item for problem in problems for item in problem.items])
     start = _start_from(repo, args.start_commit)
@@ -902,30 +926,34 @@ def begin(repo: Path, known: Mapping, args: argparse.Namespace, deps: Deps, call
         call.notes.append(f"{hidden}.")
     version = _codex_version(repo, known, deps) if builds else None
     ignored = _is_ignored(repo, deps)
-    if not ignored and not args.add_ignore_line:
+    if not ignored and not args.add_ignore_line and not args.ask_once:
         raise Refusal("kata-not-ignored", ".kata is not ignored by Git here. Ask the operator, then use --add-ignore-line, which adds it to .gitignore", (_IGNORE,))
-    if info.sandbox_mode not in ("workspace-write", codex_session.UNKNOWN):
+    obstacle, state = krun_pushblock.obstacle(repo), krun_fingerprint.measure_main(repo)
+    launch = None
+    if args.ask_once:
+        launch = _launch(repo, args, session, start, info, scope, config, ignored=ignored, obstacle=obstacle, state=state)
+        _ask_once(answers, launch, args.shown)
+    elif info.sandbox_mode not in ("workspace-write", codex_session.UNKNOWN):
         _ask(answers, "sandbox-mode", f"{_unprotected(info.sandbox_mode)} Go on like this, or switch the setting first?", ("go on", "switch first"))
-    if args.push_block == "yes" and (obstacle := krun_pushblock.obstacle(repo)) and obstacle.code != "hooks-path-set":
+    if not launch and args.push_block == "yes" and obstacle and obstacle.code != "hooks-path-set":
         _ask(answers, "push-hook", f"{obstacle.message} Go on without a push block?", ("go on", "stop"), obstacle.items)
-    state = krun_fingerprint.measure_main(repo)
-    if state.too_large:
+    if not launch and state.too_large:
         _ask(answers, "copy-size", f"Kata copies the changed and untracked files of the main checkout first. That is {state.size / 1e6:.0f} MB. Copy them?", ("copy", "stop"))
-    if state.uncovered:
+    if not launch and state.uncovered:
         _ask(answers, "uncovered-folder", f"The copy cannot hold these: {', '.join(state.uncovered)}. Go on without them?", ("go on", "stop"), state.uncovered)
 
     run_id = krun_record.new_run_id(args.slug, deps)
     record = {
         "runId": run_id, "host": host, "attended": args.attended, "codexBuilds": builds, "surface": info.surface, "codexVersion": version, "start": start,
-        "approval": {"chosen": args.approval, "policy": info.approval_policy, "reviewer": info.approval_reviewer, "sandboxMode": info.sandbox_mode,
-                     "network": info.network, "files": [list(rule) for rule in info.files], "otherRules": info.other_rules,
-                     "ownProfile": info.own_profile, "status": status},
+        "approval": krun_permission.entry(args.approval, status, info), "scope": scope,
         "programDirs": known["programDirs"], "basePythons": krun_packages.base_pythons(repo, deps), "beginAnswers": answers,
         "refsAtStart": krun_git.refs(repo),
     }
     before, notes = _read_ignore(repo), []
     try:
         with krun_record.create_run(repo, record, session, deps=deps) as run:
+            if launch:
+                krun_env.write_in(run.dir, "launch.md", f"{launch.text}\n\nShown as {launch.shown}. The operator's answer: {answers['launch']}\n".encode(), new=True)
             _fill(run, args, state, notes, add_line=not ignored)
     except BaseException as error:
         if not (isinstance(error, Refusal) and error.code in ("run-open", "run-exists")):  # then create_run made nothing of its own
@@ -941,7 +969,7 @@ def begin(repo: Path, known: Mapping, args: argparse.Namespace, deps: Deps, call
     return OpResult({
         "integration": {name: known[name] for name in ("branch", "path", "commit")}, "start": start,
         "approval": {name: value for name, value in run.record["approval"].items() if name != "files"},
-        "surface": info.surface, "codexVersion": version, "pushBlock": run.record["pushBlock"]["state"], "commit": None, "files": [] if ignored else [_IGNORE],
+        "scope": krun_permission.facts(run), "attended": args.attended, "surface": info.surface, "codexVersion": version, "pushBlock": run.record["pushBlock"]["state"], "commit": None, "files": [] if ignored else [_IGNORE],
     })
 
 
@@ -961,6 +989,33 @@ def _ask(answers: Mapping[str, str], code: str, text: str, options: Sequence[str
         raise Question(code, text, options, items)
     if answers[code].strip().casefold() == options[-1]:
         raise Refusal("operator-stopped", f"the operator's answer to {code} is {options[-1]!r}, so no run was started", (code,))
+
+
+def _launch(repo: Path, args: argparse.Namespace, session: str | None, start: Mapping, info: codex_session.SessionInfo, scope: Mapping, config: Mapping, *,
+            ignored: bool, obstacle: krun_env.Problem | None, state: krun_fingerprint.MainState) -> krun_permission.Launch:
+    """Everything that the operator decides at the start, from the same facts that begin uses (continuous-runs C4)."""
+    wanted = args.push_block == "yes"
+    one = krun_permission.Launch([args.host, session, args.slug, bool(args.codex_builds), args.worktree_root])
+    one.add(f"Project: {repo}, from {start['ref'] or 'commit'} at {start['commit'][:12]}.", f"{repo} {start['commit']}")
+    krun_permission.describe(one, host=args.host, way=args.approval, attended=args.attended, info=info, scope=scope, config=config,
+                             push_block=wanted and obstacle is None)
+    one.add("Pushes: " + (obstacle.message if wanted and obstacle else "blocked in this repository until the run is closed." if wanted else "not blocked, as chosen."))
+    if state.copies:
+        one.add(f"The main checkout has {len(state.copies)} changed or untracked files, {state.size / 1e6:.0f} MB. Kata copies them into its record first and does not change them.",
+                f"copies them, {'more' if state.too_large else 'not more'} than usual")
+    if state.uncovered:
+        one.add(f"The copy cannot hold these, and goes on without them: {', '.join(state.uncovered)}.")
+    one.add(".kata is ignored by Git already." if ignored else "Adds the line .kata/ to .gitignore, because Git does not ignore it yet.")
+    if args.host == "codex":
+        one.add("No /goal and no persistent mode is active in this chat. If one is, clear it before you answer.")
+    return one
+
+
+def _ask_once(answers: Mapping[str, str], launch: krun_permission.Launch, shown: str | None) -> None:
+    if "launch" in answers and shown != launch.shown:
+        again = "Something in it is not as it was when the operator answered, so the answer does not count for this. " if shown else ""
+        raise Question("launch", f"{again}{launch.text}", ("start", "stop"), (launch.shown,))
+    _ask(answers, "launch", launch.text, ("start", "stop"), (launch.shown,))
 
 
 def _start_from(repo: Path, given: str) -> dict:

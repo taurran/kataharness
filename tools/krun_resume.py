@@ -26,6 +26,7 @@ from pathlib import Path
 
 import krun_env
 import krun_fingerprint
+import krun_permission
 import krun_plan
 import krun_record
 import krun_sweep
@@ -483,7 +484,8 @@ def op_status(run: Run, args: Namespace) -> OpResult:
 
     ``data``: ``host``, ``open``, ``thisSession`` (whether this session holds the run), ``hooks`` (:func:`hooks_state`),
     ``integration`` (``branch``, ``path``, ``commit``, ``check``), ``next`` (steps for the whole run, in order), ``tasks`` (each with ``state``,
-    ``next``, ``agrees``, ``problems``, and ``attempt`` and ``path`` of the newest attempt), ``questions`` (the open ones) and ``problems``.
+    ``next``, ``agrees``, ``problems``, and ``attempt`` and ``path`` of the newest attempt), ``questions`` (the open ones), ``problems``, ``stages``, ``permission`` (what was chosen, what the
+    session has now, and whether that fits; null when it does not hold the run), ``scope`` with what is used of it, and ``attended``.
     """
     lock = krun_record._read_lock(run.common, run.dir.name)
     new_session = lock is not None and _is_new_session(run, lock)
@@ -493,15 +495,24 @@ def op_status(run: Run, args: Namespace) -> OpResult:
     notes = []
     if run.session is None:
         notes.append("The host gives no session id, so Kata cannot tell this session from another one.")
+    permission = krun_permission.look(run) if lock is not None and not new_session else None  # another session's settings say nothing about this run
     return OpResult({
+        "stages": _stages(run, lock is not None, permission), "permission": permission, "scope": krun_permission.facts(run), "attended": run.record["attended"],
         "host": run.record["host"], "open": lock is not None, "thisSession": lock is not None and not new_session, "hooks": hooks_state(run),
         "integration": {name: known[name] for name in ("branch", "path", "commit", "check")},
-        "next": run_steps(run.record, seen, is_open=lock is not None, new_session=new_session),
+        "next": [*(krun_permission.step(permission) if permission else ()), *run_steps(run.record, seen, is_open=lock is not None, new_session=new_session)],
         "tasks": {task: _facts(run.record, task, state, is_open=lock is not None) for task, state in states.items()},
         "questions": [dict(question) for question in run.record["questions"] if question["answer"] is None],
         "problems": [gap.text for gap in gaps(run.record, seen)],
         "commit": None, "files": [],
     }, notes=tuple(notes))
+
+
+def _stages(run: Run, is_open: bool, permission: Mapping | None) -> dict:
+    """How far this run came, each said by itself (C2). ``compatible`` is null when this session does not hold the run."""
+    judged = krun_record.last_verdict(run) or {}
+    return {"installed": True, "repoReady": True, "compatible": permission and permission["fits"], "authorized": True, "started": True,
+            "completed": not is_open and judged.get("verdict") == "PASS"}
 
 
 def _facts(record: Mapping, task: str, state: TaskState, *, is_open: bool = True) -> dict:
@@ -545,7 +556,7 @@ def op_resume(run: Run, args: Namespace) -> OpResult:
 
     ``data``: ``session`` (``same`` or ``new``), ``processCheck`` (null in the same session), ``repaired`` (texts), ``problems`` (what it can only
     report), ``stopped`` (tasks whose worker is gone), ``voided`` (fingerprints), ``commit`` (one that it took over, or null), and ``next``,
-    ``tasks``, ``questions``, ``hooks`` as for ``status``.
+    ``tasks``, ``questions``, ``hooks``, ``permission``, ``scope`` as for ``status``.
     """
     require_host(run.record, run.deps.environ)
     lock = krun_record._read_lock(run.common, run.dir.name)
@@ -569,10 +580,11 @@ def op_resume(run: Run, args: Namespace) -> OpResult:
     notes += [f"Left as it is: {gap.text}" for gap in left if not gap.repairable]
     if run.session is None:
         notes.append("The host gives no session id, so Kata cannot tell this session from another one.")
-    states = classify(run.record, seen)
+    states, permission = classify(run.record, seen), krun_permission.look(run)
     return OpResult({
         "session": "new" if new_session else "same", "processCheck": how, "repaired": repaired, "problems": [gap.text for gap in left],
-        "stopped": stopped, "voided": voided, "hooks": hooks_state(run), "next": run_steps(run.record, seen),
+        "stopped": stopped, "voided": voided, "hooks": hooks_state(run), "permission": permission, "scope": krun_permission.facts(run),
+        "next": [*krun_permission.step(permission), *run_steps(run.record, seen)],
         "tasks": {task: _facts(run.record, task, state) for task, state in states.items()},
         "questions": [dict(question) for question in run.record["questions"] if question["answer"] is None],
         "commit": commit, "files": _files_of(run, commit),

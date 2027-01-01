@@ -227,14 +227,34 @@ def _surface(originator: str) -> str:
     return "cli" if originator in _CLI else UNKNOWN
 
 
-def approval_status(chosen: str, attended: bool, info: SessionInfo) -> tuple[str, list[Problem]]:
-    """Compare the operator's choice, ``automatic`` or ``on-the-spot``, with the session's record.
+@dataclass(frozen=True)
+class Limits:
+    """What the organization allows, as Codex itself says. ``read`` is false when it did not answer, which is never a yes."""
 
-    ``matches`` needs both settings read and right. Otherwise the status is ``operator-stated``; each problem
-    names a setting that differs. No problem then means that the record could not be read.
+    read: bool = False
+    forbids: tuple[str, ...] = ()
+
+
+#: The ways to approve. With the last one nobody does, and there is no sandbox.
+FULL = "full-access"
+WAYS = ("automatic", "on-the-spot", FULL)
+SUPERVISED = ("The nearest way that works: set this chat to ask for approval. With \"Approve for me\" use automatic; "
+              "to answer requests yourself use on-the-spot.")
+
+
+def approval_status(
+    chosen: str, attended: bool, info: SessionInfo, limits: Limits | None = None, *, sandbox_required: bool = False
+) -> tuple[str, list[Problem]]:
+    """Compare the operator's choice, one of ``WAYS``, with the session's record. Every caller that judges a session uses this.
+
+    ``matches`` needs every setting read and right. Otherwise the status is ``operator-stated``; each problem names a setting that
+    differs. No problem then means that the record could not be read. That is never enough for ``full-access``, which also needs ``limits``.
     """
-    if chosen not in ("automatic", "on-the-spot"):
+    if chosen not in WAYS:
         raise ValueError(f"not a way to approve: {chosen!r}")
+    if chosen == FULL:
+        problems = _not_full(info, limits or Limits(), sandbox_required)
+        return "operator-stated" if problems else "matches", problems
     problems = []
     if not attended and chosen != "automatic":
         problems.append(Problem(
@@ -243,9 +263,10 @@ def approval_status(chosen: str, attended: bool, info: SessionInfo) -> tuple[str
             ("approval",),
         ))
     if info.approval_policy not in ("on-request", UNKNOWN):
+        also = f" Or, if the operator wants a run that nobody reviews and nothing confines: {FULL}." if info.approval_policy == "never" else ""
         problems.append(Problem(
             "approval-policy-differs",
-            f"The session's approval policy is {info.approval_policy}. Kata needs on-request, so that Codex can ask to leave its sandbox.",
+            f"The session's approval policy is {info.approval_policy}. Kata needs on-request, so that Codex can ask to leave its sandbox.{also}",
             ("approval_policy",),
         ))
     reviewers = _AUTOMATIC_REVIEWERS if chosen == "automatic" else ("user",)
@@ -257,3 +278,24 @@ def approval_status(chosen: str, attended: bool, info: SessionInfo) -> tuple[str
         ))
     read = UNKNOWN not in (info.approval_policy, info.approval_reviewer)
     return "matches" if read and not problems else "operator-stated", problems
+
+
+def _not_full(info: SessionInfo, limits: Limits, sandbox_required: bool) -> list[Problem]:
+    """Why this is not shown to be a session with Full Access that the organization allows."""
+    found = []
+    for name, value, needed in (("approval_policy", info.approval_policy, "never"), ("sandbox_mode", info.sandbox_mode, FULL_ACCESS)):
+        what = name.replace("_", " ")
+        if value == UNKNOWN:
+            found.append(Problem("full-access-not-read", f"Kata could not read the session's {what}, and Full Access is never assumed.", (name,)))
+        elif value != needed:
+            found.append(Problem(f"{name.replace('_', '-')}-differs", f"The session's {what} is {value}. With Full Access it is {needed}.", (name,)))
+    if sandbox_required:
+        found.append(Problem("sandbox-required", "preflight.sandbox_required is set in kata.config, and with Full Access there is no sandbox.", ("preflight.sandbox_required",)))
+    if not found and not limits.read:
+        found.append(Problem("host-limits-not-read", "Codex did not say what the organization allows, and that is never taken for a yes.", ("configRequirements/read",)))
+    if not found and limits.forbids:
+        found.append(Problem("host-forbids", f"The organization's settings for Codex do not allow Full Access: {', '.join(limits.forbids)}.", limits.forbids))
+    if found:
+        last = found.pop()
+        found.append(Problem(last.code, f"{last.message} {SUPERVISED}", last.items))
+    return found

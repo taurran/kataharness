@@ -29,7 +29,7 @@ class Plan:
 
     - ``ownership``: task to paths with forward slashes. An entry is a file, or a folder with everything in it.
     - ``depends_on``: task to tasks. ``builds_against``: task to ``"<contract>@<hash>"``.
-    - ``verify``: task to entries, each ``{"runner": id, "args": [text]}`` or ``{"command": text}``.
+    - ``verify``: task to entries, each ``{"runner": id, "args": [text]}``, ``{"command": text}`` or ``{"documents": [path]}``.
     - ``build_outputs``: task to paths. ``fixes_tests``: task to test ids. ``installs``: the tasks that install.
     """
 
@@ -218,11 +218,16 @@ def _per_task(fields: dict, field: str, tasks: tuple[str, ...], *, texts: bool =
 
 
 def _check(entry: object, task: str) -> dict:
-    """One ``verify`` entry: a declared runner with arguments, or a command."""
-    if not isinstance(entry, dict) or ("runner" in entry) == ("command" in entry):
-        raise _bad(f"each verify entry of {task} names either a runner or a command", task)
-    if unknown := sorted(str(key) for key in set(entry) - ({"runner", "args"} if "runner" in entry else {"command"})):
+    """One ``verify`` entry: a declared runner with arguments, a command, or documents that Kata reads itself."""
+    if not isinstance(entry, dict) or sum(kind in entry for kind in ("runner", "command", "documents")) != 1:
+        raise _bad(f"each verify entry of {task} names either a runner, a command or documents", task)
+    if unknown := sorted(str(key) for key in set(entry) - ({"runner", "args"} if "runner" in entry else {"command", "documents"})):
         raise _bad(f"a verify entry of {task} has unknown fields: {', '.join(unknown)}", task)
+    if "documents" in entry:
+        paths = _texts(entry["documents"], f"documents of a verify entry of {task}")
+        if not paths:
+            raise _bad(f"documents of a verify entry of {task} names none", task)
+        return {"documents": [_relative(path, f"documents of {task}") for path in paths]}
     what = "runner" if "runner" in entry else "command"
     if not isinstance(entry[what], str) or not entry[what].strip():
         raise _bad(f"the {what} of a verify entry of {task} must be a text", task)

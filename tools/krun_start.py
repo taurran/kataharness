@@ -21,9 +21,11 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path, PurePosixPath
 
 import krun_checks
+import krun_documents
 import krun_env
 import krun_hooks
 import krun_packages
+import krun_permission
 import krun_plan
 import krun_record
 import krun_resume
@@ -181,6 +183,9 @@ def _read_plan(run: Run, given: str, root: Path) -> tuple[Plan, bytes]:
 
 def _refuse_unusable(run: Run, plan: Plan) -> None:
     """Everything that can be refused without running anything. The record is not touched yet."""
+    krun_permission.refuse_outside(run, plan)
+    if krun_permission.writes_documents(run):
+        krun_documents.refuse_unusable(plan)
     config = krun_record.config(run)
     declared = {runner["id"] for runner in config.get("testRunners", [])}
     named = {entry["runner"] for entries in plan.verify.values() for entry in entries if "runner" in entry}
@@ -227,6 +232,10 @@ def _check_tests(run: Run, plan: Plan, scan: str | None, notes: list[str]) -> Qu
     """Origins, starting check, leftover files and scan in one throwaway worktree. The first that stops the run ends it."""
     commit, check = run.record["start"]["commit"], run.record["startingCheck"]
     with krun_checks.prepared(run, "starting check", commit, notes=notes) as root:
+        if krun_permission.writes_documents(run):
+            check.update(result=None, failed=[], noTests=True, leftovers=[])
+            notes.append("This run writes only documents, so the project's own tests did not run, and nobody knows whether they pass.")
+            return _run_scan(run, root, scan, notes)
         if found := _check_origins(run, root):
             return found
         if not _has_tests(run, commit):
