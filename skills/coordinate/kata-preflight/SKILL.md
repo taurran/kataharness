@@ -6,7 +6,7 @@ description: >-
   manifest-hash checked), records installs to the machine-global D-registry, probes the target environment,
   and emits .kata/preflight.json. Default-FAIL; never tiered (D29/D33).
 license: Apache-2.0
-version: 0.4.1
+version: 0.4.2
 category: coordinate
 status: beta
 agnostic: true
@@ -45,8 +45,8 @@ and `kata_settings.record_host_posture` (never an implied side effect).
 
 As part of this SAME collection, COMPUTE `kata_preflight.stranding_verdict(walk_away,
 auto_compact_enabled, gauge_present, respawn_path)` — every input RESOLVED first, never guessed (the
-engine RAISES on `None`/wrong-type by design): `walk_away` from the composed run intent (auto-continue
-boundary or unattended flag); `auto_compact_enabled` from `read_host_autocompact`, with its
+engine RAISES on `None`/wrong-type by design): `walk_away` from the composed run intent (true when the run is
+unattended or the operator said that they will be away; an auto-continue boundary alone says nothing about that, since it is the default, D173); `auto_compact_enabled` from `read_host_autocompact`, with its
 `None`-unknown resolved by ASKING in this bundle (the operator states the host posture — one more slot,
 same single prompt); `gauge_present` = a fresh bridge is readable now (`resolve_gauge` source ≠ `none`);
 `respawn_path` from the platform's adapter-contract respawn primitive, `""` when the platform has none.

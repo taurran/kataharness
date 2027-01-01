@@ -61,6 +61,8 @@ The last five rows, and what is new in the first column, come from later builds.
 Good to know:
 
 - **Unattended in the app:** choose "Approve for me" in the chat. The app did not take `approvals_reviewer` from the project's `.codex/config.toml`, and Kata refuses an unattended run without it.
+- **Full Access:** Kata runs in a chat with Full Access when you choose it for the run (`full-access`). It reads the setting and your organization's limits from Codex, needs allowed paths and a budget,
+  and asks once before the start. Nobody reviews requests then and there is no sandbox: Kata holds the paths only for what it commits.
 - **Stopping a session** in the app took Escape twice. The CLI refuses `/compact` while Codex works, so stop it first, then compact, then say "Continue the run."
 - **Approval on the spot** asks often: Kata estimated about 24 requests for a plan of four tasks. "Allow similar commands" adds rules to `~/.codex/rules/` that stay after the run.
 - Name the starting commit in the request, for example "Start from the current main commit." Otherwise Codex may stop to ask, also in an unattended run.

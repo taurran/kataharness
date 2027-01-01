@@ -91,7 +91,7 @@ def _ops(section: str) -> list[Call]:
 
 
 @pytest.mark.parametrize("rel, version", [
-    (EVALUATE, "0.5.0"), (REPORT, "0.2.1"), (CLOSEOUT, "0.3.1"), (UNDERSTAND, "0.1.2"), (DEFER, "0.1.1"), (HANDOFF, "0.2.1"),
+    (EVALUATE, "0.5.1"), (REPORT, "0.2.2"), (CLOSEOUT, "0.3.1"), (UNDERSTAND, "0.1.2"), (DEFER, "0.1.1"), (HANDOFF, "0.2.1"),
 ])
 def test_versions(rel, version):
     assert validate_skills.parse_frontmatter(_text(rel))[0]["version"] == version

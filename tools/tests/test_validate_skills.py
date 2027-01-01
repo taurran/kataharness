@@ -231,7 +231,8 @@ def test_sc_config_documents_delivery_axis():
     text = (v.REPO_ROOT / "protocol" / "config.md").read_text(encoding="utf-8")
     assert "Delivery axis" in text, "config.md must document the delivery axis (D78)"
     assert "one-shot" in text and "incremental" in text, "delivery.shape values must be documented"
-    assert "always-stop" in text, "delivery.boundary must default control-first (always-stop, GB6)"
+    row = next(line for line in text.splitlines() if line.startswith("| `delivery.boundary`"))
+    assert "| **`auto-continue-while-green`** |" in row and "`always-stop`" in row, "a run goes on until closeout unless the operator asked for stops (D173)"
     assert "Prime-frame sizing" in text, "config.md must document the prime-frame policy (D83)"
     findings = [str(f) for f in check_protocol_schemas([])]
     assert not any("config.md" in f for f in findings), findings

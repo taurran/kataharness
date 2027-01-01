@@ -858,8 +858,8 @@ def read_host_autocompact(settings_path, env) -> dict:
 def stranding_verdict(walk_away, auto_compact_enabled, gauge_present, respawn_path) -> str:
     """Preflight stranding verdict (CA-L25): ``"block"`` | ``"warn"`` | ``"ok"``.
 
-    CA-L25 verbatim: a walk-away-configured run (auto-continue boundary or
-    unattended flag) with a missing leg that would STRAND it — auto-compact
+    CA-L25, with D173 (going on between sprints is the default, so it says nothing
+    about who is there): a walk-away run (unattended flag, or the operator said so) with a missing leg that would STRAND it — auto-compact
     disabled AND no gauge AND no respawn path ⇒ session death at the hard limit
     with no recovery — is a **BLOCK** at preflight.  Attended runs: **WARN** +
     proceed.  (CA-L25 — RESOLVED LOCKED: the intent-keyed BLOCK is the decision;
@@ -872,8 +872,8 @@ def stranding_verdict(walk_away, auto_compact_enabled, gauge_present, respawn_pa
     never ``None``; ``None`` is "I did not check" and hard-fails.
 
     Args:
-        walk_away: ``True`` iff the run is walk-away-configured (auto-continue /
-                   unattended).  Must be a ``bool``.
+        walk_away: ``True`` iff the run is unattended or the operator will be
+                   away.  Must be a ``bool``.
         auto_compact_enabled: ``True`` iff the host backstop is enabled.  Must be a
                    ``bool`` — resolve ``read_host_autocompact``'s ``None``-unknown
                    before calling (the unknown is the caller's decision to make).

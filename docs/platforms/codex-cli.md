@@ -33,6 +33,8 @@ What was seen on each surface is in [`adapters/codex/README.md`](../../adapters/
 
 - For an unattended run in the app, choose "Approve for me" in the chat itself. The app did not take that setting from the project's
   `.codex/config.toml`. Codex applies a changed permission only from the next message on.
+- With Full Access nobody reviews requests and there is no sandbox. Kata takes it only as the operator's own choice for a run, with allowed paths and a budget. It cannot keep a program inside those paths;
+  it only refuses to commit files outside them.
 - At most 3 workers at a time, all Codex, all on the session's model. Kata has no model ladder for Codex.
 - A run starts only from the main checkout. Submodules cannot be edited. A project with Git LFS filters but without `git-lfs` is refused.
 - An evaluator's changes are detected, not prevented. Changes inside installed packages are not detected.
