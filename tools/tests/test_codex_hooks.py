@@ -259,7 +259,7 @@ def test_l30_bytecode_is_off_before_any_other_import() -> None:
 _OPERATIONS = {
     "verify-install": "--platform", "preflight": "--host",
     "begin": "--host --slug --start-commit --approval --attended --unattended --goal-paused --push-block "
-             "--codex-builds --worktree-root --add-ignore-line --accept",
+             "--codex-builds --worktree-root --add-ignore-line --accept --ask-once --path --workers --max-tasks --max-hours --work --shown",
     "commit": "--kind --file --from-main --message", "start-checks": "--plan --scan",
     "choice": "--kind --name --scope --reason --shown --answer", "question": "--scope --task --text --option",
     "answer": "--id --answer",
@@ -306,7 +306,7 @@ def test_l47_no_goal_tool_is_named_and_the_question_is_asked() -> None:
     for path in _ADAPTER.rglob("*"):
         if path.is_file():
             assert not re.search(r"(create|update|get)_goal", path.read_text(encoding="utf-8")), path.name
-    assert "Is a `/goal` active in this chat, or persistent mode?" in _BINDINGS and "--goal-paused" in _BINDINGS
+    assert "`/goal` or persistent mode: the text names both" in _BINDINGS and "--ask-once" in _BINDINGS
 
 
 def test_l3_resuming_starts_with_status_then_resume() -> None:

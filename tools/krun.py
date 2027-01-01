@@ -1006,8 +1006,7 @@ def _launch(repo: Path, args: argparse.Namespace, session: str | None, start: Ma
     if state.uncovered:
         one.add(f"The copy cannot hold these, and goes on without them: {', '.join(state.uncovered)}.")
     one.add(".kata is ignored by Git already." if ignored else "Adds the line .kata/ to .gitignore, because Git does not ignore it yet.")
-    if args.host == "codex":
-        one.add("No /goal and no persistent mode is active in this chat. If one is, clear it before you answer.")
+    one.add("No /goal and no persistent mode is active in this chat. If one is, clear it before you answer: it could restart work past a stop.")
     return one
 
 

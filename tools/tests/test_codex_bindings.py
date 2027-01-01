@@ -155,9 +155,11 @@ def test_a10_1_no_text_creates_or_completes_a_goal(path):
 def test_am_111_the_question_about_an_active_goal_is_asked_on_both_hosts():
     start = _read(ROOT / "skills" / "coordinate" / "kata-orchestrate" / "SKILL.md").split("### Run start")[1].split("\n3. ")[0]
     flat = " ".join(start.split())
-    assert "Is a `/goal` active in this chat?" in flat and "On Codex also ask" not in flat
+    assert "no `/goal` and no persistent mode may be active" in flat
+    source = (ROOT / "tools" / "krun.py").read_text(encoding="utf-8")
+    assert source.count('one.add("No /goal and no persistent mode is active in this chat.') == 1  # the one question says it, on both hosts
     claude = flat.split("- Claude Code: `krun begin")[1].split("`,")[0]
-    assert "--goal-paused" in claude
+    assert "--ask-once" in claude
 
 
 @pytest.mark.parametrize("text, wrong", [
