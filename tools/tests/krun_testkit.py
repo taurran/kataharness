@@ -106,8 +106,18 @@ with open(LOG, "a", encoding="utf-8") as log:
 if args == ["--version"]:
     print("codex-cli " + VERSION)
     sys.exit(0)
+if args == ["app-server"]:
+    limits = os.path.join(os.path.dirname(LOG), "limits.json")
+    said = open(limits, encoding="utf-8").read() if os.path.exists(limits) else '{"result": {"requirements": null}}'
+    for line in sys.stdin:
+        asked = json.loads(line)
+        if asked.get("id") == 1:
+            print(json.dumps({"id": 1, "result": {}}), json.dumps({"method": "remoteControl/status/changed"}), sep="\\n", flush=True)
+        elif asked.get("id") == 2 and asked["method"] == "configRequirements/read":
+            print(json.dumps({"id": 2, **json.loads(said)}) if said.startswith("{") else said, flush=True)
+    sys.exit(0)
 if args[:1] != ["sandbox"] or "--" not in args:
-    sys.exit("fake codex: only 'sandbox ... -- <command>' and '--version' are known")
+    sys.exit("fake codex: only 'sandbox ... -- <command>', 'app-server' and '--version' are known")
 options, command = args[:args.index("--")], args[args.index("--") + 1:]
 if "--probe" in command:
     if PROBE == "broken":
@@ -131,7 +141,8 @@ def fake_codex(folder: Path, *, probe: str = "holds", version: str = "0.0.0") ->
     ``codex sandbox <options> -- <command>`` drops the options and runs the command in the folder of
     ``-C``, with the environment and exit code untouched. For the probe of L22 (a command with ``--probe``) it
     runs nothing and prints ``PROBE_PASS``. With ``probe="weak"`` it prints ``PROBE_FAIL``, and with "broken" it
-    ends with an error, like a Codex that cannot start its sandbox. Each call is one JSON list in ``codex-calls.jsonl`` beside the program.
+    ends with an error, like a Codex that cannot start its sandbox. ``codex app-server`` says that the organization sets no limits, or what
+    ``limits.json`` beside the program holds. Each call is one JSON list in ``codex-calls.jsonl`` beside the program.
     """
     folder.mkdir(parents=True, exist_ok=True)
     names = {"LOG": str(folder / "codex-calls.jsonl"), "VERSION": version, "PASS": PROBE_PASS, "FAIL": PROBE_FAIL,

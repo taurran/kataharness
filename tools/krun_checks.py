@@ -28,8 +28,10 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path, PurePosixPath
 
 import disk_space
+import krun_documents
 import krun_env
 import krun_fingerprint
+import krun_permission
 import krun_record
 import krun_sandbox
 import krun_worktree
@@ -298,6 +300,13 @@ class _Checker:
         self.start(part, text, None, self.env(None))
         return part
 
+    def documents(self, plan: Plan, tasks: Sequence[str]) -> _Part:
+        """The documents of ``tasks``. Kata reads them itself, and the command only says so."""
+        names = krun_documents.checked(plan, tasks)
+        part = _Part(None, [{"argv": ["(Kata reads)", *names], "exit": 0, "timedOut": False}], problems=krun_documents.problems(self.root, plan, tasks))
+        part.output = f"[kata] read {', '.join(names)}\n" + "".join(f"{problem}\n" for problem in part.problems)
+        return part
+
     def runner(self, runner: dict, skips: Collection[str] = (), *, rest: bool = False) -> _Part:
         """One declared runner without the tests in ``skips``. With ``rest`` nothing at all may be left for it."""
         part = _Part(runner)
@@ -368,6 +377,13 @@ def _runners(run: Run) -> list[dict]:
     return krun_record.config(run).get("testRunners", [])
 
 
+@dataclass(frozen=True)
+class _Documents:
+    """The documents of these tasks, as one entry of a check."""
+
+    tasks: tuple[str, ...]
+
+
 def _declared(run: Run) -> list[dict | str]:
     """Every declared runner, or ``target.baselineGate`` when none is declared."""
     if runners := _runners(run):
@@ -379,15 +395,24 @@ def _declared(run: Run) -> list[dict | str]:
     return [gate]
 
 
-def _for_task(run: Run, plan: Plan, task: str, root: Path) -> list[dict | str]:
+def _merged_documents(run: Run, plan: Plan) -> list[_Documents]:
+    tasks = tuple(task for task in plan.tasks if krun_record.task_state(run, task).startswith("merged"))
+    if not tasks:
+        raise Refusal("no-checks", "no task is merged yet, so there is no document to check")
+    return [_Documents(tasks)]
+
+
+def _for_task(run: Run, plan: Plan, task: str, root: Path) -> list[dict | str | _Documents]:
     if task not in plan.tasks:
         raise Refusal("unknown-task", f"the plan has no task {task}", (task,))
     if not plan.verify[task]:
         raise Refusal("no-checks", f"the plan has no verify entry for {task}", (task,))
     declared = {runner["id"]: runner for runner in _runners(run)}
-    found: list[dict | str] = []
+    found: list[dict | str | _Documents] = []
     for entry in plan.verify[task]:
-        if "command" in entry:
+        if "documents" in entry:
+            found += [] if _Documents((task,)) in found else [_Documents((task,))]
+        elif "command" in entry:
             found.append(entry["command"])
         elif entry["runner"] in declared:
             found.append(_with_args(declared[entry["runner"]], entry["args"], root))
@@ -450,7 +475,7 @@ def _selected(run: Run, select: Sequence[str], root: Path) -> list[dict | str]:
     return [_with_args(runners[number], args, root) for number, args in wanted.items()]
 
 
-def _run_all(checker: _Checker, level: str, task: str | None, plan: Plan | None, entries: Sequence[dict | str], history: Sequence[Mapping]) -> _Ran:
+def _run_all(checker: _Checker, level: str, task: str | None, plan: Plan | None, entries: Sequence[dict | str | _Documents], history: Sequence[Mapping]) -> _Ran:
     """Run every entry. When only excused tests fail, run those runners again without them, until everything else passes.
 
     A runner that stops at its first failure shows the next excused test only then.
@@ -458,7 +483,8 @@ def _run_all(checker: _Checker, level: str, task: str | None, plan: Plan | None,
     choices = checker.run.record["choices"]
     skipped = _chosen(choices, "skip-test")
     ran = _Ran([
-        checker.command(entry) if isinstance(entry, str) else checker.runner(entry, checker.skips_for(entry, skipped)) for entry in entries
+        checker.command(entry) if isinstance(entry, str) else checker.documents(plan, entry.tasks) if isinstance(entry, _Documents)
+        else checker.runner(entry, checker.skips_for(entry, skipped)) for entry in entries
     ])
 
     def excused(tests: Mapping[str, str]) -> set[str]:
@@ -554,6 +580,10 @@ def _in_folder(
 ) -> _Ran:
     if level == "task":
         entries = _for_task(run, plan, task, root)
+    elif krun_permission.writes_documents(run):
+        if select is not None:
+            raise Refusal("cannot-select", "a run that writes only documents has no tests to select. Check without --select", list(select))
+        entries = _merged_documents(run, plan)
     else:
         entries = _declared(run) if select is None else _selected(run, select, root)
     return _run_all(_Checker(run, root, history, notes, builds_once=level != "task"), level, task, plan, entries, history)
@@ -917,6 +947,8 @@ def op_check(run: Run, args: Namespace) -> OpResult:
         raise Refusal("bad-arguments", "check runs the level evaluation or mutation")
     if len(select) != 1 or args.fingerprint is not None:
         raise Refusal("bad-arguments", "a mutation check takes one --select, the file with its specs, and no --fingerprint")
+    if krun_permission.writes_documents(run):
+        raise Refusal("documents-only", "this run writes only documents, so there is no behaviour that a mutation could prove")
     _refuse_while_judging(run)
     folder, _ = _integration(run)
     specs = _given(run, select[0], [folder]).decode("utf-8", "replace")

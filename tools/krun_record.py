@@ -200,6 +200,7 @@ def _empty_record(repo: Path, run_id: str, host: str) -> dict:
         "sessions": [],
         "attended": True,
         "approval": {"chosen": None, "policy": "unknown", "reviewer": "unknown", "sandboxMode": "unknown", "status": None},
+        "scope": None,
         "start": {"ref": None, "commit": None, "lastFetched": None},
         "refsAtStart": {},
         "main": {"path": str(repo), "branch": None, "commit": None, "files": {}, "uncovered": []},
@@ -343,10 +344,14 @@ def config(run: Run) -> dict:
     """The run's own copy of ``kata.config``, checked. ``{}`` when the project had none (Standard, D25).
 
     This is the only way an operation reads ``kata.config`` after ``begin``; a worker can edit the live file.
-    ``tiers`` and ``modules`` are not checked here, because that needs the list of skills.
     """
+    return config_in(run.dir / "inputs", "the run's copy of kata.config")
+
+
+def config_in(folder: Path, what: str = "kata.config") -> dict:
+    """``kata.config`` in ``folder``, checked. ``tiers`` and ``modules`` are not, because that needs the list of skills."""
     try:
-        data = krun_env.read_in(run.dir / "inputs", CONFIG_INPUT)
+        data = krun_env.read_in(folder, CONFIG_INPUT)
     except FileNotFoundError:
         return {}
     try:
@@ -354,7 +359,7 @@ def config(run: Run) -> dict:
         checked = {key: part for key, part in value.items() if key not in ("tiers", "modules")} if isinstance(value, dict) else value
         kata_config.validate_core_config(checked, set(), set())
     except ValueError as error:
-        raise Refusal("bad-config", f"the run's copy of kata.config cannot be used: {error}", (CONFIG_INPUT,)) from error
+        raise Refusal("bad-config", f"{what} cannot be used: {error}", (CONFIG_INPUT,)) from error
     return value
 
 
@@ -843,8 +848,10 @@ def _quoted(answer: object) -> None:
 # Choices (L18, L24, L25, L27)
 # --------------------------------------------------------------------------- #
 
-CHOICES = ("skip-test", "expect-fix", "skip-hook", "unsigned", "accept-main-change", "accept-inputs")
+CHOICES = ("skip-test", "expect-fix", "skip-hook", "unsigned", "accept-main-change", "accept-inputs", "permission", "budget")
 _ACCEPTS = ("accept-main-change", "accept-inputs")
+#: What can be decided more than once in a run.
+_AGAIN = ("permission", "budget")
 _LATER_REASONS = ("fix-limit", "sandbox-refused")
 
 
@@ -862,6 +869,8 @@ def record_choice(
       ``commit:<task>#<n>`` for the latest attempt of a task or ``commit:<kind>#<n>`` for the next commit of the conductor, in an attended run.
     - ``unsigned``: during the starting check.
     - ``accept-main-change``, ``accept-inputs``: need ``shown``. ``op_choice`` compares and accepts first.
+    - ``permission``: another way to approve, for settings of the session that the operator was shown. ``budget``: a new total.
+      Neither can be decided in an unattended run that has begun to work.
     """
     _keep(run, _choice(run, plan, kind, name, scope, answer, reason, shown))
 
@@ -888,7 +897,7 @@ def _choice(
     if kind not in _ACCEPTS:
         _refuse_unattended_choice(run)
         same = [choice for choice in run.record["choices"] if (choice["kind"], choice["name"], choice["scope"]) == (kind, name, scope)]
-        if same:
+        if same and kind not in _AGAIN:
             raise Refusal("already-chosen", f"{kind} is already recorded for {name or 'this run'}", (name or kind,))
     if kind == "skip-test":
         reason = _skip_reason(run, name, reason)
@@ -979,6 +988,13 @@ def op_choice(run: Run, args: Namespace) -> OpResult:
 
         accept = krun_fingerprint.accept_inputs if args.kind == "accept-inputs" else krun_fingerprint.accept_main
         accept(run, args.shown)  # refuses, with the difference, when it is not the one that was shown
+    elif args.kind in _AGAIN:
+        import krun_permission  # likewise
+
+        if args.kind == "permission":
+            krun_permission.accept(run, args.name, args.shown)
+        else:
+            krun_permission.extend(run, args.name)
     _keep(run, choice)
     return OpResult({"choice": dict(choice)})
 

@@ -291,7 +291,7 @@ confirmation, verified per-value, blanket "looks good" fails). _Avoid_: "config 
 it replaced).
 
 **"How careful" dial** (`kata-bootstrap`):
-The single plain question surfaced to the user ("how thorough / how often should I check with you"); the agent infers
+The single plain question surfaced to the user ("how careful should I be"; how often it stops is no part of it, D173); the agent infers
 the rest and maps the dial to **existing** `kata.config` fields (`mode` + `tiers["kata-grill"]` + `delivery.boundary`).
 The full composition ladder lives behind an **advanced drawer**. _Avoid_: exposing run-shape/mode/tier/cost machinery
 to a non-expert; a new config field.

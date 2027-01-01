@@ -10,6 +10,30 @@ semver is tracked independently in each skill's frontmatter `version` field — 
 
 ## [Unreleased]
 
+## [0.6.0] — 2027-01-01 — One question, then a run until closeout
+
+### Changed — a run stops only when it must
+
+- **Changed:** between sprints a run goes on by itself while everything is green, in every mode. Before, Standard and More careful stopped after each sprint. It still stops for a failure at the
+  fix limit, a decision that is yours, a changed permission, a used-up budget, a security gate and a new package, and nothing is published without you. Ask for stops after each wave or sprint to get them.
+- **Added:** `krun begin --ask-once` puts every question before a run into one text: repository and commit, permission, paths, workers, budget, tests, hooks and what is asked each time.
+  One answer starts the run. It asks again only if something in that text changed.
+
+### Added — Full Access on Codex
+
+- **Fixed:** in a Codex chat with Full Access `krun preflight` succeeded although no run could start. Preflight now says for each way to approve whether it fits this session, and why not.
+- **Added:** `--approval full-access`, as the operator's own choice for one run, with allowed paths and a budget. Kata reads the settings and the organization's limits from Codex and refuses when it cannot.
+  It is never recorded as automatic review, and the record and report say that nobody reviewed and that there was no sandbox.
+- **Added:** limits for a run: `--path`, `--workers`, `--max-tasks`, `--max-hours`. What Kata only asks for and cannot hold is shown as not enforced.
+- **Added:** when the permission of the chat changes during a run, new work waits until the operator has decided. Stopping, saving and closing still work.
+
+### Added — runs that only write documents
+
+- **Added:** `--work documents` on Codex: no project test, build or mutation proof. Kata checks that each document names its sources, says what is uncertain, and that no open point of an earlier task disappears.
+
+**Coming from 0.5.0:** a `kata.config` that names `delivery.boundary` keeps it. Remove the line, or write `auto-continue-while-green`, for the new behavior. A run that 0.5.0 began can be finished with 0.6.0.
+**Going back:** install with `KATA_REF=v0.5.0`. Finish or close runs that 0.6.0 began first.
+
 ### Fixed — one command installs the newest Kata everywhere on a computer
 
 - **Fixed:** with a `~/.kata-home` from before, `install.sh` and `install.ps1` installed that old version again. They now bring it to the newest version

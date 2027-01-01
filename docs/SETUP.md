@@ -203,6 +203,30 @@ Both scripts fast-forward the home to the latest ref (`master` by default; set `
 tag/branch/SHA), then, for Claude Code and Codex, whichever is there (`--platform` names one), invoke the engine (`kata_install.py --update --git-sha <sha>`) to re-link or
 re-copy skills and write a version stamp. The engine's exit code propagates.
 
+### Install one version, confirm it, and go back
+
+A tag installs exactly that version, and the same command with an older tag goes back. On Windows, in PowerShell:
+
+```powershell
+$env:KATA_REF = 'v0.6.0'; irm https://raw.githubusercontent.com/taurran/kataharness/master/install.ps1 | iex; Remove-Item Env:KATA_REF
+```
+
+```powershell
+$env:KATA_REF = 'v0.5.0'; irm https://raw.githubusercontent.com/taurran/kataharness/master/install.ps1 | iex; Remove-Item Env:KATA_REF
+```
+
+On macOS and Linux:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/taurran/kataharness/master/install.sh | KATA_REF=v0.6.0 sh
+```
+
+- **Before:** finish or close open runs. `krun preflight` lists them. A run that an older version began can be finished with a newer one; the other way round is not supported.
+- **If it stops** because the home holds commits of your own, it says how to keep them on a branch: `git -C "$env:USERPROFILE\.kata-home" switch -c my-kata`. Then run it again.
+- **After:** start a new session. Codex and Claude Code read skills when a session starts, so an open chat goes on with the old ones.
+- **Confirm the version:** `current.json` in `~/.kata-install` names the commit for each host. Or ask in the new session: "Run krun verify-install and preflight, and show me the commit, and `permissions` and `stages`."
+- **Confirm the permission:** `session` in the answer of preflight shows what the host recorded for this chat, and `permissions` says which way to approve fits it.
+
 **Check for an update without applying it:**
 
 ```sh

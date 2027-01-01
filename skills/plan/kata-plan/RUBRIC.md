@@ -65,6 +65,7 @@ Four optional keys. `krun` reads them from the frozen plan and refuses the plan 
   that is not declared there is refused. Prefer it for Vitest, Jest and pytest, because Kata then knows the result of each test. Write paths in `args`
   from the top of the project, also when the runner has a `cwd`. A `command` runs at the top of the project, and only its exit
   code counts.
+  For documents see *Documents* below.
 - **`build_outputs`:** per task, files or folders that the task makes and Git ignores, as paths without `*` or `..`. An ignored
   file that is not named stops the commit until somebody decides about it.
 - **`fixes_tests`:** per task, the ids of tests that fail at the start and that this task repairs. An id belongs to one task only. For
@@ -73,6 +74,26 @@ Four optional keys. `krun` reads them from the frozen plan and refuses the plan 
 - **`installs`:** the tasks that add, change or remove packages. Such a task runs alone, and so does every task that owns a
   `package.json` or a lockfile, so give it its own wave. Kata installs with npm and `uv` only, after the operator approved exactly what was
   shown. With any other package manager the operator installs; say so in the task.
+
+### Documents
+
+A run that only writes documents, such as several source studies, a synthesis and a handoff, needs no test, build or invented command. It is begun with
+`--work documents` (only when Codex conducts). Each task then owns only documents, each named by itself, and checks them with one entry:
+
+```yaml
+ownership:  { study-a: ["docs/study-a.md"], study-b: ["docs/study-b.md"], synthesis: ["docs/synthesis.md"] }
+depends_on: { synthesis: [study-a, study-b] }
+verify:     { study-a: [{documents: ["docs/study-a.md"]}], study-b: [{documents: ["docs/study-b.md"]}], synthesis: [{documents: ["docs/synthesis.md"]}] }
+```
+
+Kata reads each Markdown file itself. Write these rules into the brief of each task:
+
+- A section `Sources` defines every source that the text cites, one on each line: `- [S1] <title, place, date read>`. The text cites at least one as `[S1]`.
+- A section `Uncertainty` says what is not certain, or that nothing is. An open point has an id with the name of its task: `[U-study-a-1]`.
+- A task that depends on another repeats each open point of it in its own `Uncertainty`, or marks it there as `resolved:` with the reason. So no doubt disappears on the way to the synthesis.
+- A link to another file of the project leads to a file that exists.
+
+Each file that a task owns is named in its entry, also an image or a table. Files that steer agents or builds (`AGENTS.md`, `CLAUDE.md`, `SKILL.md`, folders that begin with a dot, `requirements.txt`) are not documents here. Whether a source really says what the text claims stays with the evaluator.
 
 **Files of Git hooks, when Codex builds.** A task may own the hook files themselves, but not other files in the hook folder that
 they call: the plan is refused otherwise. The run uses the hooks as they were at its start, so no task can rely on a hook that this run changes.

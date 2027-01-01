@@ -3,10 +3,10 @@ name: kata-bootstrap
 description: >-
   Pre-loop configurator and on-ramp: evaluate readiness (via kata-readiness), infer run-shape + mode +
   grill-depth + delivery from the goal, state the plan in plain language, surface one dial for how careful
-  and how often to check in, then write kata.config and launch the loop. Re-entrant — reads an existing
+  to be, then write kata.config and launch the loop. Re-entrant — reads an existing
   config to reconfigure. Invoke to start or reconfigure any kata run.
 license: Apache-2.0
-version: 0.8.1
+version: 0.9.0
 category: coordinate
 status: beta
 agnostic: true
@@ -103,31 +103,37 @@ confirms, corrects, or continues — not reads a config form.
   Scope-3 recommendation is the starting point.
 - **Delivery** (`one-shot` vs. `incremental`, `always-stop` vs. `auto-continue-while-green`) from whether the
   goal implies a long multi-phase build or a single run. `individual` ⇒ one-shot · `batch` ⇒ one-shot ·
-  `version-up` ⇒ ask · `debug` ⇒ ask. `delivery.boundary` defaults `always-stop` (control-first, GB6).
+  `version-up` ⇒ ask · `debug` ⇒ ask. `delivery.boundary` is `auto-continue-while-green`: a run goes on until closeout (D173). Write
+  `always-stop` only when the human asked to look at the work after each wave or sprint; then also `shape: incremental`, with one sprint for each wave or step they named.
 
 **Do not present a config form.** State the inferred plan as outcomes. The human edits it in plain language;
 the configuration follows from the edit.
 
-## Phase 1.5 — the one dial: how careful / how often (WS-3 L5)
+## Phase 1.5 — the one dial: how careful (WS-3 L5)
 
 Surface **exactly one** plain question:
 
-> *"How careful and how often should I check in with you?"*
+> *"How careful should I be? I work through to the end either way. Tell me if you want to look at it after each wave or sprint."*
 
 Offer **three named positions** (recommendation highlighted based on the inferred plan):
 
 | Position | Plain meaning | `mode` | `tiers["kata-grill"]` | `delivery.boundary` |
 |---|---|---|---|---|
-| **Lighter** | Move fast, check only at the end | `essential` | `skip` or `essential` | `auto-continue-while-green` |
-| **Standard** *(default)* | Steady build, check at the end | `standard` | `standard` | `always-stop` |
-| **More careful** | Thorough + check in more often | `advanced` | `standard` or `advanced` | `always-stop` |
+| **Lighter** | Move fast, check at the end | `essential` | `skip` or `essential` | `auto-continue-while-green` |
+| **Standard** *(default)* | Steady build, check at the end | `standard` | `standard` | `auto-continue-while-green` |
+| **More careful** | Deeper questions first and stricter checks, then check at the end | `advanced` | `standard` or `advanced` | `auto-continue-while-green` |
+
+Careful is about how deep Kata asks before the work and how strictly it checks, not about how often it stops (D173). In every position Kata stops in planning
+and once before execution, and then works until closeout. Critical stops stay in every position: a failed gate at the fix limit, a decision that only the
+human can make, a changed permission, a used-up budget, a security gate, a new dependency, and everything that is published.
 
 **Dial → config field mapping (K5 — no new field):**
 - **More careful** ⇒ higher `mode` (`advanced`) + deeper grill (`tiers["kata-grill"]` = `standard` or `advanced`)
-  + `delivery.boundary = "always-stop"`.
-- **Standard** ⇒ `mode = "standard"` + `tiers["kata-grill"] = "standard"` + `delivery.boundary = "always-stop"`.
+  + `delivery.boundary = "auto-continue-while-green"`.
+- **Standard** ⇒ `mode = "standard"` + `tiers["kata-grill"] = "standard"` + `delivery.boundary = "auto-continue-while-green"`.
 - **Lighter** ⇒ lower `mode` (`essential`) + lighter or skipped grill (`tiers["kata-grill"]` = `essential` or
   `"skip"`) + `delivery.boundary = "auto-continue-while-green"`.
+- **"Stop after each wave / sprint / step"**, said with any position ⇒ `delivery.shape = "incremental"` + `delivery.boundary = "always-stop"`. Never infer it from *More careful*.
 
 This is the only question the default path asks. A free-text escape is always available (the human can say
 "somewhere between careful and standard" and bootstrap resolves it). The mapping above is the authoritative
@@ -136,7 +142,7 @@ and no others. (K5: no new config field is ever introduced here.)
 
 The **autonomous-reliability floor is always on regardless of dial position** (default-FAIL + the RS research
 subagent *(loop-cognition phase; named, not yet wired)* + a `kata-defer` assumption/ambiguity log surfaced at
-the gate/handoff). The dial controls *up-front certainty* and *check-in frequency*, not the quality gate.
+the gate/handoff). The dial controls *up-front certainty*, not the quality gate.
 
 Frame grill-depth as *how much up-front certainty you want before work starts*, not a quality knob. Grill ↔ RS
 are one ambiguity-resolution spectrum: the lighter the grill, the more ambiguity is resolved in-loop rather

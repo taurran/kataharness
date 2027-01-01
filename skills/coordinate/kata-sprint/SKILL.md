@@ -2,12 +2,12 @@
 name: kata-sprint
 description: >-
   Own the boundary between sprints in an incremental run — the ONE place steering happens. Stop-side: when a
-  sprint gate is green, compose the report + boundary handoff and STOP. Resume-side: run the G1-G4 boundary
+  sprint gate is green, compose the report + boundary handoff, then go on, or STOP if the operator asked for stops. Resume-side: run the G1-G4 boundary
   change-control protocol (explicit approval, drift-labelling, post-approval adversarial sweep, snowball guard),
   freeze the next sprint plan, and hand back to the orchestrator. Use only for delivery.shape == incremental;
   it composes existing skills and never reimplements them, and never touches the sprint-blind orchestrator.
 license: Apache-2.0
-version: 0.2.0
+version: 0.3.0
 category: coordinate
 status: beta
 agnostic: true
@@ -63,14 +63,15 @@ sprint is closed. Each sprint is built and gated on that branch, and the next sp
 3. **Compose the boundary handoff** — [[kata-handoff]] writes the boundary-variant handoff (gate numbers + sprint
    index + any drift-labelling), per `protocol/handoff.md`. A boundary handoff **supersedes** a coincident
    self-handoff (T1) — one artifact, not two.
-4. **STOP** — hard-stop for the human (G1), unless `delivery.boundary == "auto-continue-while-green"` AND the
-   full AND-gate below holds.
+4. **Go on or STOP.** With `delivery.boundary == "auto-continue-while-green"` (the default, D173) and the full AND-gate below, go on at once:
+   freeze the next sprint's plan and build it. Say in one line that the sprint passed and where its report is; that is not a question, and do not end your turn for it.
+   Otherwise **STOP** — hard-stop for the human (G1). `always-stop` is set when the operator asked to look after each wave or sprint.
 
 ### Resume-side — the G1-G4 Boundary Change-Control Protocol
 **Structural invariants — never tiered, never bypassed (D33).** Ceremony scales with reach; default is light.
 
-- **G1 — explicit approval gate.** The boundary hard-stops; **no correction applies without explicit user
-  approval** (`AskUserQuestion`). Approval is **never inferred** from state. The *only* exception:
+- **G1 — explicit approval gate.** **No correction applies without explicit user
+  approval** (`AskUserQuestion`). Approval is **never inferred** from state. The boundary hard-stops unless
   `delivery.boundary == "auto-continue-while-green"` **AND** every one of
   **{ gate green ∧ no open escalations ∧ no pending corrections ∧ no G3 tertiary drift }** holds (an AND-gate;
   the moment any is false ⇒ stop and ask). The gate is green only when its verdict is `PASS`; `UNVERIFIED` always stops. A boundary CONSULT may **never** flip `stop → continue` while that

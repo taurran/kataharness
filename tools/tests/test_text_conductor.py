@@ -87,7 +87,7 @@ def _table(text: str) -> dict[str, list[str]]:
 # --- Both files ---------------------------------------------------------------
 
 
-@pytest.mark.parametrize("rel, old, new", [(ORCHESTRATE, "0.20.0", "0.20.1"), (WORKTREE, "0.3.0", "0.3.1")])
+@pytest.mark.parametrize("rel, old, new", [(ORCHESTRATE, "0.20.1", "0.21.0"), (WORKTREE, "0.3.0", "0.3.1")])
 def test_the_versions_rose(rel, old, new):
     assert f"\nversion: {new}\n" in _text(rel) and f"version: {old}" not in _text(rel)
 
@@ -240,7 +240,7 @@ def test_row_7_the_run_starts_in_the_order_of_the_design():
     _in_order(section, "preflight", "begin", "start-checks", "commit freeze", "record-commit freeze", "task-start")
     for call in calls(section):
         if call.op == "begin":
-            assert "--goal-paused" in call.text and ("--worktree-root" in call.text) == ("--host claude" in call.text)
+            assert "--ask-once" in call.text and ("--worktree-root" in call.text) == ("--host claude" in call.text)
     assert _text().index("\n### Run start\n") < _text().index("\n1. **Isolate.**")
 
 

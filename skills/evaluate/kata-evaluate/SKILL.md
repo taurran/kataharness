@@ -6,7 +6,7 @@ description: >-
   cannot rubber-stamp the builder's work. Checks acceptance criteria, the green gate, drift against LOCKED
   decisions, and scope.
 license: Apache-2.0
-version: 0.5.0
+version: 0.5.1
 category: evaluate
 status: beta
 agnostic: true
@@ -97,6 +97,8 @@ for example "AC-4: CLI seen, app `UNVERIFIED`". One unverified surface makes the
    (default-FAIL — vacuous or unproven tests do not satisfy the acceptance criteria).  A pure
    data/config/docs task with no new executable logic is exempt; the evaluator states explicitly which
    applies and why.
+   **Documents run** (`record.json`: `scope.work` is `documents`): Kata checked that sources, open points and links are there, and ran no project test. Judge the content yourself: open
+   the cited sources that you can reach, compare the claims, and see that no open point was resolved without a reason. A source that you could not open is `UNVERIFIED`, never a pass.
    **Evidence-driven (MAJOR-3):** when `.kata/footprint.json` contains a `codeBearing` field, key the
    "is this run code-bearing?" decision off **that flag** (`true` ⇒ mutation proof required; `false` ⇒
    exempt) — do not apply evaluator discretion to override it.  When the field is **absent** (older runs

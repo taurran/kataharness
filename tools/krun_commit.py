@@ -31,6 +31,7 @@ import krun_checks
 import krun_env
 import krun_fingerprint
 import krun_hooks
+import krun_permission
 import krun_plan
 import krun_record
 import krun_resume
@@ -75,7 +76,7 @@ _SEEDS = frozenset({
 })
 #: The same as ``FILES["freeze"]``, for whoever put a document elsewhere.
 _FREEZE_PLACES = (". The design and the plan belong in .planning/specs/<name>/, the decisions in .planning/DECISIONS.md, the glossary in CONTEXT.md, "
-                  "decision records in docs/adr/, contracts in contracts/")
+                  "decision records in docs/adr/, contracts in contracts/. In a run with set paths, contracts and package files must lie in those; a documents run has none")
 _KATA_LINES = (".kata", ".kata/", "/.kata", "/.kata/")
 _SUPERSEDE = re.compile(r"([A-Za-z0-9._-]+)@([0-9a-f]{8,64})")
 #: The folder with the installed copy of Kata, or its checkout.
@@ -652,13 +653,22 @@ def _kind_files(run: Run, kind: str, parent: str, contract: str | None) -> Calla
     plan = run.record["plan"]["path"] or ""
     names = {"run": run.dir.name, "plan": plan, "spec": PurePosixPath(plan).parent.as_posix(), "contract": contract or ""}
     patterns = [re.compile(pattern.format(**{name: re.escape(value) for name, value in names.items()})) for pattern in FILES[kind]]
+
+    def outside(name: str) -> bool:
+        """Code, not a document of Kata, where this run may not change it."""
+        last = name.rpartition("/")[2]
+        code = name.startswith("contracts/") or last in _SEEDS or last in krun_fingerprint.LOCKFILES
+        return code and (krun_permission.writes_documents(run) or not krun_permission.within(run, name))
+
     if kind != "freeze":
-        return lambda name: any(pattern.fullmatch(name) for pattern in patterns)
+        return lambda name: any(pattern.fullmatch(name) for pattern in patterns) and not outside(name)
     before, start = kw._tree(run.repo, parent), kw._tree(run.repo, run.record["start"]["commit"])
     # Without a target in kata.config a project is a new one (protocol/config.md).
     is_new = (krun_record.config(run).get("target") or {}).get("kind", "greenfield") == "greenfield"
 
     def allowed(name: str) -> bool:
+        if outside(name):
+            return False
         if any(pattern.fullmatch(name) for pattern in patterns) or name == ".gitignore":
             return True
         if name == "AGENTS.md":  # only one that the grill of this run created

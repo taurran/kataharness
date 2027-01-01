@@ -2839,3 +2839,8 @@ Locked decisions. Format: ID · decision · why. Never silently reverse — supe
   (mechanical truth serum) · BL-N19 (mechanical re-loop) · BL-N20 (required own agents). The
   doctrine document's scope statement gains loop-execution language when the enforcement program
   builds (a deliberate two-step fingerprint re-approval, not a silent edit).
+- **D173 — A run goes on until closeout (operator-directed 2027-01-01; supersedes the default of D82 and GB6).** The operator: "critical stops and important
+  stops should persist. But for regular informational stops it should largely only stop in planning/grill and prior to execution. Execution should be full
+  execution unless they specified a wave or sprint approach." So `delivery.boundary` defaults to `auto-continue-while-green` in every mode; `always-stop` is written only when the
+  operator asked for stops after each wave or sprint. G1 to G4, the AND-gate and `UNVERIFIED` are unchanged. `walk_away` in the stranding verdict no longer follows from the
+  boundary, because that is now the default. Design: `.planning/specs/continuous-runs/DESIGN.md`.

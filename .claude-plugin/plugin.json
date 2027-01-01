@@ -1,5 +1,5 @@
 {
   "name": "kata",
   "description": "KataHarness - a tool-agnostic, skills-based agent harness (the Kata Loop).",
-  "version": "0.5.0"
+  "version": "0.6.0"
 }

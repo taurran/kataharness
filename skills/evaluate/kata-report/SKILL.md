@@ -7,7 +7,7 @@ description: >-
   they steer, or standalone after any gated run. It REPORTS; it does not gate (kata-evaluate owns the
   default-FAIL gate) — so a one-shot run can reuse it too. Voice: protocol/persona.md.
 license: Apache-2.0
-version: 0.2.1
+version: 0.2.2
 category: evaluate
 status: beta
 agnostic: true
@@ -89,7 +89,8 @@ If there is none, write "none"; never drop the row. The *kept verdict* is the fi
 | No tests at the start | `record.json`: `startingCheck.noTests` | If true: the project had no test files, so no starting check ran |
 | Files outside the plan | `outOfFootprint` in `footprint.json` | Each file. The check does not fail because of them |
 | Unfinished work | `record.json`: `tasks` in any other state than `merged-and-checked`; `questions` whose `answer` is null | Each parked or unfinished task, its branch, and what it waits for |
-| Host and approval | `record.json`: `surface`; `approval` | The surface and the `codexVersion` that were used, and whether approval was `automatic` or `on-the-spot`. If its `status` is `operator-stated`, say that Kata could not check it |
+| Host and approval | `record.json`: `surface`; `approval` | The surface and the `codexVersion` that were used, whether approval was `automatic`, `on-the-spot` or `full-access`, and apart from that whether the run was `attended`. For `full-access` say that nobody reviewed requests and that there was no sandbox. If its `status` is `operator-stated`, say that Kata could not check it. A choice of kind `permission` changed it during the run: say when |
+| Scope | `record.json`: `scope`; `choices` of kind `budget` | The paths, workers, budget and kind of work that the operator allowed, and each raise. In a documents run: that no project test, build or mutation proof ran |
 | Push block | `record.json`: `pushBlock` with its `state` | Whether one was active during the run |
 | Commands | `<run>/actions.jsonl`, up to the report's own commit | One line for each, at the end of `CLOSEOUT.md`: `at`, `op`, the task, `exit`, `commit`. Not `args`: they hold paths of this machine and answers. On Claude Code the log holds only `krun` calls, no ordinary Git commands; say so |
 | Kept and removed things | `<run>/sweep.json`; for worktrees removed on the way, `removed` in the answers of `krun integration-check`, `krun record-check`, `krun task-start` and `krun integrate` | The Markdown says where `sweep.json` is, because the sweep comes after its commit. It lists each removed `undeclared` folder known so far: the record does not keep those removed on the way, so the conductor notes them when they appear. Everything `kept`, with reason and size, and the line that begins with *Freed*, go into the closing message in chat |
@@ -111,6 +112,7 @@ State those that apply to the run, in plain words. Never leave one out because n
 
 **When Codex built or conducted**
 - In automatic mode Codex can approve requests, also from workers, that Kata does not see.
+- With Full Access the allowed paths were held only for commits. A worker, test or hook could read and write anywhere on the machine and use the network, and Kata would not have seen it.
 - Tests, scans and hooks run with the sandbox setting of the Codex session. Name that setting (`record.json`: `sandbox.profile`) and, when `sandbox.holds` is false, the `reasons`.
 - Submodule edits are not supported.
 - Scripts outside the hook folder run as they are in the worktree. A hook that is itself a link fails the start test.

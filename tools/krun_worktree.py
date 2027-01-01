@@ -30,6 +30,7 @@ from pathlib import Path, PurePosixPath
 import disk_space
 import krun_disk
 import krun_env
+import krun_permission
 import krun_plan
 import krun_process
 import krun_record
@@ -936,7 +937,7 @@ def op_task_start(run: Run, args: Namespace) -> OpResult:
 
     ``data`` holds the brief: ``task``, ``attempt``, ``mode``, ``state``, ``worker``, the absolute ``path``,
     ``branch``, ``base``, ``repair``, ``ownedFiles``, ``verify``, ``buildOutputs``, ``fixesTests``, ``buildsAgainst``,
-    ``dependsOn``, ``installs``, ``planPath``, ``planCommit``; and ``removed`` and ``kept``, each a list of ``{path, why, size}``.
+    ``dependsOn``, ``installs``, ``planPath``, ``planCommit``, ``scope``; and ``removed`` and ``kept``, each a list of ``{path, why, size}``.
     A start refused with ``no-free-slot`` or ``runs-alone`` is not a failure: it can be made when another task ends.
     """
     krun_record.require_open_for_work(run)
@@ -949,6 +950,7 @@ def op_task_start(run: Run, args: Namespace) -> OpResult:
         raise BadMove(task, entry["state"], "running", f"{mode} is only for {' or '.join(_FROM[mode])}")
     last = entry["attempts"][-1] if entry["attempts"] else None
     worker = _worker(run, args.worker, last if mode == "continue" else None)
+    krun_permission.require_budget(run)
     failed = run.record["integration"]["check"] == "failed"
     reason = args.repair if mode == "repair" else last["repair"]["reason"] if mode == "retry" and last["repair"] else None
     again = is_built_again(entry)
@@ -958,8 +960,7 @@ def op_task_start(run: Run, args: Namespace) -> OpResult:
     if mode != "continue" and reason is None:  # the dependencies of a repair are merged already
         _refuse_unmet(run, plan, task, folder, merged_counts=failed and again)
     _refuse_together(run, plan, task, commit)
-    if worker.startswith("codex-"):
-        _refuse_no_slot(run, task)
+    _refuse_no_slot(run, task, worker)
     finished = remove_finished(run)
     if mode != "continue":
         more = make_room(run, folder.parent, commit)
@@ -968,6 +969,7 @@ def op_task_start(run: Run, args: Namespace) -> OpResult:
         if not os.path.lexists(last["path"]):
             raise Refusal("worktree-missing", f"the worktree of {task} is gone: {last['path']}", (last["path"],))
         match_worktree(run.repo, last["path"], last["branch"])
+        last["continued"] = last.get("continued", 0) + 1  # counts for the budget
         move(run, task, "running")
     else:
         repair = None if reason is None else {"reason": reason, "whileFailed": failed}
@@ -977,7 +979,7 @@ def op_task_start(run: Run, args: Namespace) -> OpResult:
         run.save()
     attempt = _entry(run, task)["attempts"][-1]
     own = next(one for one in _plans(run) if task in one.tasks)  # the plan of the task's own sprint
-    return OpResult({**_brief(own, task, attempt), "mode": mode, "state": "running", "commit": None, "files": [], **finished}, notes=tuple(notes))
+    return OpResult({**_brief(own, task, attempt), "scope": krun_permission.brief(run), "mode": mode, "state": "running", "commit": None, "files": [], **finished}, notes=tuple(notes))
 
 
 def unfinished(run: Run) -> list[str]:
@@ -1081,9 +1083,13 @@ def _running(run: Run, task: str) -> list[str]:
     return [other for other, entry in run.record["tasks"].items() if entry["state"] == "running" and other != task]
 
 
-def _refuse_no_slot(run: Run, task: str) -> None:
-    busy = [other for other in _running(run, task) if run.record["tasks"][other]["attempts"][-1]["worker"].startswith("codex-")]
-    if len(busy) >= CODEX_SLOTS:
+def _refuse_no_slot(run: Run, task: str, worker: str) -> None:
+    """The number of workers that the operator set counts for all of them, the limit of Codex only for its own."""
+    running, most = _running(run, task), krun_permission.scope(run).get("workers")
+    if most and len(running) >= most:
+        raise Refusal("no-free-slot", f"at most {most} worker{'s' if most > 1 else ''} at once in this run, and {', '.join(running)} {'are' if most > 1 else 'is'} running", running)
+    busy = [other for other in running if run.record["tasks"][other]["attempts"][-1]["worker"].startswith("codex-")]
+    if worker.startswith("codex-") and len(busy) >= CODEX_SLOTS:
         raise Refusal("no-free-slot", f"{CODEX_SLOTS} Codex workers are running: {', '.join(busy)}", busy)
 
 

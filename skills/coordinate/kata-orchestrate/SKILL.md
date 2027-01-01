@@ -6,7 +6,7 @@ description: >-
   per task into isolated worktrees, gate every task default-FAIL, route escalations, and hold the no-drift
   line. Invoke when you have a frozen plan and need faithful distributed execution (not re-planning).
 license: Apache-2.0
-version: 0.20.1
+version: 0.21.0
 category: coordinate
 status: beta
 agnostic: true
@@ -97,6 +97,9 @@ installed copy. Work that needs no worktree, such as the grill, the plan and its
    - `main-changed`: `krun choice --kind accept-main-change --shown <hash> --answer "<the operator's own words>"`, with the hash from the text
    - a changed `INTENT.md`, `kata.config`, plan or lockfile in `<main>`: `krun choice --kind accept-inputs --shown <hash> --answer "<the operator's own words>"`.
      Without `--shown` it is refused, and the refusal names the changed files and the hash. Show the operator the change first.
+   - `permission-changed`: the operator switches the chat back, or accepts what it has now: `krun choice --kind permission --name <automatic or on-the-spot> --shown <hash> --answer "<the operator's own words>"`.
+     A run never changes to `full-access`
+   - `budget-used`: `krun choice --kind budget --name "tasks=<new total>" --answer "<the operator's own words>"`, or `hours=<new total>`
 5. Repeat the call that asked, with the same options.
 
 - **`begin` asks before a run exists,** so nothing can be recorded yet. Ask, then call begin again with all its options and `--accept <code>="<the operator's own words>"`.
@@ -428,25 +431,34 @@ own [[kata-worktree]]); as each integrates, **recompute the frontier** and dispa
 `waves:` in the plan are a *derived view* of this frontier, not a hard gate — independent work never waits on
 an unrelated wave.
 
-**Start each ready task without being asked.** Do not end your turn while ready work remains. The one exception is an open question of scope `run`
-(§ Exit 3: the operator decides). At most 3 Codex workers run at once. The next one starts when a place is free, in the order of the plan.
+**Start each ready task without being asked, until closeout.** After the start of the run a finished task, wave, check or evaluation is no reason to stop: say it in one
+line and go on. Do not end your turn while ready work remains. The one exception is an open question of scope `run` (§ Exit 3: the operator decides). That is for what really
+needs the operator: a failure at the fix limit, a choice that the plan does not settle, a changed permission, a used-up budget, a security gate, a new dependency. At most 3 Codex workers run at once. The next one starts when a place is free, in the order of the plan.
 
 ### Run start
 
 Do these in this order. Preconditions 0 to 2 and 4 come first; the steps below say where 3, 5 and 6 belong.
 
-1. `krun preflight --host <host>`. Tell the operator what it prints: the notes, the starting point and the open runs.
-2. Ask these one at a time, unless the prompt already answers them: the starting commit; who decides about approval requests (`automatic` or
-   `on-the-spot`); attended or unattended, where unattended needs `automatic`; whether pushes are blocked during the run; and "Is a `/goal` active in this chat?
-   If so, please pause or clear it: it could restart work past a stop." On Codex that includes persistent mode (`BINDINGS.md` section 7). Then begin the run:
-   - Codex: `krun begin --host codex --slug <name> --start-commit <commit> --approval automatic --attended --goal-paused "<the operator's own words>" --push-block yes`
-   - Claude Code: `krun begin --host claude --slug <name> --start-commit <commit> --approval automatic --attended --goal-paused "<the operator's own words>" --push-block yes --worktree-root <absolute folder>`,
+1. `krun preflight --host <host>`. Tell the operator what it prints: the notes, the starting point and the open runs. Its `permissions` say which way to
+   approve fits this session: take one with `compatible: true`. If none is, no run can start. Show the operator the `problems`; they change the chat, you never do.
+2. **Ask once.** Fill in the options from the prompt, the plan and what preflight found, then put everything into one question:
+   - Codex: `krun begin --host codex --slug <name> --start-commit <commit> --approval automatic --attended --push-block yes --ask-once`
+   - Claude Code: `krun begin --host claude --slug <name> --start-commit <commit> --approval automatic --attended --push-block yes --ask-once --worktree-root <absolute folder>`,
      with `--codex-builds` if `kata.config.roles` gives tasks to Codex workers
 
-   Use `on-the-spot`, `--unattended` and `no` as answered. The absolute folder for `--worktree-root` belongs to this run alone, because `integration` and the
-   tasks lie directly in it: for example `<main>/.kata/worktrees/<name>`. Without the option Kata takes `<main>/.kata/worktrees/<run-id>`. If it is refused with `kata-not-ignored`, ask whether the line for `.kata` may be added to
-   `.gitignore`, then add `--add-ignore-line`. Keep the run id and the path of the integration worktree that it prints. From now on every document of the run is
-   written in the integration worktree, not in `<main>`.
+   It changes nothing and exits 3 with the code `launch`. Show the operator `question.text` whole and unchanged, and ask whether to start. After a yes repeat the same call with
+   `--accept launch="<the operator's own words>" --shown <hash>`; the hash is in `question.items`. If they want something else, change the options and show the new text. If it asks again by itself,
+   something changed in between: show the new text. Do not ask separately for what it already says, and do not ask it again later in the run.
+   It also says that the chat must not have an active `/goal` or persistent mode, which could restart work past a stop. The yes covers that.
+
+   - `--approval`: `automatic` (the host decides about requests), `on-the-spot` (the operator does) or `full-access` (Codex only: nobody reviews and there is no sandbox). Take `full-access`
+     only if the operator wants it. It needs `--path` for each file or folder that the plan owns, and `--max-tasks` or `--max-hours`: each start counts, also a repeat or `--continue`, so name about twice the number of tasks. Contracts and package seeds of the freeze commit must lie in the paths too.
+   - `--unattended` instead of `--attended` only if the operator said that they will be away; `--push-block no` only if they want none. `--workers <n>` if fewer should run at once.
+   - `--work documents` if every task writes only documents (Codex only, `kata-plan` § *Documents*). No project test or build runs then.
+   - The absolute folder for `--worktree-root` belongs to this run alone, because `integration` and the tasks lie directly in it: for example `<main>/.kata/worktrees/<name>`.
+     Without the option Kata takes `<main>/.kata/worktrees/<run-id>`.
+
+   Keep the run id and the path of the integration worktree that it prints. From now on every document of the run is written in the integration worktree, not in `<main>`.
 3. `krun start-checks --plan <plan>`, and `krun start-checks --plan <plan> --scan "<command>"` if the project has a security scan. The plan is still in `<main>`.
    Repeat it after each answer, with the same `--plan` and the same `--scan`, until it exits 0. On Codex this is precondition 3; on Claude Code run the
    project's gate yourself in the integration worktree. If it is refused with `leftover-files`, Git must ignore each named file; ask the operator to

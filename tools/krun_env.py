@@ -13,6 +13,7 @@ import ctypes
 import errno
 import hashlib
 import os
+import queue
 import re
 import secrets
 import shlex
@@ -21,9 +22,10 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, MutableMapping
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from fnmatch import fnmatchcase
@@ -190,6 +192,50 @@ def run(
     if timed_out:
         code = code or TIMEOUT_EXIT
     return Completed(command, code, _text(out), _text(err), timed_out)
+
+
+def converse(argv: Iterable[str | os.PathLike[str]], first: bytes, reply: Callable[[bytes], bytes | None], *, cwd: str | os.PathLike[str],
+             env: Mapping[str, str], timeout: float, os_name: str) -> None:
+    """Start a program that answers line by line, and stop it with its group at the end.
+
+    ``first`` is sent at once. ``reply`` gets each line of its output and returns what to send, or None when it has heard enough. The input stays
+    open until then, because some programs leave without an answer when it closes. It never takes much longer than ``timeout``.
+    """
+    proc = subprocess.Popen([os.fspath(part) for part in argv], cwd=cwd, env=dict(env), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, **group_kwargs(os_name))
+    lines: queue.SimpleQueue[bytes] = queue.SimpleQueue()
+
+    def read() -> None:
+        with suppress(OSError, ValueError):
+            for line in proc.stdout:
+                lines.put(line)
+        lines.put(b"")
+
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
+    deadline = time.monotonic() + timeout
+    try:
+        _send(proc, first)
+        while line := lines.get(timeout=max(0.0, deadline - time.monotonic())):
+            answer = reply(line)
+            if answer is None:
+                return
+            _send(proc, answer)
+    except queue.Empty:
+        return
+    finally:
+        stop_group(proc, os_name)
+        with suppress(OSError):
+            proc.stdin.close()
+        proc.wait()
+        reader.join(STOP_WAIT)
+        if not reader.is_alive():  # a program that left the group may still hold the pipe, and closing would wait for it
+            proc.stdout.close()
+
+
+def _send(proc: subprocess.Popen, data: bytes) -> None:
+    proc.stdin.write(data)
+    proc.stdin.flush()
 
 
 def _wait(proc: subprocess.Popen, data: bytes | None, timeout: float) -> tuple[bytes, bytes, bool]:
