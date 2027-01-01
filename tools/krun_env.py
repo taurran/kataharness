@@ -21,9 +21,10 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, MutableMapping
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from fnmatch import fnmatchcase
@@ -190,6 +191,39 @@ def run(
     if timed_out:
         code = code or TIMEOUT_EXIT
     return Completed(command, code, _text(out), _text(err), timed_out)
+
+
+def converse(argv: Iterable[str | os.PathLike[str]], first: bytes, reply: Callable[[bytes], bytes | None], *, cwd: str | os.PathLike[str],
+             env: Mapping[str, str], timeout: float, os_name: str) -> None:
+    """Start a program that answers line by line, and stop it with its group at the end.
+
+    ``first`` is sent at once. ``reply`` gets each line of its output and returns what to send, or None when it has heard enough. The input stays
+    open until then, because some programs leave without an answer when it closes. After ``timeout`` the program is stopped, and its output ends.
+    """
+    proc = subprocess.Popen([os.fspath(part) for part in argv], cwd=cwd, env=dict(env), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, **group_kwargs(os_name))
+    late = threading.Timer(timeout, stop_group, (proc, os_name))
+    late.daemon = True
+    late.start()
+    try:
+        _send(proc, first)
+        for line in proc.stdout:
+            answer = reply(line)
+            if answer is None:
+                return
+            _send(proc, answer)
+    finally:
+        late.cancel()
+        stop_group(proc, os_name)
+        with suppress(OSError):
+            proc.stdin.close()
+        proc.stdout.close()
+        proc.wait()
+
+
+def _send(proc: subprocess.Popen, data: bytes) -> None:
+    proc.stdin.write(data)
+    proc.stdin.flush()
 
 
 def _wait(proc: subprocess.Popen, data: bytes | None, timeout: float) -> tuple[bytes, bytes, bool]:

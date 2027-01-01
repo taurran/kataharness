@@ -319,7 +319,7 @@ _KRUN_IMPORTS: dict[str, set[str]] = {
 
 #: Every process site of L33, by the name its registry row starts with.
 _KRUN_SITES = (
-    "krun_env.run", "krun_env.stop_group", "krun_git.git", "krun_process", "krun_launch", "install_set.build",
+    "krun_env.run", "krun_env.converse", "krun_env.stop_group", "krun_git.git", "krun_process", "krun_launch", "install_set.build",
     "gate_emit", "contract_gate` ignore-aware",
 )
 

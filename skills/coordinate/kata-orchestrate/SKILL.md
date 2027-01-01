@@ -449,7 +449,7 @@ Do these in this order. Preconditions 0 to 2 and 4 come first; the steps below s
    It changes nothing and exits 3 with the code `launch`. Show the operator `question.text` whole and unchanged, and ask whether to start. After a yes repeat the same call with
    `--accept launch="<the operator's own words>" --shown <hash>`; the hash is in `question.items`. If they want something else, change the options and show the new text. If it asks again by itself,
    something changed in between: show the new text. Do not ask separately for what it already says, and do not ask it again later in the run.
-   It also says that no `/goal` and no persistent mode may be active in the chat, because either could restart work past a stop; the yes covers that.
+   It also says that the chat must not have an active `/goal` or persistent mode, which could restart work past a stop. The yes covers that.
 
    - `--approval`: `automatic` (the host decides about requests), `on-the-spot` (the operator does) or `full-access` (Codex only: nobody reviews and there is no sandbox). Take `full-access`
      only if the operator wants it. It needs `--path` for each file or folder that the plan owns, and `--max-tasks` or `--max-hours`: for example the number of tasks plus one repeat for each three.

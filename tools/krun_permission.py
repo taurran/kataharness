@@ -14,10 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import subprocess
-import threading
 from collections.abc import Mapping, Sequence
-from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -60,44 +57,28 @@ def session_info(host: str, deps: Deps) -> SessionInfo:
 
 def read_limits(program: str, cwd: Path, env: Mapping[str, str], os_name: str) -> Limits:
     """Ask Codex for the limits that the organization set. Any doubt is an answer that was not read."""
-    try:
-        proc = subprocess.Popen([program, "app-server"], cwd=cwd, env=dict(env), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                stderr=subprocess.DEVNULL, **krun_env.group_kwargs(os_name))
-    except OSError:
-        return Limits()
-    late = threading.Timer(LIMITS_WAIT, krun_env.stop_group, (proc, os_name))
-    late.start()
-    try:
-        return _limits(_ask_codex(proc))
-    except (OSError, ValueError):
-        return Limits()
-    finally:
-        late.cancel()
-        with suppress(OSError):
-            proc.stdin.close()
-        krun_env.stop_group(proc, os_name)
-        proc.stdout.close()
-        proc.wait()
+    found: list[object] = []
 
-
-def _ask_codex(proc: subprocess.Popen) -> object:
-    """The ``result`` of ``configRequirements/read``, or None. It must be asked only after the first answer came."""
-    def say(message: dict) -> None:
-        proc.stdin.write(json.dumps(message).encode() + b"\n")
-        proc.stdin.flush()
-
-    say({"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "kata", "version": "1"}}})
-    for line in proc.stdout:
+    def reply(line: bytes) -> bytes | None:
+        """The limits may be asked for only after the first answer came."""
         answer = json.loads(line)
         if not isinstance(answer, dict) or answer.get("id") not in (1, 2):
-            continue
-        if "result" not in answer:
-            return None
-        if answer["id"] == 2:
-            return answer["result"]
-        say({"method": "initialized"})
-        say({"id": 2, "method": "configRequirements/read"})
-    return None
+            return b""
+        if "result" in answer and answer["id"] == 1:
+            return _say({"method": "initialized"}) + _say({"id": 2, "method": "configRequirements/read"})
+        found.append(answer.get("result"))
+        return None
+
+    hello = _say({"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "kata", "version": "1"}}})
+    try:
+        krun_env.converse([program, "app-server"], hello, reply, cwd=cwd, env=env, timeout=LIMITS_WAIT, os_name=os_name)
+    except (OSError, ValueError):
+        return Limits()
+    return _limits(found[0] if found else None)
+
+
+def _say(message: dict) -> bytes:
+    return json.dumps(message).encode() + b"\n"
 
 
 def _limits(result: object) -> Limits:
