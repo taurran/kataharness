@@ -356,7 +356,7 @@ def describe(launch: Launch, *, host: str, way: str, attended: bool, info: Sessi
     launch.add("You are there for questions." if attended else "Unattended: a question waits, and only its own task stops for it. No new exception is accepted.")
     paths = scope["paths"]
     launch.add(f"May change: {', '.join(paths) if paths else 'the files that the plan gives to its tasks'}, in worktrees of its own branch. Kata's plan, design and report files come on top.")
-    launch.add("May read the project, build, test and make local commits. Network: " + (
+    launch.add(f"May read the project{'' if scope['work'] == 'documents' else ', build, test'} and make local commits. Network: " + (
         "as this session allows it." if way != FULL else "open. Workers are told to use it only for what the task needs."))
     for one in _advisory(info.sandbox_mode, paths, push_block):
         launch.add(f"Not enforced: {one}")
