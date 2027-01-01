@@ -1018,8 +1018,12 @@ def _ask_once(answers: Mapping[str, str], launch: krun_permission.Launch, shown:
         again = "Something in it is not as it was when the operator answered, so the answer does not count for this. " if shown else ""
         raise Question("launch", f"{again}{launch.text}", ("start", "stop"), (launch.shown,))
     _ask(answers, "launch", launch.text, ("start", "stop"), (launch.shown,))
-    if krun_permission.declines(answers["launch"]):
-        raise Refusal("operator-stopped", f"the operator's answer is {answers['launch']!r}, so no run was started. If that was a yes, ask again", ("launch",))
+    said = krun_permission.reads_as(answers["launch"])
+    if said == "no":
+        raise Refusal("operator-stopped", f"the operator's answer is {answers['launch']!r}, so no run was started", ("launch",))
+    if said == "unclear":
+        raise Question("launch", f"The answer {answers['launch']!r} is no clear yes. Change the options if the operator wants something else, and ask for an answer that begins with yes or no. "
+                       f"{launch.text}", ("start", "stop"), (launch.shown,))
 
 
 def _start_from(repo: Path, given: str) -> dict:

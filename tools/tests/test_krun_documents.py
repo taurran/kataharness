@@ -45,6 +45,7 @@ def found(tmp_path: Path, text: str | bytes, task: str = "a", tasks=CHAIN) -> li
     study("A") + "\n## Next\n\nMore [S1].\n",
     study("A", "It holds [S1]. [Setup](../docs/a.md) is a link, and `[S9]` and `[x](gone.md)` are code.\n\n```\n[S8] [x](gone.md)\n```"),
     study("A", "It holds [S1](#sources) and [S2].", "- [S1](https://example.com) a page\n- **[S2]** a book"),
+    study("A", "It holds [S1, S2]. [SQLite] and [Setup][setup] are links.\n\n- a list\n\n    ```\n    [S9]\n    ```\n\n> ~~~\n> [S8]\n> ~~~\n\n[SQLite]: https://example.com\n[setup]: b.md", "- [S1] `src/krun.py`\n\n| [S2] | `x.py` |"),
     study("A", "It holds [S1], see [b](../docs/a.md#part), [web](https://example.com/x) and [here](#sources)."),
 ])
 def test_c7_a_document_with_sources_and_uncertainty_passes(tmp_path, text):
@@ -57,6 +58,7 @@ def test_c7_a_document_with_sources_and_uncertainty_passes(tmp_path, text):
     ("# A\n\nIt holds.\n", "no section Sources"),
     (study("A", "It holds."), "cites no source"),
     (study("A", "It holds [S1] and [S2]."), "cites S2"),
+    (study("A", "It holds [S1, S9]."), "cites S9"),
     (study("A", sources="- [S1]"), "says nothing about where"),
     (study("A", open_points=""), "Uncertainty is empty"),
     (study("A").replace("## Uncertainty", "## Doubts"), "no section Uncertainty"),
@@ -76,7 +78,14 @@ def test_c7_an_open_point_is_carried_on_until_it_is_resolved(tmp_path):
     assert lost == ["the open point U-c-1 of c is gone. Carry it on in Uncertainty, or say there how it was resolved"]
     assert found(tmp_path, study("S", open_points="- [U-a-1] resolved: [S1] says so\n- [U-b-1], [U-c-1] are still open"), "synthesis") == []
     assert len(found(tmp_path, study("H"), "handoff")) == 2
+    assert found(tmp_path, study("H", open_points="[U-b-1] and [U-c-1] are open\n\n[U-a-1] resolved: in the synthesis"), "handoff") == []
     assert found(tmp_path, study("H", open_points="[U-b-1] and [U-c-1] are open"), "handoff") == []
+
+
+@pytest.mark.parametrize("line", ["[U-a-1] unresolved: the cost", "[U-a-1] not resolved: the cost", "`[U-a-1]` the cost, to be resolved: later", "[U-a-1] the cost"])
+def test_c7_an_open_point_stays_open_in_other_words(line):
+    assert krun_documents.open_points(study("A", open_points=line)) == {"U-a-1"}
+    assert krun_documents.open_points(study("A", open_points="[U-a-1] Resolved: [S1] names it")) == set()
 
 
 @pytest.mark.parametrize(("task", "code"), [

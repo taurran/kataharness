@@ -233,14 +233,19 @@ def scope(run: Run) -> dict:
     return run.record.get("scope") or {}
 
 
-_YES = re.compile(r"(yes|yep|yeah|y|ok|okay|start|go|sure|approved?|ja)\b")
-_NO = re.compile(r"\b(no|nope|stop|cancel|abort|don't|dont|do not|not|never|wait|nein|nicht)\b")
+_YES = re.compile(r"(yes|yep|yeah|y|ok|okay|start|go|sure|approved?|proceed|continue|do it|let's go|run it|(looks|sounds) good|ja|1)\b")
+_NO = re.compile(r"(no|nope|nah|stop|cancel|abort|don't|dont|do not|not|never|wait|later|decline|reject|nein|2)\b|.*\b(don't|do not|rather not|not yet|cancel)\b")
+#: A yes that holds one of these may be none, or wants something else than the text says.
+_BUT = re.compile(r"\b(stop|wait|cancel\w*|abort|later|until|hold|nothing|no further|not yet|not now|not with|without full|(don't|dont|do not|not) (start|begin|run|go))\b")
+_ON = re.compile(r"\b(don't|dont|do not|never|not|no|without) (stop\w*|wait\w*)\b")
 
 
-def declines(answer: str) -> bool:
-    """True for words that refuse, or that do not begin with a yes and hold a no. Any other words count as the operator's yes."""
-    words = answer.casefold().replace("\u2019", "'").strip(" .!,'\"")
-    return bool(_NO.search(words)) and not _YES.match(words)
+def reads_as(answer: str) -> str:
+    """``yes``, ``no`` or ``unclear``, for the answer that starts a run. Asking once more does no harm, a start that nobody wanted does."""
+    words = re.sub(r"^(please|well|hm+)[ ,]+", "", " ".join(answer.casefold().replace("\u2019", "'").split()).strip(" .!,'\""))
+    if _YES.match(words):
+        return "unclear" if _BUT.search(_ON.sub("", words)) else "yes"
+    return "no" if _NO.match(words) else "unclear"
 
 
 def writes_documents(run: Run) -> bool:
@@ -389,4 +394,4 @@ def _checks(work: str, config: Mapping) -> str:
     target = config.get("target")
     names = [f"{runner.get('id')}: {_command(runner.get('command'))}" for runner in config.get("testRunners") or () if isinstance(runner, dict)]
     gate = target.get("baselineGate") if isinstance(target, dict) else None
-    return f"Tests: {', '.join(names) or gate or 'none declared in kata.config yet'}. {scan} {hooks}"
+    return f"Tests: {', '.join(names) or gate or 'none declared in kata.config yet'}, and the checks that the plan names for its tasks. {scan} {hooks}"

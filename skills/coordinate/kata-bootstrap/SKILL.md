@@ -142,7 +142,7 @@ and no others. (K5: no new config field is ever introduced here.)
 
 The **autonomous-reliability floor is always on regardless of dial position** (default-FAIL + the RS research
 subagent *(loop-cognition phase; named, not yet wired)* + a `kata-defer` assumption/ambiguity log surfaced at
-the gate/handoff). The dial controls *up-front certainty* and *check-in frequency*, not the quality gate.
+the gate/handoff). The dial controls *up-front certainty*, not the quality gate.
 
 Frame grill-depth as *how much up-front certainty you want before work starts*, not a quality knob. Grill ↔ RS
 are one ambiguity-resolution spectrum: the lighter the grill, the more ambiguity is resolved in-loop rather

@@ -38,13 +38,14 @@ way by itself. Full Access is never recorded as automatic review. The older ways
 
 **C4. One question before execution.** `begin --ask-once` puts every run-start question into one text and exits 3 with the code `launch` and a hash. The operator answers once, and
 `begin` is called again with `--accept launch="<words>" --shown <hash>`. The hash covers every line, `kata.config` and the runs that exist, so a change of the session, the commit, a hook, a test command or the scope
-in between asks again and says so, and one answer starts one run. An answer that refuses starts nothing. Full Access always uses this way. The separate questions stay for callers that do not use it.
+in between asks again and says so, and one answer starts one run. Only an answer that begins
+with a clear yes starts a run; one that is unclear asks again. Commands that only the plan names are not known yet at that time, and the text says so. Full Access always uses this way. The separate questions stay for callers that do not use it.
 
 **C5. The scope of a run.** `--path`, `--workers`, `--max-tasks`, `--max-hours` and `--work` are stored in the record as `scope`. Full Access needs `--path` and one of the two budgets.
 
 | Part | Held by |
 |---|---|
-| Allowed paths | Enforced for what reaches a commit: a plan or task that owns a file outside is refused, `task-commit` takes only owned files, and contracts and package seeds of a freeze must lie inside. Kata's own plan, design and report files are free. Advisory for the disk: with Full Access a program can write anywhere |
+| Allowed paths | Enforced for what reaches a commit: a plan or task that owns a file outside is refused, `task-commit` takes only owned files, and contracts (also a changed one) and package seeds must lie inside. Kata's own plan, design and report files are free. Advisory for the disk: with Full Access a program can write anywhere |
 | Workers, tasks, hours | Enforced by `task-start`. Each start counts, also a repeat and `--continue`. Kata cannot read what a session costs |
 | No push | Enforced by the push block if it is active, otherwise advisory |
 | Network, credentials, other folders | Advisory. The brief of each worker says it |

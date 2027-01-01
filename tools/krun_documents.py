@@ -33,11 +33,15 @@ INSTRUCTIONS = ("agents.md", "agents.override.md", "claude.md", "claude.local.md
 _BUILD = re.compile(r"(.*requirements.*|.*constraints.*|cmakelists|robots)\.txt")
 
 _HEADING = re.compile(r" {0,3}(#{1,6})[ \t]+(.*?)[ \t#]*$")
-_FENCE = re.compile(r" {0,3}(```+|~~~+)")
-_SOURCE = re.compile(r"\[(S[A-Za-z0-9._-]*)\](?!\()")
-_LINKED = re.compile(r"\[(S[A-Za-z0-9._-]*)\]\(")
-_DEFINED = re.compile(r"[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+|\|[ \t]*)?(?:\*\*|__)?\[(S[A-Za-z0-9._-]*)\](?:\*\*|__)?[:|\s]*(.*)")
-_CODE = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")
+_FENCE = re.compile(r"[ \t]*(?:>[ \t]*)*(?:(?:[-*+]|\d+[.)])[ \t]+)?(?:(```+)(?!.*`)|(~~~+))")
+#: A source has any name that begins with S. What only looks like one in the text, such as ``[Setup]``, counts when Sources lists it.
+_NAME = r"S[A-Za-z0-9._-]*"
+_CITED = re.compile(rf"\[({_NAME}(?:[ \t]*[,;][ \t]*{_NAME})*)\](?!:[ \t]*http)")
+_ID = re.compile(r"S[-_]?\d+[a-z]?")
+_DEFINED = re.compile(rf"[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+|\|[ \t]*)?(?:\*\*|__)?\[({_NAME})\](?:\*\*|__)?[:|\s]*(.*)")
+_CODE = re.compile(r"(?<!`)(`+)(?!`)(.*?)(?<!`)\1(?!`)")
+#: Directly "resolved:", not "unresolved:", "not resolved:" or "to be resolved:".
+_RESOLVED = re.compile(r"(?<!not )(?<!be )(?<!never )(?<!yet )\bresolved:")
 _OPEN = re.compile(r"\[(U-[A-Za-z0-9._-]+)\]")
 _LINK = re.compile(r"\]\(\s*(?:<([^>]*)>|([^)\s]+))")
 
@@ -105,30 +109,30 @@ def _document(root: Path, plan: Plan, task: str, path: str, text: Callable[[str]
     if not content.strip():
         return ["it is empty"]
     body, sections = _split(content)
-    return [*_sources(body, sections.get("sources")), *_uncertainty(plan, task, sections, text), *_links(root, path, _prose(content))]
+    return [*_sources(body, sections.get("sources")), *_uncertainty(plan, task, sections, text), *_links(root, path, _CODE.sub("", _without_blocks(content)))]
 
 
-def _prose(text: str) -> str:
-    """The text without code blocks and code in a line."""
+def _without_blocks(text: str) -> str:
+    """The text without code blocks."""
     kept, fence = [], ""
     for line in text.split("\n"):
         mark = _FENCE.match(line)
         if mark and not fence:
-            fence = mark[1]
+            fence = mark[1] or mark[2]
         elif fence:
-            if mark and mark[1].startswith(fence) and not line[mark.end():].strip():
+            if mark and (mark[1] or mark[2]).startswith(fence) and not line[mark.end():].strip():
                 fence = ""
         else:
-            kept.append(_CODE.sub("", line))
+            kept.append(line)
     return "\n".join(kept)
 
 
 def _split(text: str) -> tuple[str, dict[str, str]]:
-    """The prose outside the two sections, and each of them. Code is left out: what it holds is no heading, source or open point."""
+    """The text outside the two sections, and each of them. Code there cites nothing. In the sections only its marks go, because a path or an id may be written as code."""
     sections: dict[str, list[str]] = {}
     body: list[str] = []
     name, level = None, 0
-    for line in _prose(text).split("\n"):
+    for line in _without_blocks(text).split("\n"):
         heading = _HEADING.match(line)
         if heading and (name is None or len(heading[1]) <= level):
             word = re.sub(r"^[\d.)\s]+", "", heading[2]).strip(" *_:").casefold()
@@ -137,7 +141,10 @@ def _split(text: str) -> tuple[str, dict[str, str]]:
             if name:
                 sections.setdefault(name, [])
                 continue
-        (body if name is None else sections[name]).append(line)
+        if name is None:
+            body.append(_CODE.sub("", line))
+        else:
+            sections[name].append(_CODE.sub(r"\2", line))
     return "\n".join(body), {name: "\n".join(lines) for name, lines in sections.items()}
 
 
@@ -145,13 +152,18 @@ def _sources(body: str, section: str | None) -> list[str]:
     if section is None:
         return ["it has no section Sources"]
     defined = {found[1]: found[2].strip(" |") for line in section.split("\n") if (found := _DEFINED.match(line))}
-    cited = {*_SOURCE.findall(body), *(name for name in _LINKED.findall(body) if name in defined)}  # [Setup](a.md) is only a link
+    cited = {name for group, after in _names(body) for name in group if name in defined or (_ID.fullmatch(name) and after not in ("(", "["))}
     found = [f"the source {name} says nothing about where it is" for name, where in defined.items() if not where]
     if unknown := sorted(cited - set(defined)):
         found.append(f"it cites {', '.join(unknown)}, which Sources does not list")
     if not cited:
         found.append("its text cites no source, as in [S1]")
     return found
+
+
+def _names(body: str) -> list[tuple[list[str], str]]:
+    """The names in each pair of brackets, as in ``[S1, S2]``, and the character that follows."""
+    return [(re.split(r"[ \t]*[,;][ \t]*", found[1]), body[found.end():found.end() + 1]) for found in _CITED.finditer(body)]
 
 
 def _uncertainty(plan: Plan, task: str, sections: Mapping[str, str], text: Callable[[str], str | None]) -> list[str]:
@@ -165,16 +177,29 @@ def _uncertainty(plan: Plan, task: str, sections: Mapping[str, str], text: Calla
     # Every document of the task may carry a part of them.
     carried = here.union(*(_OPEN.findall(_split(text(path) or "")[1].get("uncertainty", "")) for path in checked(plan, [task]) if _is_text(path)))
     found = [f"the open point {name} of {other} is gone. Carry it on in Uncertainty, or say there how it was resolved" for name, other in sorted(before.items()) if name not in carried]
-    foreign = sorted(name for name in here if name not in before and not name.startswith(f"U-{task}-"))
+    known = {name for other in _all_before(plan, task) for path in checked(plan, [other]) if _is_text(path)
+             for name in _OPEN.findall(_split(text(path) or "")[1].get("uncertainty", ""))}  # also what an earlier task resolved
+    foreign = sorted(name for name in here if name not in known and not name.startswith(f"U-{task}-"))
     if foreign:
         found.append(f"the ids {', '.join(foreign)} belong to no task that this one depends on. An own id starts with U-{task}-")
+    return found
+
+
+def _all_before(plan: Plan, task: str) -> set[str]:
+    """The tasks that this one depends on, directly or through others."""
+    found: set[str] = set()
+    ahead = list(plan.depends_on[task])
+    while ahead:
+        if (one := ahead.pop()) not in found:
+            found.add(one)
+            ahead += plan.depends_on[one]
     return found
 
 
 def open_points(text: str) -> set[str]:
     """The ids in ``Uncertainty`` whose line does not say that they are resolved."""
     section = _split(text)[1].get("uncertainty", "")
-    return {name for line in section.split("\n") if "resolved:" not in line.casefold() for name in _OPEN.findall(line)}
+    return {name for line in section.split("\n") if not _RESOLVED.search(line.casefold()) for name in _OPEN.findall(line)}
 
 
 def _links(root: Path, path: str, text: str) -> list[str]:

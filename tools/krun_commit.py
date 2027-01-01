@@ -653,21 +653,27 @@ def _kind_files(run: Run, kind: str, parent: str, contract: str | None) -> Calla
     plan = run.record["plan"]["path"] or ""
     names = {"run": run.dir.name, "plan": plan, "spec": PurePosixPath(plan).parent.as_posix(), "contract": contract or ""}
     patterns = [re.compile(pattern.format(**{name: re.escape(value) for name, value in names.items()})) for pattern in FILES[kind]]
+
+    def outside(name: str) -> bool:
+        """Code, not a document of Kata, where this run may not change it."""
+        last = name.rpartition("/")[2]
+        code = name.startswith("contracts/") or last in _SEEDS or last in krun_fingerprint.LOCKFILES
+        return code and (krun_permission.writes_documents(run) or not krun_permission.within(run, name))
+
     if kind != "freeze":
-        return lambda name: any(pattern.fullmatch(name) for pattern in patterns)
+        return lambda name: any(pattern.fullmatch(name) for pattern in patterns) and not outside(name)
     before, start = kw._tree(run.repo, parent), kw._tree(run.repo, run.record["start"]["commit"])
     # Without a target in kata.config a project is a new one (protocol/config.md).
     is_new = (krun_record.config(run).get("target") or {}).get("kind", "greenfield") == "greenfield"
 
     def allowed(name: str) -> bool:
-        last = name.rpartition("/")[2]
-        if name.startswith("contracts/") or last in _SEEDS or last in krun_fingerprint.LOCKFILES:  # code, not a document of Kata
-            if krun_permission.writes_documents(run) or not krun_permission.within(run, name):
-                return False
+        if outside(name):
+            return False
         if any(pattern.fullmatch(name) for pattern in patterns) or name == ".gitignore":
             return True
         if name == "AGENTS.md":  # only one that the grill of this run created
             return name not in start
+        last = name.rpartition("/")[2]
         return is_new and name not in before and (last in _SEEDS or last in krun_fingerprint.LOCKFILES)
     return allowed
 

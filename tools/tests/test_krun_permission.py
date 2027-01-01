@@ -41,10 +41,6 @@ SCOPE = {"approval": "full-access", "ask_once": "", "path": ("a.txt", "docs/"), 
 OPEN = Limits(True)
 
 
-def full(policy="never", mode="danger-full-access") -> SessionInfo:
-    return SessionInfo("Codex Desktop", policy, "user", mode, "app", "allowed")
-
-
 def launched(kit: Fresh, **changes) -> Answer:
     """Ask once, answer, and begin."""
     asked = kit.begin(**changes)
@@ -57,27 +53,6 @@ def launched(kit: Fresh, **changes) -> Answer:
 # --------------------------------------------------------------------------- #
 # One place judges the session (C2, C3)
 # --------------------------------------------------------------------------- #
-
-
-def test_c3_full_access_matches_only_when_everything_was_read():
-    assert approval_status("full-access", True, full(), OPEN) == approval_status("full-access", False, full(), OPEN) == ("matches", [])
-
-
-@pytest.mark.parametrize(("info", "limits", "required", "codes"), [
-    (full(policy="on-request"), OPEN, False, ["approval-policy-differs"]),
-    (full(mode="workspace-write"), OPEN, False, ["sandbox-mode-differs"]),
-    (full(policy="unknown"), OPEN, False, ["full-access-not-read"]),
-    (full(mode="unknown"), OPEN, False, ["full-access-not-read"]),
-    (SessionInfo(), OPEN, False, ["full-access-not-read", "full-access-not-read"]),
-    (full(), None, False, ["host-limits-not-read"]),
-    (full(), Limits(), False, ["host-limits-not-read"]),
-    (full(), Limits(True, ("sandbox mode danger-full-access",)), False, ["host-forbids"]),
-    (full(), OPEN, True, ["sandbox-required"]),
-])
-def test_c3_everything_else_is_refused_and_names_a_way_that_works(info, limits, required, codes):
-    status, problems = approval_status("full-access", True, info, limits, sandbox_required=required)
-    assert status == "operator-stated" and [one.code for one in problems] == codes
-    assert problems[-1].message.endswith(codex_session.SUPERVISED)
 
 
 def test_c2_preflight_says_which_way_is_possible_before_anything_is_chosen(fresh):
@@ -196,15 +171,16 @@ def test_c4_an_answer_counts_only_for_what_was_shown(fresh, change):
     refused_begin(fresh, "launch", 3, deps=deps, **SCOPE, accept="launch=yes")  # without what was shown
 
 
-@pytest.mark.parametrize("answer", ["no", "No.", "stop.", "don\u2019t start", "please do not start it", "not yet", "I'd rather wait"])
+@pytest.mark.parametrize("answer", ["no", "No.", "stop.", "don\u2019t start", "please do not start it", "not yet", "2", "cancelled? cancel", "I'd rather not"])
 def test_c4_words_that_refuse_start_nothing(fresh, answer):
     shown, = refused_begin(fresh, "launch", 3, ask_once="").json["question"]["items"]
     refused_begin(fresh, "operator-stopped", ask_once="", accept=f"launch={answer}", shown=shown)
 
 
-@pytest.mark.parametrize("answer", ["yes", "Yes, but do not push", "ok", "Start it", "go, no stops", "looks good"])
-def test_c4_a_yes_with_a_condition_is_a_yes(answer):
-    assert not krun_permission.declines(answer)
+@pytest.mark.parametrize("answer", ["Yes, but not yet", "ok, stop", "yes, stop after each sprint", "go, but don't start until I say", "ok but not with full access", "start nothing", "hm", "hold on", "\u00bfqu\u00e9?"])
+def test_c4_what_is_no_clear_yes_is_asked_again(fresh, answer):
+    shown, = refused_begin(fresh, "launch", 3, ask_once="").json["question"]["items"]
+    assert "no clear yes" in refused_begin(fresh, "launch", 3, ask_once="", accept=f"launch={answer}", shown=shown).text
 
 
 def test_c4_one_answer_starts_one_run(fresh):
@@ -351,6 +327,8 @@ def test_c5_contracts_and_seeds_lie_in_the_paths_too(going):
         run("commit", "--kind", "freeze", "--from-main", PLAN_PATH, "--file", name, *MESSAGE, exit=2, code="not-in-kind")
         (integration / name).unlink()
     run("commit", "--kind", "freeze", "--from-main", PLAN_PATH, "--file", "lib/package.json", *MESSAGE)
+    write(integration / "contracts" / "new" / "x.py", "x = 1\n")
+    run("commit", "--kind", "contract", "--file", "contracts/new/x.py", "--message", "a contract\n\nKata-Supersede: new@12345678", exit=2, code="not-in-kind")
 
 
 def test_c5_the_hours_are_held(going):

@@ -24,6 +24,6 @@ five task starts, no repeat, verdict `PASS`, closed. The open points of the thre
 ## Not seen
 
 - A live session that really has Full Access, in the app or the CLI. Only the operator switches that on.
-- Windows: none of this ran there. The tests of `full-access` use a shell script as Codex and are skipped on Windows; only the judging of settings is tested there.
+- Windows: none of this ran there. The tests of whole runs with `full-access` use a shell script as Codex and are skipped on Windows. `test_krun_judge.py` (the judging of settings, limits and answers, and the talk with a child process) runs there too.
 - An organization that sets limits. The answers were made up in the tests after the schema of this Codex version.
 - A sprint series that goes on by itself in a live run.
